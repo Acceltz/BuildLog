@@ -83,11 +83,10 @@ object PlanShot {
     private fun drawPlan(cv: Canvas, w: Int, h: Int, v: View2D, dp: Float, dark: Boolean, pl: PlanPaint) {
         val a = (pl.alpha * 255).toInt().coerceIn(0, 255)
         fun col(rgb: Int) = (if (pl.gray) 0x8A8A8A else planColor(rgb, dark)) or (a shl 24)
-        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT; strokeWidth = 1.2f * dp }
-        val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = 5 * dp }
-        pl.lines?.draw(v, pl.fit, w.toFloat(), h.toFloat(), pl.visible,
-            { rgb, pts, n -> line.color = col(rgb); cv.drawLines(pts, 0, n, line) },
-            { rgb, pts, n -> dot.color = col(rgb); cv.drawPoints(pts, 0, n, dot) })
+        // Las tapas de fondo (WIPEOUT) con el color del fondo de la imagen: negro o el papel.
+        val painter = PlanCanvas(1.2f * dp, 5 * dp, ::col, ((if (dark) 0x000000 else PAPER and 0xFFFFFF) or (a shl 24)))
+        painter.cv = cv
+        pl.lines?.draw(v, pl.fit, w.toFloat(), h.toFloat(), pl.visible, painter)
         val tw = pl.texts ?: return
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val ppm = v.ppm
@@ -95,6 +94,7 @@ object PlanShot {
         for (i in tw.x.indices) {
             val t = tw.t[i]
             if (t.layer !in pl.visible.indices || !pl.visible[t.layer]) continue
+            if (pl.lines?.textHidden(i) == true) continue
             val px = (tw.h[i] * ppm).toFloat()
             if (px < 2.2f * dp || px > 400f) continue
             val p = P(tw.x[i], tw.y[i])

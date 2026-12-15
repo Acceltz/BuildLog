@@ -170,8 +170,7 @@ fun PlanOverlay(ed: Ed, st: PlanState, dark: Boolean) {
     val tw = st.texts
     val visible = remember(d, base.vis, base.freeze) { d?.let { dd -> BooleanArray(dd.layers.size) { base.visible(dd.layers[it].name, dd.layers[it].visible) } } }
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
-    val linePaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT } }
-    val dotPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND } }
+    val painter = remember { PlanCanvas(1f, 1f, { it }, 0) }
     val pl = st.lines
     val v = ed.view
     val marks = st.marks
@@ -184,11 +183,12 @@ fun PlanOverlay(ed: Ed, st: PlanState, dark: Boolean) {
         val a = (base.alpha * 255).toInt().coerceIn(0, 255)
         fun col(rgb: Int) = (if (st.gray) 0x8A8A8A else planColor(rgb, dark)) or (a shl 24)
         if (pl != null && visible != null && !st.missing) drawIntoCanvas { c ->
-            val cv = c.nativeCanvas
-            linePaint.strokeWidth = 1.2.dp.toPx(); dotPaint.strokeWidth = 5.dp.toPx()
-            pl.draw(v, base.fit, size.width, size.height, visible,
-                { rgb, pts, n -> linePaint.color = col(rgb); cv.drawLines(pts, 0, n, linePaint) },
-                { rgb, pts, n -> dotPaint.color = col(rgb); cv.drawPoints(pts, 0, n, dotPaint) })
+            painter.cv = c.nativeCanvas
+            painter.base = 1.2.dp.toPx(); painter.dotWidth = 5.dp.toPx(); painter.col = ::col
+            // Las tapas de fondo (WIPEOUT) con el color del fondo de la pantalla: negro o el papel.
+            painter.wipe = ((if (dark) 0x000000 else 0xF7F6F0) or (a shl 24))
+            pl.draw(v, base.fit, size.width, size.height, visible, painter)
+            painter.cv = null
         }
         if (tw != null && visible != null) drawIntoCanvas { c ->
             val cv = c.nativeCanvas
@@ -197,6 +197,7 @@ fun PlanOverlay(ed: Ed, st: PlanState, dark: Boolean) {
             for (i in tw.x.indices) {
                 val t = tw.t[i]
                 if (t.layer !in visible.indices || !visible[t.layer]) continue
+                if (pl != null && pl.textHidden(i)) continue
                 val px = (tw.h[i] * ppm).toFloat()
                 if (px < 6f || px > 400f) continue
                 val p = P(tw.x[i], tw.y[i])
