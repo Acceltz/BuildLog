@@ -32,9 +32,12 @@ object Updates {
     fun installedName(c: Context): String = runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull() ?: "?"
     private fun info(p: PackageInfo) = if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else @Suppress("DEPRECATION") p.versionCode.toLong()
 
-    /** Versiones publicadas (sin borradores), de la más nueva a la más vieja. */
+    /**
+     * Versiones publicadas (sin borradores), de la más nueva a la más vieja. Se piden 100 (lo más que da GitHub de una vez): las
+     * versiones copiadas al repositorio único tienen todas la misma fecha, y con 30 la estable podía quedar por fuera de la lista.
+     */
     fun list(): List<Release> {
-        val c = URL("https://api.github.com/repos/$REPO/releases?per_page=30").openConnection() as HttpURLConnection
+        val c = URL("https://api.github.com/repos/$REPO/releases?per_page=100").openConnection() as HttpURLConnection
         c.connectTimeout = 15000; c.readTimeout = 20000
         c.setRequestProperty("Accept", "application/vnd.github+json")
         c.setRequestProperty("User-Agent", "BuildLog")
