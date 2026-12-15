@@ -40,6 +40,8 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     private val xrefNames = LinkedHashMap<String, String>()
     private val blockNames = LinkedHashMap<String, String>()
     private val xrefMore = HashSet<String>()
+    /** Dónde va cada referencia externa (las primeras [MAX_XREF_USES]). */
+    private val xrefUses = ArrayList<XrefUse>()
     private val blockMore = HashSet<String>()
     private val t0 = System.nanoTime()
     private var work = 0L
@@ -383,32 +385,62 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
      */
     fun proxy(bag: Bag, data: ByteArray, off: Int, len: Int, xf: Xf, lay: Int, col: Int, st: Int, lts: Double,
               layerOrder: IntArray?, ltOrder: IntArray?, wipeout: Boolean): Int {
+        // Lo de la foto va primero aparte, en su orden: una foto que es solo un marcador (un recuadro y el nombre técnico de la
+        // clase de AutoCAD, que AutoCAD guarda cuando el objeto no supo dibujarse) no se pone, y el lector dibuja el objeto a su manera.
+        val ops = ArrayList<Any>()
+        var marker = false
         val sink = object : ProxySink {
             var l = lay; var c = col; var lt = LineStyle.lt(st); var lw = LineStyle.lw(st)
-            var n = 0
             override fun poly(xy: DoubleArray, count: Int, closed: Boolean, fill: Boolean) {
                 if (count < 2 || 2 * count > xy.size) return
-                tmp.clear()
-                for (k in 0 until count) { tmp.add(fin(xy[2 * k])); tmp.add(fin(xy[2 * k + 1])) }
-                if ((closed || fill || wipeout) && (xy[0] != xy[2 * count - 2] || xy[1] != xy[2 * count - 1])) { tmp.add(xy[0]); tmp.add(xy[1]) }
-                val flags = when { wipeout -> LineStyle.FILL or LineStyle.WIPEOUT or LineStyle.NOLINE; fill -> LineStyle.FILL or LineStyle.NOLINE; else -> 0 }
-                val before = bag.layer.n
-                addPoly(bag, xf, l, c, LineStyle.of(lt, lw, flags), lts)
-                if (bag.layer.n > before) n++
+                val shut = (closed || fill || wipeout) && (xy[0] != xy[2 * count - 2] || xy[1] != xy[2 * count - 1])
+                val pts = DoubleArray(2 * count + if (shut) 2 else 0)
+                for (k in 0 until 2 * count) pts[k] = fin(xy[k])
+                if (shut) { pts[2 * count] = pts[0]; pts[2 * count + 1] = pts[1] }
+                // Un relleno blanco (el fondo de las celdas de una tabla, la máscara detrás del texto de una nota) es una tapa de
+                // fondo: con el color de la pantalla el blanco se vuelve casi negro sobre el mapa y taparía los textos.
+                val flags = when {
+                    wipeout || fill && c == 0xFFFFFF -> LineStyle.FILL or LineStyle.WIPEOUT or LineStyle.NOLINE
+                    fill -> LineStyle.FILL or LineStyle.NOLINE
+                    else -> 0
+                }
+                ops += ProxyPoly(pts, l, c, LineStyle.of(lt, lw, flags))
             }
             override fun text(x: Double, y: Double, h: Double, rot: Double, s: String, ha: Int, va: Int) {
                 if (s.isBlank() || !(h > 0) || !h.isFinite()) return
-                this@PlanBuilder.text(bag, xf, x, y, h, rot, s.take(2000), ha.coerceIn(0, 2), va.coerceIn(0, 3), l, c)
-                n++
+                if (CLASS_NAME.matches(s.trim())) marker = true
+                ops += ProxyText(x, y, h, rot, s.take(2000), ha.coerceIn(0, 2), va.coerceIn(0, 3), l, c)
             }
-            override fun color(c: Int) { this.c = c }
+            // «Por bloque» dentro de la foto es lo del objeto mismo, no lo del bloque que lo contiene.
+            override fun color(c: Int) { this.c = if (c == BYBLOCK) col else c }
             override fun layer(index: Int) { l = layerOrder?.getOrNull(index) ?: lay }
-            override fun linetype(index: Int) { lt = ltOrder?.getOrNull(index) ?: LineStyle.lt(st) }
-            override fun lineweight(lw: Int) { this.lw = lw }
+            override fun linetype(index: Int) {
+                lt = when (index) {
+                    ProxyGraphics.LT_BYLAYER_INDEX -> LT_BYLAYER
+                    ProxyGraphics.LT_BYBLOCK_INDEX -> LineStyle.lt(st)
+                    else -> ltOrder?.getOrNull(index) ?: LineStyle.lt(st)
+                }
+            }
+            override fun lineweight(lw: Int) { this.lw = if (lw == LW_BYBLOCK) LineStyle.lw(st) else lw }
         }
         ProxyGraphics.decode(data, off, len, tol, sink)
-        return sink.n
+        if (marker) return 0
+        var n = 0
+        for (o in ops) when (o) {
+            is ProxyPoly -> {
+                tmp.clear()
+                for (v in o.xy) tmp.add(v)
+                val before = bag.layer.n
+                addPoly(bag, xf, o.l, o.c, o.st, lts)
+                if (bag.layer.n > before) n++
+            }
+            is ProxyText -> { this@PlanBuilder.text(bag, xf, o.x, o.y, o.h, o.rot, o.s, o.ha, o.va, o.l, o.c); n++ }
+        }
+        return n
     }
+
+    private class ProxyPoly(val xy: DoubleArray, val l: Int, val c: Int, val st: Int)
+    private class ProxyText(val x: Double, val y: Double, val h: Double, val rot: Double, val s: String, val ha: Int, val va: Int, val l: Int, val c: Int)
 
     /**
      * Un sombreado (0.24.0): sus bordes [loops] (x, y… de cada uno, en las coordenadas del sombreado; se pasan por [xf]) con
@@ -512,7 +544,22 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             if (!step()) return
             val def = blocks[ins.name.uppercase()]
             if (def == null) { noteMissing(blockNames, blockMore, ins.name, ins.name); missing("Falta el bloque «${ins.name.take(80)}»: no viene en el archivo."); continue }
-            if (def.xref) { noteMissing(xrefNames, xrefMore, ins.name, def.path.ifBlank { ins.name }); missing("El plano usa la referencia externa «${ins.name.take(80)}», que no viene dentro del archivo: unirla en el PC (comando UNIR/BIND o eTransmit)."); continue }
+            if (def.xref) {
+                val shown = def.path.ifBlank { ins.name }
+                noteMissing(xrefNames, xrefMore, ins.name, shown)
+                missing("El plano usa la referencia externa «${ins.name.take(80)}», que no viene dentro del archivo: unirla en el PC (comando UNIR/BIND o eTransmit).")
+                // Dónde iría, por si en la app hay un plano que se llame igual (PlanXref).
+                val lay = if (ins.layer == 0 && pLayer >= 0) pLayer else ins.layer
+                val base = Xf.move(-def.bx, -def.by)
+                val sc = Xf.scale(ins.sx, ins.sy)
+                for (r in 0 until ins.rows) for (c in 0 until ins.cols) {
+                    if (xrefUses.size >= MAX_XREF_USES) break
+                    val m = xf.after(ins.xf).after(Xf.move(c * ins.colSp, r * ins.rowSp)).after(sc).after(base)
+                    if (listOf(m.a, m.b, m.c, m.d, m.e, m.f).all { it.isFinite() })
+                        xrefUses += XrefUse(PlanXref.key(shown), shown.take(80), m.a, m.b, m.c, m.d, m.e, m.f, lay)
+                }
+                continue
+            }
             if (depth + 1 > lim.maxDepth) { warnings += "Hay bloques anidados más de ${lim.maxDepth} niveles: lo más profundo se dejó por fuera."; continue }
             val lay = if (ins.layer == 0 && pLayer >= 0) pLayer else ins.layer
             val col = resolve(ins.color, lay, pColor)
@@ -569,7 +616,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         val info = DxfInfo(version, charset, insUnits, extMin, extMax, counts, skipped, paper, damaged, leftOut, limitMsg, truncated, warnings.toList(),
             xrefs = xrefNames.values.toList(), missingBlocks = blockNames.values.toList(), missingMore = blockMore.size,
             xrefsMore = xrefMore.size, readMs = (System.nanoTime() - t0) / 1_000_000)
-        return DxfDrawing(ls, lines, pts, texts, info, geo, if (lim.blocks) fileBlocks() else emptyList(), ltOut.toList())
+        return DxfDrawing(ls, lines, pts, texts, info, geo, if (lim.blocks) fileBlocks() else emptyList(), ltOut.toList(), xrefUses.toList())
     }
 
     /** Los bloques con nombre, cada uno desarmado y con su punto base en (0, 0) (0.19.0). A lo sumo [MAX_FILE_BLOCKS]. */
@@ -628,5 +675,9 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         const val MAX_RAYS = 10_000
         /** Tramos del patrón de un solo sombreado; con más, solo sus bordes. */
         const val MAX_HATCH_SEGMENTS = 20_000
+        /** Inserciones de referencias externas que se recuerdan para pegarles otro plano (0.24.0). */
+        const val MAX_XREF_USES = 500
+        /** El nombre técnico de una clase de AutoCAD o Civil 3D: el texto de una foto que es solo un marcador. */
+        private val CLASS_NAME = Regex("^(AcDb|AcAd|Acad|AecDb|AeccDb|Aecc)[A-Za-z0-9_]+$")
     }
 }

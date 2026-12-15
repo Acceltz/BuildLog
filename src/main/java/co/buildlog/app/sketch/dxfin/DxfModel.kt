@@ -151,7 +151,9 @@ class DxfDrawing(val layers: List<DxfLayer>, val lines: Polys, val points: Pts, 
                  /** Con [DxfLimits.blocks]: los bloques con nombre del archivo (sin los anónimos ni las referencias externas). */
                  val blocks: List<FileBlock> = emptyList(),
                  /** Los tipos de línea que usan las polilíneas ([LineStyle.lt]), ya con su escala (0.24.0). */
-                 val linetypes: List<LineType> = emptyList()) {
+                 val linetypes: List<LineType> = emptyList(),
+                 /** Dónde va cada referencia externa que no viene en el archivo (0.24.0): para pegarle otro plano ([PlanXref]). */
+                 val xrefUses: List<XrefUse> = emptyList()) {
     /** El tipo de línea de un estilo, o nulo si es continua. */
     fun linetype(style: Int): LineType? = LineStyle.lt(style).let { if (it == 0) null else linetypes.getOrNull(it - 1) }
     val isEmpty get() = lines.count == 0 && points.count == 0 && texts.isEmpty()
@@ -166,6 +168,14 @@ class DxfDrawing(val layers: List<DxfLayer>, val lines: Polys, val points: Pts, 
         return if (x0 > x1) null else Box(x0, y0, x1, y1)
     }
 }
+
+/**
+ * Una inserción de una referencia externa (0.24.0): [key] su nombre corto ([PlanXref.key]), [shown] como se nombra en «Lo que el
+ * plano no muestra», [a] a [f] cómo pasa su dibujo al de este plano (x' = a·x + b·y + e, y' = c·x + d·y + f) y [layer] la capa
+ * de la inserción (la capa «0» del plano pegado va en ella).
+ */
+class XrefUse(val key: String, val shown: String, val a: Double, val b: Double, val c: Double, val d: Double, val e: Double, val f: Double,
+              val layer: Int)
 
 /**
  * Un bloque del archivo (0.19.0, para la biblioteca de bloques propios): sus líneas (x, y, x, y…) y textos con el punto base en

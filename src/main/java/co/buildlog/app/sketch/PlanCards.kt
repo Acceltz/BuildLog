@@ -78,10 +78,9 @@ object PlanCards {
         val cv = android.graphics.Canvas(bmp)
         cv.drawColor(0xFF1B1F24.toInt())
         if (pl != null && fit != null && visible != null) {
-            val line = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 1f }
-            pl.draw(t, fit, tw.toFloat(), th.toFloat(), visible,
-                { rgb, pts, n -> line.color = planColor(rgb, true) or (0xFF shl 24); cv.drawLines(pts, 0, n, line) },
-                { rgb, pts, n -> line.color = planColor(rgb, true) or (0xFF shl 24); cv.drawPoints(pts, 0, n, line) })
+            val painter = PlanCanvas(1f, 1f, { rgb -> planColor(rgb, true) or (0xFF shl 24) }, 0xFF1B1F24.toInt())
+            painter.cv = cv
+            pl.draw(t, fit, tw.toFloat(), th.toFloat(), visible, painter)
         }
         if (prims.isNotEmpty()) SketchDraw.draw(cv, prims, t, density.coerceIn(1f, 2f), dark = true)
         bmp

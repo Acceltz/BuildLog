@@ -654,6 +654,9 @@ class Ed(first: Sketch) {
     /** Pone o quita ([c] nulo) el recorte del plano; con «Deshacer», como lo demás del dibujo. */
     fun planClip(c: PlanClip?) { val b = sk.base ?: return; if (b.clip != c) commit(sk.copy(base = b.copy(clip = c))) }
 
+    /** Pega el plano [file] a la referencia externa [key] que falta (0.24.0); con «Deshacer». */
+    fun planXref(key: String, file: String) { val b = sk.base ?: return; commit(sk.copy(base = b.copy(xrefs = b.xrefs + (key to file)))) }
+
     /** Quita el plano de fondo (el archivo queda hasta que ningún esquema lo use). */
     fun removePlan() { if (sk.base != null) commit(sk.copy(base = null)) }
 

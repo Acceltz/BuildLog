@@ -89,7 +89,8 @@ object SketchStore {
 
     /** Borra los planos recibidos que ya no usa ningún esquema (ni en la papelera, ni una revisión congelada). */
     fun cleanPlans(c: Context) {
-        runCatching { PlanStore.clean(PlanStore.dir(c), (all(c) + frozenAll(c)).mapNotNull { it.base?.file }.toSet()) }
+        // También los planos pegados a las referencias externas (0.24.0).
+        runCatching { PlanStore.clean(PlanStore.dir(c), (all(c) + frozenAll(c)).flatMap { s -> s.base?.let { listOf(it.file) + it.xrefs.values }.orEmpty() }.toSet()) }
     }
 
     /** Borra del todo lo que entró a la papelera antes de [before] (con Long.MAX_VALUE: «Vaciar»). */

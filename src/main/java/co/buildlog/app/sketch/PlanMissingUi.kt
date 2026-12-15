@@ -15,7 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import co.buildlog.app.sketch.dxfin.PlanMissing
+import co.buildlog.app.sketch.dxfin.PlanXref
+import kotlinx.coroutines.launch
 
 /** Lo que falta del plano de fondo abierto (nulo si no hay plano o no falta nada). */
 @Composable
@@ -50,6 +54,19 @@ fun PlanMissingSheet(ed: Ed, st: PlanState, say: (String) -> Unit) {
     if (d == null || m == null) { LaunchedEffect(Unit) { st.missingSheet = false }; return }
     val ctx = LocalContext.current
     var pdf by remember { mutableStateOf(false) }
+    // «Buscar el plano» de una referencia externa (0.24.0): a cuál se le busca, y si se está leyendo.
+    val scope = rememberCoroutineScope()
+    var forKey by remember { mutableStateOf<String?>(null) }
+    var reading by remember { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val k = forKey
+        if (uri != null && k != null) scope.launch {
+            reading = true
+            val (ok, msg) = try { attachXref(ctx, uri, k, ed, st) } finally { reading = false }
+            say(msg)
+            if (ok) st.missingSheet = false
+        }
+    }
     val request = PlanMissing.request(m, ed.sk.base?.name ?: "", pdf && m.hasSheets)
     ModalBottomSheet(onDismissRequest = { st.missingSheet = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -59,8 +76,20 @@ fun PlanMissingSheet(ed: Ed, st: PlanState, say: (String) -> Unit) {
             if (m.xrefs.isNotEmpty()) {
                 Text("Falta un plano pegado", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
                 Text("Este plano usa otros archivos que no vinieron con él:", style = MaterialTheme.typography.bodyMedium)
-                for (x in m.xrefs) Text("• $x", style = MaterialTheme.typography.bodyLarge)
+                // Los que se pueden pegar (se sabe dónde van) llevan «Buscar»; m.xrefs sale de d.info.xrefs en el mismo orden.
+                val canPaste = d.xrefUses.map { it.key }.toSet()
+                for ((i, x) in m.xrefs.withIndex()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("• $x", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    val k = d.info.xrefs.getOrNull(i)?.let { PlanXref.key(it) }
+                    if (k != null && k in canPaste) TextButton({
+                        forKey = k
+                        runCatching { pick.launch(arrayOf("*/*")) }.onFailure { say("No hay una app para escoger archivos") }
+                    }, Modifier.heightIn(min = 48.dp), enabled = !reading) { Text("Buscar") }
+                }
                 if (m.more > 0) Text("y ${PlanMissing.fmt(m.more)} más", style = MaterialTheme.typography.bodyLarge)
+                if (reading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else if (canPaste.isNotEmpty()) Text("Si ese plano está en el teléfono, búscalo: queda pegado a este, en su sitio.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (m.items.isNotEmpty()) Text("Lo que no se dibuja", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             for (item in m.items) {
