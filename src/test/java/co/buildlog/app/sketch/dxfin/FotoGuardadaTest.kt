@@ -353,6 +353,31 @@ class FotoGuardadaTest {
         bad(Foto().cmd(8) { rl(-1, 3) }.bytes())
     }
 
+    /** Revisión 0.24.0: 0 filas por 2 000 millones de columnas (16 bytes) recorría las columnas vacías una por una. */
+    @Test(timeout = 1_000) fun mallaConUnaMedidaEnCero_esDanadaYNoSeDemora() {
+        bad(Foto().cmd(8) { rl(0, Int.MAX_VALUE) }.bytes())
+        bad(Foto().cmd(8) { rl(Int.MAX_VALUE, 0) }.bytes())
+        val (ok, r) = dec(Foto().cmd(8) { rl(0, 0) }.bytes())
+        assertEquals(1, ok)
+        assertTrue(r.polys.isEmpty())
+    }
+
+    /** Revisión 0.24.0: con cifras enormes el largo daba infinito y la foto se rompía a medias, ya entregada una parte. */
+    @Test fun lineasSinFin_conCifrasEnormes_quedanFinitas_yLaFotoEntera() {
+        for (big in doubleArrayOf(1e307, 1e308)) {
+            val f = Foto()
+                .poly(-big, 0.0, big, 0.0)
+                .cmd(12) { pt(0.0, 0.0); pt(0.0, 1.0) }
+                .cmd(13) { pt(0.0, 0.0); pt(1.0, 1.0) }
+                .poly(0.0, 0.0, 1.0, 1.0)
+                .bytes()
+            val (_, r) = dec(f)
+            assertEquals("todo: lo de antes y lo de después de las líneas sin fin", 4, r.polys.size)
+            for (p in r.polys) for (v in p.xy) assertTrue(v.isFinite())
+            assertEquals(2e100, hypot(r.polys[1].x(1) - r.polys[1].x(0), r.polys[1].y(1) - r.polys[1].y(0)), 1e88)
+        }
+    }
+
     @Test fun lineasSinFin_milVecesLoDemas() {
         val f = Foto()
             .poly(0.0, 0.0, 10.0, 0.0)

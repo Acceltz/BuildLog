@@ -401,11 +401,15 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
         return max(1.0, max(byTol, byTurn)).coerceAtMost(720.0).toInt()
     }
 
-    /** 8: filas × columnas de puntos; se dibujan sus filas y sus columnas. */
+    /**
+     * 8: filas × columnas de puntos; se dibujan sus filas y sus columnas. Una medida en 0 con la otra no es una malla: sin esto,
+     * 0 × 2 000 millones pasaba la revisión y recorría las columnas vacías una por una (revisión 0.24.0).
+     */
     private fun mesh() {
         val rows = int(); val cols = int()
         if (rows < 0 || cols < 0) throw Bad()
         val n = rows.toLong() * cols
+        if (n == 0L && (rows != 0 || cols != 0)) throw Bad()
         needPoints(n)
         verts.clear()
         repeat(n.toInt()) { point(); verts.add(wx); verts.add(wy); if (!emit) ext(wx, wy) }
@@ -535,16 +539,19 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
         sink.text(tx, ty, h * grow, rot, s, 0, 0)
     }
 
-    /** 12 línea sin fin y 13 rayo (dos puntos): un tramo de 1000 veces lo que ocupa el resto de la foto. */
+    /**
+     * 12 línea sin fin y 13 rayo (dos puntos): un tramo de 1000 veces lo que ocupa el resto de la foto, con tope ([MAX_REACH]):
+     * con cifras enormes daba infinito y se rompía a mitad de la foto, ya entregada una parte (revisión 0.24.0).
+     */
     private fun ray(both: Boolean) {
         point(); val px = wx; val py = wy
         point()
         if (!emit) return
         val dx = wx - px; val dy = wy - py
         val l = hypot(dx, dy)
-        if (!(l > 0)) return
+        if (!(l > 0) || !l.isFinite()) return
         val size = if (x1 >= x0) max(x1 - x0, y1 - y0) else 0.0
-        val reach = 1000 * max(size, l)
+        val reach = min(1000 * max(size, l), MAX_REACH)
         val ux = dx / l * reach; val uy = dy / l * reach
         buf.clear()
         if (both) { buf.add(px - ux); buf.add(py - uy) } else { buf.add(px); buf.add(py) }
@@ -555,6 +562,8 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
     companion object {
         /** Los datos de las aristas que van antes de la visibilidad: colores, capas, tipos de línea y marcas de selección. */
         val EDGE_BEFORE_VIS = intArrayOf(0x1, 0x2, 0x4, 0x20)
+        /** Largo máximo de media línea sin fin: sumado a cualquier punto finito sigue siendo finito. */
+        const val MAX_REACH = 1e100
         val CP1252: Charset = Charset.forName("windows-1252")
     }
 }

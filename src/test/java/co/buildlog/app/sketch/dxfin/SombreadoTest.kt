@@ -91,6 +91,25 @@ class SombreadoTest {
         }
     }
 
+    /**
+     * Revisión 0.24.0: puntos y trazos sin huecos ya no salen como línea continua: cada punto va donde dice el patrón. Si el patrón
+     * mide 0 (solo puntos, sin nada entre ellos) sí es continua.
+     */
+    @Test fun puntosSinHuecos_vanDondeDiceElPatron_yUnPatronDeLargoCeroEsContinuo() {
+        val (n, segs) = run(listOf(franja), listOf(PatLine(0.0, 0.0, 0.0, 0.0, 1.0, doubleArrayOf(2.0, 0.0))))
+        assertEquals("5 trazos de 2 y 4 puntos entre ellos", 9, n)
+        val got = xs(segs)
+        val (dots, dashes) = got.partition { it.second - it.first < 0.1 }
+        assertEquals(listOf(2.0, 4.0, 6.0, 8.0), dots.map { ((it.first + it.second) / 2 * 1e9).roundToLong() / 1e9 })
+        assertEquals(5, dashes.size)
+        assertTrue(dashes.all { abs(it.second - it.first - 2.0) < 1e-9 })
+        for (cero in listOf(doubleArrayOf(0.0), doubleArrayOf(0.0, 0.0))) {
+            val (m, s) = run(listOf(franja), listOf(PatLine(0.0, 0.0, 0.0, 0.0, 1.0, cero)))
+            assertEquals(1, m)
+            assertEquals(10.0, len(s[0]), 1e-9)
+        }
+    }
+
     @Test fun elDesplazamientoALoLargo_correLosTrazosDeCadaParalela() {
         val caja = doubleArrayOf(0.0, 0.5, 10.0, 0.5, 10.0, 2.5, 0.0, 2.5)
         val (n, segs) = run(listOf(caja), listOf(PatLine(0.0, 0.0, 0.0, 1.0, 1.0, doubleArrayOf(1.0, -1.0))))
@@ -138,8 +157,8 @@ class SombreadoTest {
         assertEquals(-1, r(listOf(cuadrado), PatLine(0.0, 0.0, 0.0, 0.0, 1e-9, DoubleArray(0))))
         assertEquals(-1, r(listOf(cuadrado), PatLine(0.0, 0.0, 0.0, 0.0, 1.0, doubleArrayOf(1e-9, -1e-9))))
         assertEquals(-1, r(listOf(cuadrado), PatLine(0.0, 0.0, 0.0, 0.0, 1.0, doubleArrayOf(1e-12, -1e-12)), Int.MAX_VALUE))
-        // Coordenadas de verdad (MAGNA-SIRGAS) con el punto base en el origen: sigue cuadrando.
-        val lejos = DoubleArray(cuadrado.size) { cuadrado[it] + if (it % 2 == 0) 4_880_390.0 else 2_070_476.0 }
+        // Coordenadas grandes, como las de un plano real, con el punto base en el origen: sigue cuadrando.
+        val lejos = DoubleArray(cuadrado.size) { cuadrado[it] + if (it % 2 == 0) 5_000_000.0 else 2_000_000.0 }
         assertTrue("4 o 5 líneas, según dónde caigan", r(listOf(lejos), ansi31) in 4..5)
     }
 

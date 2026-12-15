@@ -133,7 +133,10 @@ internal object HatchFill {
         val nx = -dy; val ny = dx
         var kmin = 0L
         val dashes = pl.dashes
-        /** Largo del patrón; 0 = continua (sin huecos). */
+        /**
+         * Largo del patrón; 0 = continua: el patrón mide 0 (solo puntos sin nada entre ellos) o solo tiene trazos, sin huecos ni
+         * puntos. Con puntos y trazos (aunque no haya huecos) se dibuja cada cosa donde va (revisión 0.24.0).
+         */
         val period: Double
         /** Dónde empieza cada trazo dentro del patrón. */
         val pre = DoubleArray(dashes.size)
@@ -144,7 +147,7 @@ internal object HatchFill {
         init {
             var s = 0.0
             for (i in dashes.indices) { pre[i] = s; s += abs(dashes[i]) }
-            period = if (dashes.any { it < 0 } && s > 0) s else 0.0
+            period = if (s > 0 && dashes.any { it <= 0 }) s else 0.0
             dot = 0.01 * (if (period > 0) min(period, abs(h)) else abs(h))
         }
 
