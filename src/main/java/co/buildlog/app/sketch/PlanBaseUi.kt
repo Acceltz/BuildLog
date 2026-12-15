@@ -1,0 +1,635 @@
+package co.buildlog.app.sketch
+
+import android.content.Context
+import android.graphics.Paint
+import android.location.Location
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import co.buildlog.app.Geo
+import co.buildlog.app.Limits
+import co.buildlog.app.sketch.dxfin.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.util.Locale
+import kotlin.math.abs
+
+/** El último plano leído queda en memoria: volver al esquema no lo lee otra vez. */
+object PlanCache {
+    private var id: String? = null
+    private var d: DxfDrawing? = null
+    @Synchronized fun get(id: String): DxfDrawing? = if (this.id == id) d else null
+    @Synchronized fun put(id: String, d: DxfDrawing) { this.id = id; this.d = d }
+}
+
+/** Los textos del plano en el sistema del esquema (se dibujan encima del mapa: el fondo sin internet puede no traer letras). */
+class PlanTextsWorld(val x: DoubleArray, val y: DoubleArray, val h: DoubleArray, val rot: DoubleArray, val rgb: IntArray, val t: List<DxfText>) {
+    companion object {
+        fun of(d: DxfDrawing, fit: Fit): PlanTextsWorld {
+            val n = d.texts.size
+            val x = DoubleArray(n); val y = DoubleArray(n); val h = DoubleArray(n); val r = DoubleArray(n); val c = IntArray(n)
+            for (i in 0 until n) {
+                val t = d.texts[i]
+                val w = fit.map(P(t.x, t.y))
+                x[i] = w.x; y[i] = w.y; h[i] = t.h * fit.scale; r[i] = t.rot + fit.rotDeg
+                c[i] = t.rgb
+            }
+            return PlanTextsWorld(x, y, h, r, c, d.texts)
+        }
+    }
+}
+
+/** El plano de fondo en el editor: lo leído del archivo, sus líneas listas para dibujar y lo que se está mostrando (avisos, panel, diálogos). */
+class PlanState {
+    var drawing by mutableStateOf<DxfDrawing?>(null)
+    var drawingId: String? = null
+    var busy by mutableStateOf<String?>(null)
+    var progress by mutableFloatStateOf(-1f)
+    /** El usuario tocó «Cancelar» mientras se leía. */
+    @Volatile var cancel = false
+    var missing by mutableStateOf(false)
+    /** Las líneas de lo que se muestra, con sus versiones para ver de lejos (0.18.1: ya no van al mapa como GeoJSON). */
+    var lines by mutableStateOf<PlanLines?>(null)
+    var texts by mutableStateOf<PlanTextsWorld?>(null)
+    var report by mutableStateOf<String?>(null)
+    var error by mutableStateOf<String?>(null)
+    var sheet by mutableStateOf(false)
+    /** La hoja «Capas del plano» (0.23). */
+    var layers by mutableStateOf(false)
+    /** La hoja «Lo que el plano no muestra» (0.20.0). */
+    var missingSheet by mutableStateOf(false)
+    var system by mutableStateOf(false)
+    /** Dos puntos: la semejanza salió con otra escala; se pregunta qué hacer. */
+    var scaleAsk by mutableStateOf<Pair<Fit, Double>?>(null)
+    /** Los puntos ya tocados al ubicar con dos puntos (en el sistema del esquema). */
+    var marks by mutableStateOf<List<P>>(emptyList())
+    /** Lo que va al mapa: el plano entero o, con recorte, solo lo de adentro. */
+    var shown by mutableStateOf<DxfDrawing?>(null)
+    /** Se está tocando un recorte nuevo: se ve el plano entero y [clipDraft] (en el sistema del esquema). */
+    var editingClip by mutableStateOf(false)
+    var clipDraft by mutableStateOf<List<P>>(emptyList())
+    var clipCloud by mutableStateOf(true)
+    /** Escoger la forma del recorte. */
+    var clipAsk by mutableStateOf(false)
+    /** El plano abierto quedó lejos de quien lo abre: a cuántos km y dónde está la persona (en el sistema del esquema). */
+    var far by mutableStateOf<Pair<Double, P>?>(null)
+
+    /** «Plano en gris» (etapa 7): lo pone la pantalla del editor según sus ajustes. */
+    var gray by mutableStateOf(false)
+}
+
+/** Lee el plano del esquema (si tiene) y prepara sus líneas (cuando cambia el recorte) y sus textos (cuando cambia la ubicación). */
+@Composable
+fun rememberPlan(ed: Ed): PlanState {
+    val ctx = LocalContext.current
+    val st = remember { PlanState() }
+    val base = ed.sk.base
+    val file = base?.file
+    LaunchedEffect(file) {
+        st.missing = false
+        if (file == null) { st.drawing = null; st.drawingId = null; st.lines = null; st.texts = null; st.shown = null; return@LaunchedEffect }
+        if (st.drawingId == file && st.drawing != null) return@LaunchedEffect
+        PlanCache.get(file)?.let { st.drawing = it; st.drawingId = file; return@LaunchedEffect }
+        val f = PlanStore.file(PlanStore.dir(ctx), file)
+        if (f == null || !f.exists()) {
+            st.missing = true; st.drawing = null
+            st.error = "El archivo del plano «${base.name}» no está en este teléfono (por ejemplo, si el esquema llegó en una copia de " +
+                "seguridad: los planos no van en ella). Lo dibujado está completo; para ver el plano, ábrelo otra vez en «Plano › Cambiar el plano»."
+            return@LaunchedEffect
+        }
+        st.busy = "Leyendo el plano…"; st.cancel = false
+        val len = f.length().coerceAtLeast(1L)
+        val r = try {
+            withContext(Dispatchers.IO) {
+                runCatching { f.inputStream().use { DxfReader.read(it, DxfLimits.forDevice(java.io.File(ctx.cacheDir, "planos-tmp")),
+                    progress = { b -> st.progress = b.toFloat() / len }, cancelled = { st.cancel }) } }
+            }
+        } finally { st.busy = null; st.progress = -1f }
+        r.onSuccess { PlanCache.put(file, it); st.drawing = it; st.drawingId = file }
+            .onFailure { e ->
+                if (e is CancellationException && !st.cancel) throw e
+                if (!st.cancel) st.error = e.message ?: "No se pudo leer el plano"
+            }
+    }
+    val d = st.drawing
+    val fit = base?.fit
+    // Mientras se toca un recorte nuevo se ve el plano entero.
+    val clip = if (st.editingClip) null else base?.clip
+    // Las líneas no dependen de dónde esté el plano: moverlo o girarlo es inmediato (antes se reescribía el GeoJSON entero).
+    LaunchedEffect(d, clip, file) {
+        if (d == null || file == null) { st.lines = null; st.texts = null; st.shown = null; return@LaunchedEffect }
+        val shown = if (clip == null) d else withContext(Dispatchers.Default) { PlanCut.cut(d, PlanCut.outline(clip)) }
+        st.shown = shown
+        st.lines = withContext(Dispatchers.Default) {
+            // Sin memoria para las versiones de lejos: sin líneas (con aviso), pero la app sigue.
+            try { PlanLines.of(shown) { !isActive } } catch (e: OutOfMemoryError) { st.error = "El plano es muy grande para la memoria de este teléfono: no se ven sus líneas."; null }
+        }
+    }
+    val shown = st.shown
+    LaunchedEffect(shown, fit) {
+        st.texts = if (shown == null || fit == null) null else withContext(Dispatchers.Default) { PlanTextsWorld.of(shown, fit) }
+    }
+    return st
+}
+
+/** El color de una línea o un texto del plano sobre el fondo: el mapa o el papel ([dark] falso) o el negro. */
+fun planColor(rgb: Int, dark: Boolean): Int = if (dark) Aci.onDark(rgb) else Aci.onMap(rgb)
+
+/**
+ * El plano de fondo (sus líneas, 0.18.1, y sus textos) y las marcas de los dos puntos, encima del mapa o del papel. A lo sumo 400
+ * textos a la vez, los que se alcanzan a leer. [dark]: fondo negro.
+ */
+@Composable
+fun PlanOverlay(ed: Ed, st: PlanState, dark: Boolean) {
+    val base = ed.sk.base ?: return
+    val d = st.drawing
+    val tw = st.texts
+    val visible = remember(d, base.vis, base.freeze) { d?.let { dd -> BooleanArray(dd.layers.size) { base.visible(dd.layers[it].name, dd.layers[it].visible) } } }
+    val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val linePaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT } }
+    val dotPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND } }
+    val pl = st.lines
+    val v = ed.view
+    val marks = st.marks
+    // El borde del recorte en el sistema del esquema (la nube roja); mientras se toca uno nuevo, no se ve el de antes.
+    val edge = remember(base.clip, base.fit) {
+        base.clip?.let { c -> PlanCut.outline(c).let { o -> List(o.size / 2) { base.fit.map(P(o[2 * it], o[2 * it + 1])) } } }
+    }
+    val draft = st.clipDraft
+    Canvas(Modifier.fillMaxSize()) {
+        val a = (base.alpha * 255).toInt().coerceIn(0, 255)
+        fun col(rgb: Int) = (if (st.gray) 0x8A8A8A else planColor(rgb, dark)) or (a shl 24)
+        if (pl != null && visible != null && !st.missing) drawIntoCanvas { c ->
+            val cv = c.nativeCanvas
+            linePaint.strokeWidth = 1.2.dp.toPx(); dotPaint.strokeWidth = 5.dp.toPx()
+            pl.draw(v, base.fit, size.width, size.height, visible,
+                { rgb, pts, n -> linePaint.color = col(rgb); cv.drawLines(pts, 0, n, linePaint) },
+                { rgb, pts, n -> dotPaint.color = col(rgb); cv.drawPoints(pts, 0, n, dotPaint) })
+        }
+        if (tw != null && visible != null) drawIntoCanvas { c ->
+            val cv = c.nativeCanvas
+            val ppm = v.ppm
+            var drawn = 0
+            for (i in tw.x.indices) {
+                val t = tw.t[i]
+                if (t.layer !in visible.indices || !visible[t.layer]) continue
+                val px = (tw.h[i] * ppm).toFloat()
+                if (px < 6f || px > 400f) continue
+                val p = P(tw.x[i], tw.y[i])
+                val sx = v.sx(p); val sy = v.sy(p)
+                val reach = px * (minOf(t.s.length, 60) + 2)
+                if (sx < -reach || sy < -reach || sx > size.width + reach || sy > size.height + reach) continue
+                paint.textSize = px / 0.7f
+                paint.color = col(tw.rgb[i])
+                paint.textAlign = when (t.ha) { 1 -> Paint.Align.CENTER; 2 -> Paint.Align.RIGHT; else -> Paint.Align.LEFT }
+                val lines = t.s.split('\n')
+                val lh = px * 1.6f
+                val total = (lines.size - 1) * lh
+                val y0 = when (t.va) { 3 -> px; 2 -> px - (px + total) / 2; 1 -> -total; else -> 0f }
+                cv.save()
+                cv.rotate(v.screenDeg(tw.rot[i]), sx, sy)
+                for ((k, s) in lines.withIndex()) cv.drawText(s, sx, sy + y0 + k * lh, paint)
+                cv.restore()
+                if (++drawn >= 400) break
+            }
+        }
+        val red = Color(0xFFD32F2F)
+        if (edge != null && !st.editingClip && edge.size >= 3) {
+            val path = androidx.compose.ui.graphics.Path()
+            for ((k, w) in edge.withIndex()) if (k == 0) path.moveTo(v.sx(w), v.sy(w)) else path.lineTo(v.sx(w), v.sy(w))
+            path.close()
+            drawPath(path, red, style = Stroke(3.dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        }
+        if (draft.isNotEmpty()) {
+            val pts = draft.map { Offset(v.sx(it), v.sy(it)) }
+            for (k in 1 until pts.size) drawLine(red, pts[k - 1], pts[k], 3.dp.toPx())
+            if (pts.size >= 3) drawLine(red.copy(alpha = 0.5f), pts.last(), pts.first(), 2.dp.toPx(),
+                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(18f, 12f)))
+            for (o in pts) drawCircle(red, 6.dp.toPx(), o)
+        }
+        for ((k, m) in marks.withIndex()) {
+            val o = Offset(v.sx(m), v.sy(m))
+            val col = if (k % 2 == 0) Color(0xFFD32F2F) else Color(0xFF1565C0)
+            drawCircle(col, 14f, o, style = Stroke(4f))
+            drawLine(col, o - Offset(22f, 0f), o + Offset(22f, 0f), 3f)
+            drawLine(col, o - Offset(0f, 22f), o + Offset(0f, 22f), 3f)
+        }
+    }
+}
+
+/** El nombre con que llegó el archivo (o «plano.dxf»). */
+fun planName(c: Context, uri: Uri): String {
+    val n = runCatching {
+        c.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+    return Limits.cut(n?.takeIf { it.isNotBlank() } ?: "plano.dxf", PlanBaseJson.NAME_MAX)
+}
+
+private fun fmtInt(n: Int) = PlanMissing.fmt(n)
+private fun fmtKm(km: Double) = if (km < 10) String.format(Locale.US, "%.1f", km).replace('.', ',') else fmtInt(km.toInt())
+
+/** Lo que se le dice al usuario de cómo quedó ubicado el plano. */
+fun placeText(b: PlanBase, sketchEpsg: Int): String = when (b.how) {
+    How.GEODATA -> "Ubicado con el sistema que trae el plano (GEODATA): " + Proj.byEpsg(sketchEpsg).label()
+    How.GUESS -> "Ubicado por el tamaño de sus coordenadas: " + Proj.byEpsg(b.epsg.takeIf { it != 0 } ?: sketchEpsg).label()
+    How.POINTS -> "Ubicado con dos puntos tocados en el plano y en el mapa"
+    How.MANUAL -> if (b.epsg != 0) "Sistema escogido a mano: " + Proj.byEpsg(b.epsg).label() else "Sin ubicar: falta tocar dos puntos"
+}
+
+/**
+ * Abre el plano [uri]: lo copia a la app sin cambiarlo, lo lee, lo ubica (GEODATA; si no, por el tamaño de las coordenadas con el
+ * GPS; si no, deja que el usuario toque dos puntos) y lo pone de fondo del esquema. [me]: dónde está el teléfono, si se sabe.
+ */
+suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location?, onPoints: () -> Unit) {
+    val name = withContext(Dispatchers.IO) { planName(c, uri) }
+    val limits = DxfLimits.forDevice(java.io.File(c.cacheDir, "planos-tmp"))
+    val dir = PlanStore.dir(c)
+    st.cancel = false
+    var id: String? = null
+    val d = try {
+        st.busy = "Guardando el plano…"; st.progress = -1f
+        id = withContext(Dispatchers.IO) {
+            val input = c.contentResolver.openInputStream(uri) ?: throw java.io.IOException("No se pudo abrir el archivo")
+            input.use { PlanStore.save(dir, it, limits.maxBytes) { st.cancel } }
+        }
+        val f = PlanStore.file(dir, id)!!
+        st.busy = "Leyendo «$name»…"
+        val len = f.length().coerceAtLeast(1L)
+        val r = withContext(Dispatchers.IO) {
+            f.inputStream().use { DxfReader.read(it, limits, progress = { b -> st.progress = b.toFloat() / len }, cancelled = { st.cancel }) }
+        }
+        if (r.isEmpty) throw DxfError("«$name» no tiene nada dibujado en el espacio modelo" +
+            (if (r.info.paperSpace > 0) " (lo que trae está en las presentaciones)." else "."))
+        r
+    } catch (e: CancellationException) {
+        id?.let { PlanStore.file(dir, it)?.delete() }
+        if (st.cancel) return else throw e
+    } catch (e: Throwable) {
+        // También sin memoria (un archivo armado a propósito), como ya hace la carga del plano: se avisa en vez de cerrar la app.
+        id?.let { PlanStore.file(dir, it)?.delete() }
+        st.error = when (e) {
+            is DxfError -> e.message
+            is OutOfMemoryError -> "«$name» no cabe en la memoria del teléfono. En el PC guarda solo la parte que necesitas."
+            else -> "No se pudo leer «$name»: ${e.message ?: "archivo dañado"}"
+        }
+        return
+    } finally {
+        st.busy = null; st.progress = -1f
+    }
+    val id0 = id!!
+    st.busy = "Ubicando el plano…"
+    val geo = d.geo?.let { PlanPlace.fromGeo(it) }
+    val gps: Location?
+    val guess: List<Candidate>
+    try {
+        gps = me ?: if (Geo.hasPermission(c)) withTimeoutOrNull(4000) { runCatching { Geo.current(c, 4000) }.getOrNull() } else null
+        guess = if (geo?.placement == null) withContext(Dispatchers.Default) { PlanPlace.guess(d, gps?.latitude, gps?.longitude) } else emptyList()
+    } finally { st.busy = null }
+    val box = PlanPlace.robustBox(d)?.toList()
+    PlanCache.put(id0, d)
+    st.drawing = d; st.drawingId = id0
+    val lines = ArrayList<String>()
+    lines += "«$name»: ${fmtInt(d.lines.count)} líneas, ${fmtInt(d.points.count)} puntos, ${fmtInt(d.texts.size)} textos y " +
+        "${fmtInt(d.layers.count { it.count > 0 })} capas."
+    val placed = geo?.placement ?: guess.firstOrNull()?.placement()
+    if (placed != null) {
+        val how = if (geo?.placement != null) How.GEODATA else How.GUESS
+        val b = PlanBase(id0, name, how, placed.epsg, placed.fit, box)
+        ed.attachPlan(b, placed.epsg)
+        lines += placeText(b, placed.epsg) + "."
+        val g = guess.firstOrNull()
+        if (how == How.GUESS && g != null) {
+            if (g.km != null) lines += "Queda a ${fmtKm(g.km)} km de ti" + (if (g.km > PlanPlace.FAR_KM) ": revisa que sea el sistema correcto." else ".")
+            if (guess.size > 1 && g.km == null) lines += "Sin tu ubicación también podría ser otro sistema: revísalo en «Plano de fondo»."
+        }
+        if (geo != null && geo.placement != null && geo.name != null) lines += "Sistema del archivo: ${geo.name}."
+    } else {
+        if (geo?.name != null) lines += "El plano dice estar en «${geo.name}», un sistema que la app todavía no conoce."
+        lines += "No trae coordenadas del mapa (o no se reconocen): ubícalo tocando dos puntos."
+        // Mientras tanto, en el centro de lo que se ve (o donde estás, o donde quedó el mapa), con sus unidades.
+        val u = PlanPlace.guessUnit(d)
+        if (d.info.insUnits == 0 && u == 0.001) box?.let { b ->
+            lines += "El archivo no dice sus unidades: se tomó en milímetros (mide unos ${fmtInt(((b[2] - b[0]) * u).toInt())} × " +
+                "${fmtInt(((b[3] - b[1]) * u).toInt())} m). Si no es así, ubícalo con dos puntos: la escala sale sola."
+        }
+        val c0 = PlanPlace.center(d) ?: P(0.0, 0.0)
+        val here = if (ed.sk.geo && ed.port !== ed.localPort) ed.center() else {
+            val ll = gps?.let { it.latitude to it.longitude } ?: SketchCamera.load(c)?.let { it.first to it.second } ?: (4.6 to -74.1)
+            Proj.forward(ed.sk.crs, ll.first, ll.second).let { P(it[0], it[1]) }
+        }
+        ed.attachPlan(PlanBase(id0, name, How.MANUAL, 0, Fit(c0, here, u, 0.0), box), ed.sk.epsg)
+    }
+    d.info.limit?.let { lines += it }
+    lines += PlanMissing.dialogWarnings(d.info)
+    // Lo que no se dibuja ya no se lista aquí: una línea y el botón «Ver qué falta» (hoja «Lo que el plano no muestra»).
+    PlanMissing.dialogLine(PlanMissing.of(d.info))?.let { lines += it }
+    ed.planBox()?.let { b -> ed.fitFirst = b; ed.port.fit(b) }
+    st.report = lines.joinToString("\n")
+    if (placed == null) { onPoints(); return }
+    // Ubicado lejos de quien lo abre (pedido del usuario: «se queda allá en lugar de mi ubicación»): se pregunta si traerlo.
+    if (gps != null) ed.planKm(gps.latitude, gps.longitude)?.takeIf { it > PlanPlace.FAR_KM }?.let { km ->
+        val en = Proj.forward(ed.sk.crs, gps.latitude, gps.longitude)
+        st.far = km to P(en[0], en[1])
+    }
+}
+
+/**
+ * Ubicar el plano con dos puntos: se toca un punto del plano y dónde queda en el mapa, y luego otro. Con el primero el plano se
+ * corre; con el segundo se gira (y se escala solo si el usuario lo acepta).
+ */
+fun startTwoPoints(ed: Ed, st: PlanState, say: (String) -> Unit) {
+    if (ed.sk.base == null) return
+    ed.cancel(); ed.stopPick(); ed.sel = null
+    var p1: P? = null; var w1: P? = null; var p2: P? = null
+    val unit = ed.sk.base?.fit?.scale ?: 1.0
+    fun end() { ed.picker = null; ed.pickCancel = null; st.marks = emptyList() }
+    ed.pickCancel = { end() }
+    ed.pickText = "1 de 4 · Toca un punto del plano que reconozcas en el mapa (una esquina, un poste, un sardinel)"
+    ed.picker = { w ->
+        val cur = ed.sk.base?.fit
+        when {
+            cur == null -> end()
+            p1 == null -> {
+                p1 = cur.inverse(w); st.marks = listOf(w)
+                ed.pickText = "2 de 4 · Ahora toca dónde queda ese punto en el mapa"
+            }
+            w1 == null -> {
+                w1 = w
+                ed.placePlan(How.MANUAL, 0, Fit(p1!!, w, cur.ar, cur.ai), ed.sk.epsg)
+                st.marks = listOf(w)
+                ed.pickText = "3 de 4 · Toca otro punto del plano, lejos del primero"
+            }
+            p2 == null -> {
+                val q = cur.inverse(w)
+                if (hypotP(q, p1!!) * cur.scale < 2.0) say("Ese punto está muy cerca del primero: toca uno más lejos")
+                else { p2 = q; st.marks = listOf(w1!!, w); ed.pickText = "4 de 4 · Toca dónde queda ese segundo punto en el mapa" }
+            }
+            else -> {
+                val f = Fit.twoPoints(p1!!, p2!!, w1!!, w)
+                if (f == null) say("Los dos puntos del mapa coinciden: toca otro sitio")
+                else {
+                    end()
+                    val k = f.scale / unit
+                    if (abs(k - 1) > 0.02) st.scaleAsk = f to unit
+                    else placePoints(ed, Fit(f.p0, f.w0, f.ar / k, f.ai / k))
+                }
+            }
+        }
+    }
+}
+
+private fun hypotP(a: P, b: P) = kotlin.math.hypot(a.x - b.x, a.y - b.y)
+
+/** Deja el plano ubicado con [f] (dos puntos) y lo muestra. */
+fun placePoints(ed: Ed, f: Fit) {
+    ed.placePlan(How.POINTS, 0, f, ed.sk.epsg)
+    ed.planBox()?.let { ed.port.fit(it) }
+}
+
+/** Avisos de la lectura, «Leyendo…» y errores del plano. */
+@Composable
+fun PlanDialogs(ed: Ed, st: PlanState, onPoints: () -> Unit = {}) {
+    st.busy?.let { msg ->
+        AlertDialog(onDismissRequest = {}, title = { Text(msg) }, text = {
+            if (st.progress in 0f..1f) LinearProgressIndicator(progress = { st.progress }, Modifier.fillMaxWidth())
+            else LinearProgressIndicator(Modifier.fillMaxWidth())
+        }, confirmButton = { TextButton(onClick = { st.cancel = true }, enabled = !st.cancel) { Text("Cancelar") } })
+    }
+    st.error?.let { msg ->
+        AlertDialog(onDismissRequest = { st.error = null }, title = { Text("No se pudo abrir el plano") }, text = { Text(msg) },
+            confirmButton = { TextButton(onClick = { st.error = null }) { Text("Entendido") } })
+    }
+    st.report?.let { msg ->
+        AlertDialog(onDismissRequest = { st.report = null }, title = { Text("Plano de fondo") },
+            text = {
+                Column {
+                    Text(msg, Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()))
+                    // «Ver qué falta» va aquí y no entre los botones de abajo: así no se aprietan con letra grande.
+                    if (st.drawing?.let { PlanMissing.of(it.info).total } ?: 0 > 0)
+                        TextButton(onClick = { st.report = null; st.missingSheet = true }) { Text("Ver qué falta") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { st.report = null }) { Text("Listo") } },
+            dismissButton = if (ed.sk.base?.how == How.GUESS) ({ TextButton(onClick = { st.report = null; st.system = true }) { Text("Cambiar el sistema") } }) else null)
+    }
+    // Después del resumen: el plano quedó lejos de quien lo abre.
+    st.far?.takeIf { st.report == null && st.busy == null && !st.system }?.let { (km, here) ->
+        AlertDialog(onDismissRequest = { st.far = null }, title = { Text("El plano queda lejos de ti") },
+            text = { Text("Según sus coordenadas queda a ${fmtKm(km)} km de donde estás. Puedes traerlo a tu ubicación (y luego afinarlo " +
+                "tocando dos puntos) o dejarlo donde dicen sus coordenadas.") },
+            confirmButton = { TextButton(onClick = {
+                st.far = null; ed.bringPlan(here); ed.planBox()?.let { ed.port.fit(it) }; onPoints()
+            }) { Text("Traerlo a mi ubicación") } },
+            dismissButton = { TextButton(onClick = { st.far = null }) { Text("Dejarlo donde va") } })
+    }
+    st.scaleAsk?.let { (f, unit) ->
+        val k = f.scale / unit
+        AlertDialog(onDismissRequest = { st.scaleAsk = null }, title = { Text("La escala no cuadra") },
+            text = { Text("Con esos dos puntos el plano queda ${String.format(Locale.US, "%.3f", k).replace('.', ',')} veces más grande. " +
+                "Si el plano está a escala, lo normal es dejar su escala (quizá un punto quedó corrido); si no, estirarlo.") },
+            confirmButton = { TextButton(onClick = { st.scaleAsk = null; placePoints(ed, Fit(f.p0, f.w0, f.ar / k, f.ai / k)) }) { Text("Dejar su escala") } },
+            dismissButton = { TextButton(onClick = { st.scaleAsk = null; placePoints(ed, f) }) { Text("Estirarlo") } })
+    }
+}
+
+/** El panel del plano de fondo: cómo quedó ubicado, capas, opacidad, ver todo y quitar. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlanSheet(ed: Ed, st: PlanState, onReplace: () -> Unit) {
+    val b = ed.sk.base ?: run { st.sheet = false; return }
+    val d = st.drawing
+    // Las capas con lo que les queda dentro del recorte (las que quedan vacías no salen en la lista).
+    val shown = st.shown ?: d
+    var removeAsk by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = { st.sheet = false }) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp)) {
+            Text(b.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(placeText(b, ed.sk.epsg), style = MaterialTheme.typography.bodyMedium)
+            if (st.missing) Text("El archivo del plano no está en este teléfono (por ejemplo, si el esquema llegó en una copia de seguridad). " +
+                "Ábrelo otra vez con «Cambiar el plano».", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { st.sheet = false; st.system = true }, enabled = d != null) { Text("Ubicación") }
+                OutlinedButton(onClick = { st.sheet = false; ed.planBox()?.let { ed.port.fit(it) } }) { Text("Ver todo") }
+                OutlinedButton(onClick = { removeAsk = true }) { Text("Quitar") }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (b.clip == null) OutlinedButton(onClick = { st.sheet = false; st.clipAsk = true }, enabled = d != null) { Text("Recortar") }
+                else {
+                    OutlinedButton(onClick = { st.sheet = false; st.clipAsk = true }, enabled = d != null) { Text("Cambiar el recorte") }
+                    OutlinedButton(onClick = { ed.planClip(null) }) { Text("Quitar el recorte") }
+                }
+            }
+            Text(if (b.clip == null) "Recortar: deja en el mapa solo una parte del plano, dentro de una nube roja o de otra figura."
+                else "En el mapa va solo lo de adentro del recorte. Se puede deshacer.", style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Opacidad", Modifier.width(88.dp))
+                Slider(b.alpha, { ed.planLook(b.copy(alpha = it)) }, Modifier.weight(1f), valueRange = 0.15f..1f)
+            }
+            if (shown != null) OutlinedButton(onClick = { st.layers = true }, Modifier.heightIn(min = 48.dp)) { Text("Capas del plano") }
+            TextButton(onClick = { st.sheet = false; onReplace() }) { Text("Cambiar el plano (abrir otro DXF o DWG)") }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+    // «Capas del plano»: desde aquí se abre encima de este panel; desde la barra del plano la pone el editor (solo si este panel está cerrado).
+    if (st.layers) PlanLayersSheet(ed, st)
+    if (removeAsk) AlertDialog(onDismissRequest = { removeAsk = false }, title = { Text("¿Quitar el plano de fondo?") },
+        text = { Text("Lo dibujado se queda. Se puede deshacer.") },
+        confirmButton = { TextButton(onClick = { removeAsk = false; st.sheet = false; ed.removePlan() }) { Text("Quitar") } },
+        dismissButton = { TextButton(onClick = { removeAsk = false }) { Text("Cancelar") } })
+}
+
+/** Escoger cómo se ubica el plano: los sistemas en que cae dentro de Colombia (con la distancia al teléfono) o dos puntos. */
+@Composable
+fun PlanSystemDialog(ed: Ed, st: PlanState, me: Location?, onPoints: () -> Unit) {
+    val b = ed.sk.base ?: run { st.system = false; return }
+    val d = st.drawing ?: run { st.system = false; return }
+    val cands by produceState<List<Candidate>?>(null, d, me) {
+        value = withContext(Dispatchers.Default) { PlanPlace.guess(d, me?.latitude, me?.longitude) }
+    }
+    val geo = remember(d) { d.geo?.let { PlanPlace.fromGeo(it) } }
+    AlertDialog(onDismissRequest = { st.system = false }, title = { Text("¿Dónde va el plano?") }, text = {
+        Column {
+            Text("El sistema de coordenadas en que se dibujó el plano. Lo que dibujaste encima se mueve con él.", style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(8.dp))
+            val list = cands
+            if (list == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                geo?.placement?.let { g ->
+                    item {
+                        Option("Lo que dice el plano (GEODATA): ${Proj.byEpsg(g.epsg).label()}", b.how == How.GEODATA) {
+                            st.system = false; ed.placePlan(How.GEODATA, g.epsg, g.fit, g.epsg); ed.planBox()?.let { ed.port.fit(it) }
+                        }
+                    }
+                }
+                items(list) { c ->
+                    val unit = if (c.unit == 1.0) "" else " · en " + when (c.unit) { 0.001 -> "milímetros"; 0.01 -> "centímetros"; 0.0254 -> "pulgadas"; 0.3048 -> "pies"; else -> "otras unidades" }
+                    val far = c.km?.let { " · a ${fmtKm(it)} km de ti" } ?: ""
+                    val now = b.epsg == c.crs.epsg && b.how != How.POINTS && abs(b.fit.scale - c.unit) < 1e-12
+                    Option(c.crs.label() + unit + far, now) {
+                        st.system = false
+                        val p = c.placement()
+                        ed.placePlan(How.MANUAL, c.crs.epsg, p.fit, c.crs.epsg)
+                        ed.planBox()?.let { ed.port.fit(it) }
+                    }
+                }
+                item {
+                    Option("Con dos puntos (coordenadas locales, o si queda corrido)", b.how == How.POINTS) { st.system = false; onPoints() }
+                }
+                if (list.isEmpty()) item {
+                    Text("Sus coordenadas no caen en Colombia en ningún sistema conocido: son locales.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }, confirmButton = { TextButton(onClick = { st.system = false }) { Text("Cerrar") } })
+}
+
+@Composable
+private fun Option(text: String, selected: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected, onClick)
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** Formas del recorte del plano (etapa 6.2). */
+enum class ClipShape { CLOUD, RECT, POLY }
+
+/** Escoger con qué forma se recorta el plano. */
+@Composable
+fun PlanClipDialog(st: PlanState, onPick: (ClipShape) -> Unit) {
+    AlertDialog(onDismissRequest = { st.clipAsk = false }, title = { Text("Recortar el plano") }, text = {
+        Column {
+            Text("Solo lo de adentro queda en el mapa. Lo que ya dibujaste no cambia.", style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(8.dp))
+            for ((shape, title, how) in listOf(
+                Triple(ClipShape.CLOUD, "Nube", "Tocas puntos alrededor; el borde queda como nube roja"),
+                Triple(ClipShape.RECT, "Rectángulo", "Tocas dos esquinas"),
+                Triple(ClipShape.POLY, "Polígono", "Tocas puntos alrededor; lados rectos en rojo"))) {
+                Column(Modifier.fillMaxWidth().clickable { st.clipAsk = false; onPick(shape) }.padding(vertical = 8.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    Text(how, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }, confirmButton = { TextButton(onClick = { st.clipAsk = false }) { Text("Cancelar") } })
+}
+
+/**
+ * Tocar el recorte del plano: el rectángulo con dos esquinas (con los lados Este-Norte); la nube y el polígono con los puntos que
+ * se toquen y «Listo». Se ve el plano entero mientras tanto. Un recorte que no encierra nada del plano no se acepta.
+ */
+fun startClip(ed: Ed, st: PlanState, shape: ClipShape, scope: kotlinx.coroutines.CoroutineScope, say: (String) -> Unit) {
+    if (ed.sk.base == null) return
+    ed.cancel(); ed.stopPick(); ed.sel = null
+    val pts = ArrayList<P>()
+    val noun = if (shape == ClipShape.CLOUD) "la nube" else "la figura"
+    fun end() {
+        ed.picker = null; ed.pickCancel = null; ed.pickDone = null; ed.pickUndo = null; ed.pickCanDone = false
+        st.clipDraft = emptyList(); st.editingClip = false
+    }
+    fun show() {
+        st.clipDraft = pts.toList()
+        ed.pickCanDone = pts.size >= 3
+        ed.pickText = when {
+            shape == ClipShape.RECT -> if (pts.isEmpty()) "1 de 2 · Toca una esquina de la parte del plano que quieres dejar"
+                else "2 de 2 · Toca la esquina opuesta"
+            pts.size < 3 -> "Toca puntos alrededor de la parte del plano que quieres dejar (${pts.size} de al menos 3)"
+            else -> "${pts.size} puntos · Toca más o «Listo» para cerrar $noun"
+        }
+    }
+    /** Falso si la figura casi no encierra nada (se sigue tocando). */
+    fun finish(world: List<P>): Boolean {
+        val cur = ed.sk.base ?: run { end(); return true }
+        if (abs(PlanCut.area(world)) < 1.0) { say("La figura casi no encierra nada: toca puntos más separados"); return false }
+        val clip = PlanClip(world.map { cur.fit.inverse(it) }, shape == ClipShape.CLOUD)
+        val d = st.drawing
+        end()
+        scope.launch {
+            val some = d == null || withContext(Dispatchers.Default) { PlanCut.anyInside(d, PlanCut.outline(clip)) }
+            if (!some) { say("Dentro de esa figura no hay nada del plano: no se recortó. Prueba otra vez."); return@launch }
+            ed.planClip(clip)
+            ed.planBox()?.let { ed.port.fit(it) }
+        }
+        return true
+    }
+    st.clipCloud = shape == ClipShape.CLOUD
+    st.editingClip = true
+    ed.pickCancel = { end() }
+    if (shape != ClipShape.RECT) {
+        ed.pickDone = { if (pts.size >= 3) finish(pts.toList()) }
+        ed.pickUndo = { if (pts.isNotEmpty()) { pts.removeAt(pts.lastIndex); show() } }
+    }
+    show()
+    ed.picker = { w ->
+        pts += w
+        if (shape == ClipShape.RECT && pts.size == 2) {
+            val a = pts[0]; val c = pts[1]
+            if (!finish(listOf(a, P(c.x, a.y), c, P(a.x, c.y)))) pts.removeAt(1)
+        } else if (pts.size >= PlanCut.MAX_PTS) finish(pts.toList())
+        if (ed.picker != null) show()
+    }
+}

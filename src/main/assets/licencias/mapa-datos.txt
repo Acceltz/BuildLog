@@ -1,0 +1,20 @@
+Mapa de fondo (modo Mapa, esquemas y minimapa de la cámara)
+
+Datos del mapa: © colaboradores de OpenStreetMap. Disponibles con la licencia
+Open Database License (ODbL) 1.0: https://www.openstreetmap.org/copyright
+Las teselas son una «obra producida» (Produced Work) con esos datos.
+
+Esquema y diseño: © OpenMapTiles (https://openmaptiles.org/), estilo «Liberty».
+Servidor y paquetes: OpenFreeMap (https://openfreemap.org/), sin clave ni cuenta.
+
+Con internet, el teléfono descarga el mapa de OpenFreeMap solo mientras el mapa está
+abierto, y MapLibre guarda una copia temporal para no descargarlo otra vez.
+
+Mapas sin internet (Configuración › Mapas sin internet): las zonas son recortes del mapa
+completo que publica OpenFreeMap cada semana, hechos sin cambiar los datos y publicados
+en el repositorio público de versiones de BuildLog en GitHub. Se descargan solo cuando
+tú lo pides y quedan guardados en el teléfono. La fecha de los datos de cada zona se ve
+en esa pantalla.
+
+El crédito «© OpenStreetMap · OpenMapTiles · OpenFreeMap» se muestra siempre sobre el
+mapa, también sin internet, y en la imagen del mapa que se agrega a un informe.

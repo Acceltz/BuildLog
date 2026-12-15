@@ -1,0 +1,12 @@
+*.iml
+.gradle
+local.properties
+build
+referencias/
+.kotlin
+.claude/worktrees/
+# Cosas locales que no van al repo: planos del usuario, capturas de pruebas, herramientas, guiones del emulador
+/local/
+
+# Instrucciones de trabajo locales (no van al repositorio público)
+/CLAUDE.md

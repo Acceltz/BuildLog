@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copia de seguridad de Android (hasta Android 11): el equipo de Dropbox no viaja (su token va cifrado con una llave de este teléfono). -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="team.xml" />
+    <exclude domain="sharedpref" path="directorio.xml" />
+    <exclude domain="file" path="directorio.bld" />
+    <!-- Mapas sin internet: decenas de MB que se vuelven a descargar (Android no guarda copias de más de 25 MB por app). -->
+    <exclude domain="file" path="mapas/" />
+    <!-- Planos DXF recibidos (hasta 200 MB cada uno): copias de archivos que el usuario ya tiene. -->
+    <exclude domain="file" path="planos/" />
+</full-backup-content>

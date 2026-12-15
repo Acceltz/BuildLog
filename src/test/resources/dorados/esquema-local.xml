@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.landxml.org/schema/LandXML-1.2 http://www.landxml.org/schema/LandXML-1.2/LandXML-1.2.xsd" version="1.2" date="2025-12-07" time="04:33:20" readOnly="false" language="English">
+  <Units>
+    <Metric areaUnit="squareMeter" linearUnit="meter" volumeUnit="cubicMeter" temperatureUnit="celsius" pressureUnit="milliBars" diameterUnit="millimeter" angularUnit="decimal degrees" directionUnit="decimal degrees"/>
+  </Units>
+  <Project name="Esquema de prueba" desc="PROYECTO CRA 9"/>
+  <Application name="BuildLog 0.16.0" manufacturer="BuildLog" desc="Modo Esquema"/>
+  <CgPoints name="Esquema de prueba">
+    <CgPoint name="1" desc="P1">11 30</CgPoint>
+  </CgPoints>
+  <Alignments name="Esquema de prueba">
+    <Alignment name="Calzada 1 - eje" length="110" staStart="0">
+      <CoordGeom>
+        <Line staStart="0" length="60"><Start>0 0</Start><End>0 60</End></Line>
+        <Line staStart="60" length="50"><Start>0 60</Start><End>30 100</End></Line>
+      </CoordGeom>
+    </Alignment>
+    <Alignment name="Eje Calle 5" length="110" staStart="120">
+      <CoordGeom>
+        <Line staStart="120" length="60"><Start>0 0</Start><End>0 60</End></Line>
+        <Line staStart="180" length="50"><Start>0 60</Start><End>30 100</End></Line>
+      </CoordGeom>
+    </Alignment>
+  </Alignments>
+</LandXML>

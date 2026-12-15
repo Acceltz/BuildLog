@@ -1,0 +1,9 @@
+Logo del Instituto Nacional de Vías (INVÍAS), Colombia.
+
+Fuente: Wikimedia Commons, «File:INVÍAS_Colombia_logo.png»
+https://commons.wikimedia.org/wiki/File:INV%C3%8DAS_Colombia_logo.png
+Autor: Instituto Nacional de Vías (https://www.invias.gov.co/)
+Licencia: dominio público. Es una marca registrada de INVÍAS.
+
+BuildLog lo usa solo en el encabezado del formato INVIAS de los informes, para identificar a la entidad.
+No indica que INVÍAS respalde ni patrocine esta app.

@@ -1,0 +1,10 @@
+OpenMapTiles (esquema de los datos del mapa)
+
+Los datos del mapa (de internet y de las zonas descargadas) están organizados con el esquema
+de OpenMapTiles (https://openmaptiles.org, https://github.com/openmaptiles/openmaptiles).
+
+El esquema y el diseño de OpenMapTiles tienen la licencia Creative Commons Atribución 4.0
+Internacional (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/legalcode
+
+Crédito exigido: «© OpenMapTiles», con enlace a https://openmaptiles.org/.
+BuildLog lo muestra siempre sobre el mapa y en la imagen del mapa que se agrega a un informe.

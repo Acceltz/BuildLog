@@ -1,0 +1,114 @@
+package co.buildlog.app.sketch
+
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.roundToLong
+
+/**
+ * Los dos estados del editor de planos (0.23): [VER] = «solo ver» (el plano a pantalla completa, sin la cinta; nada lo cambia sin
+ * tocar «Editar») y [EDITAR] = la pantalla de siempre, con la cinta.
+ */
+enum class Mode { VER, EDITAR }
+
+/** Lo puro de «solo ver» y «editar» (sin Android): se prueba en el PC (`PlanoSoloVerTest`). */
+object PlanMode {
+    /**
+     * Cómo abre un plano: con [measure] (vino de «Agregar al informe › Medida del plano») en «solo ver» con Medir abierto; uno
+     * recibido sin nada dibujado encima o uno emitido sin cambios, en «solo ver»; lo demás (borrador, plano nuevo vacío), en «editar».
+     */
+    fun initial(s: Sketch, measure: Boolean): Mode = when {
+        measure -> Mode.VER
+        s.base != null && s.els.isEmpty() -> Mode.VER
+        s.issued != null && !PlanIssue.isDraft(s) -> Mode.VER
+        else -> Mode.EDITAR
+    }
+
+    /** Plano nuevo vacío: sin plano de fondo y sin nada dibujado. */
+    fun isNewEmpty(s: Sketch) = s.base == null && s.els.isEmpty()
+
+    /**
+     * La sección de la cinta que queda abierta al pasar a «editar»: en un plano nuevo vacío, «Obra»; si no, la última usada ([last]:
+     * el nombre de su [Cat], guardado en [SketchPrefs]) o, si no hay, «Obra».
+     */
+    fun openCat(s: Sketch, last: String?): Cat =
+        if (isNewEmpty(s)) Cat.BLOCKS else Cat.entries.firstOrNull { it.name == last } ?: Cat.BLOCKS
+
+    /** «DWG 2018», «DXF 2013»: el tipo del archivo recibido (por su extensión) y el año de AutoCAD de su versión ([version]: «AC1032»). */
+    fun fileKind(name: String, version: String?): String {
+        val kind = when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) { "dwg" -> "DWG"; "dxf" -> "DXF"; else -> "Plano" }
+        val year = when (version?.trim()?.uppercase(Locale.ROOT)) {
+            "AC1009" -> "R12"; "AC1012" -> "R13"; "AC1014" -> "R14"; "AC1015" -> "2000"; "AC1018" -> "2004"; "AC1021" -> "2007"
+            "AC1024" -> "2010"; "AC1027" -> "2013"; "AC1032" -> "2018"; else -> null
+        }
+        return if (year == null) kind else "$kind $year"
+    }
+
+    /**
+     * El estado debajo del nombre en «solo ver»: «Emitido Rev 2 · solo ver», «Recibido · DWG 2018 · solo ver» o «Borrador · solo ver»
+     * («Borrador · Rev 3 · solo ver» si cambió después de emitir la 2). [version]: la del archivo recibido, cuando ya se leyó.
+     */
+    fun viewState(s: Sketch, version: String?): String {
+        val issued = s.issued
+        val head = when {
+            issued != null && !PlanIssue.isDraft(s) -> "Emitido Rev ${issued.rev}"
+            s.base != null && s.els.isEmpty() -> "Recibido · " + fileKind(s.base.name, version)
+            else -> PlanIssue.label(s)
+        }
+        return "$head · solo ver"
+    }
+
+    /**
+     * La escala de la pantalla (el «500» de 1:500): [ppm] píxeles por metro del plano y [dpi] puntos por pulgada de la pantalla,
+     * redondeada a dos cifras (1:487 → 1:490). Nula si no se puede calcular.
+     */
+    fun scale(ppm: Double, dpi: Double): Long? {
+        if (!ppm.isFinite() || ppm <= 0 || !dpi.isFinite() || dpi <= 0) return null
+        val n = dpi / (ppm * 0.0254)
+        if (!n.isFinite() || n <= 0) return null
+        if (n < 10) return maxOf(1L, n.roundToLong())
+        val step = 10.0.pow(floor(log10(n)) - 1)
+        return ((n / step).roundToLong() * step).roundToLong()
+    }
+
+    /** Un entero con puntos de miles: 4880372 → «4.880.372». */
+    fun thousands(v: Long): String = String.format(Locale.US, "%,d", v).replace(',', '.')
+
+    /**
+     * La línea de abajo a la izquierda: «E 4.880.372 · N 2.070.481 · 1:500» (sobre el mapa, en metros enteros del sistema del plano)
+     * o «X 12,50 · Y 40,20 · 1:500» (metros locales).
+     */
+    fun coordsLine(p: P, geo: Boolean, scale: Long?): String {
+        val at = if (geo) "E ${thousands(p.x.roundToLong())} · N ${thousands(p.y.roundToLong())}"
+            else "X ${Coords.meters(p.x)} · Y ${Coords.meters(p.y)}"
+        return if (scale == null) at else "$at · 1:${thousands(scale)}"
+    }
+
+    /** «Tú · K12+352»: la abscisa [k] (redondeada al metro) donde está quien mira; nula sin abscisa (solo se ve el punto). */
+    fun meLabel(k: Double?): String? = k?.takeIf { it.isFinite() }?.let { "Tú · " + Geom.abscisa(it.roundToLong().toDouble()) }
+
+    /**
+     * La abscisa y la distancia al eje (m; positiva a la izquierda) de [p] (en el sistema de [s]): primero los ejes del propio plano;
+     * si no tiene (o el punto queda lejos de ellos) y va sobre el mapa, los ejes del proyecto ([project], de [ProjectAxis]). Solo si
+     * cae entre el comienzo y el final de un eje y a menos de [ProjectAxis.MAX_OFF] m. Nula si no hay.
+     */
+    fun station(s: Sketch, p: P, project: List<ProjectAxis.Axis>): Pair<Double, Double>? {
+        s.chainage(p)?.second?.takeIf { it.within && abs(it.off) <= ProjectAxis.MAX_OFF }?.let { return it.k to it.off }
+        if (!s.geo || project.isEmpty()) return null
+        val ll = Proj.inverse(s.crs, p.x, p.y)
+        return ProjectAxis.station(project, ll[0], ll[1])?.let { it.k to it.off }
+    }
+
+    /** Dos toques seguidos (menos de [window] ms entre uno y otro) en el plano: salir de «Pantalla completa». */
+    class DoubleTap(private val window: Long = 350L) {
+        private var last = -1L
+        /** Un toque a la hora [now] (ms); verdadero si con el anterior hace dos toques (y vuelve a empezar). */
+        fun tap(now: Long): Boolean {
+            val two = last >= 0 && now - last in 0..window
+            last = if (two) -1L else now
+            return two
+        }
+    }
+}

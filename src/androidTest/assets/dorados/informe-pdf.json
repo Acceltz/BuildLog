@@ -1,0 +1,125 @@
+{
+  "paginas": 4,
+  "hojas": [
+    {
+      "pagina": 1,
+      "tamano": "595.28 x 841.89",
+      "imagenes": [
+        "400x160 px en (187.6, 669.7) de 220.0 x 88.0 pt",
+        "1250x937 px en (72.5, 77.4) de 450.3 x 337.7 pt"
+      ],
+      "texto": [
+        "Consorcio Vías del Centro",
+        "NIT 900.123.456-7 · 601 555 0101 · obra@ejemplo.co · Cra 9 # 5-20, Bogotá",
+        "Informe semanal de interventoría N.º 49",
+        "PROYECTO CRA 9",
+        "8 de diciembre de 2025",
+        "Elaborado por: Ing. Ana Pérez"
+      ]
+    },
+    {
+      "pagina": 2,
+      "tamano": "595.28 x 841.89",
+      "imagenes": [
+        "400x160 px en (48.5, 774.9) de 80.0 x 32.0 pt",
+        "581x435 px en (55.2, 499.2) de 209.3 x 157.0 pt",
+        "327x436 px en (101.0, 322.2) de 117.7 x 157.0 pt"
+      ],
+      "texto": [
+        "INSTITUTO DE DESARROLLO URBANO - IDU",
+        "NIT 899.999.081-6",
+        "REGISTRO FOTOGRÁFICO",
+        "Consorcio Vías del Centro",
+        "Código: FO-GC-01",
+        "Versión: 3",
+        "Fecha: 01/12/2026",
+        "Resumen de la semana",
+        "Se avanzó en la excavación del costado norte y en la instalación de la tubería de 24 pulgadas entre el",
+        "K0+100 y el K0+180. El contratista cumplió el 92 % de lo programado; la lluvia del miércoles detuvo la obra",
+        "cuatro horas.",
+        "Se revisaron el plan de manejo de tránsito y la señalización nocturna.",
+        "Foto 1",
+        "Hallazgo: Abierto · SST · Excavación sin señalizar",
+        "Excavación costado norte",
+        "Abscisa: K0+120",
+        "Profundidad de 1,80 m con entibado.",
+        "Foto 2",
+        "Tubería instalada",
+        "Abscisa: K0+180",
+        "Tramo de 12 m listo para prueba hidráulica.",
+        "<HOY> Página 2 de 4Contrato IDU-1234-2026"
+      ]
+    },
+    {
+      "pagina": 3,
+      "tamano": "595.28 x 841.89",
+      "imagenes": [
+        "400x160 px en (48.5, 774.9) de 80.0 x 32.0 pt",
+        "1395x784 px en (46.5, 406.2) de 502.3 x 282.5 pt"
+      ],
+      "texto": [
+        "INSTITUTO DE DESARROLLO URBANO - IDU",
+        "NIT 899.999.081-6",
+        "REGISTRO FOTOGRÁFICO",
+        "Consorcio Vías del Centro",
+        "Código: FO-GC-01",
+        "Versión: 3",
+        "Fecha: 01/12/2026",
+        "Avance de redes",
+        "Instalación de la cámara de inspección.",
+        "Foto 3",
+        "Cámara de inspección",
+        "Sin tapa.",
+        "Lista de chequeo SST",
+        "Aspecto Cumple Observación",
+        "Uso de casco y chaleco Sí Todo el personal",
+        "Señalización de la zanja No Falta cinta en el costado sur",
+        "Orden y aseo Sí",
+        "<HOY> Página 3 de 4Contrato IDU-1234-2026"
+      ]
+    },
+    {
+      "pagina": 4,
+      "tamano": "595.28 x 841.89",
+      "imagenes": [
+        "400x160 px en (48.5, 774.9) de 80.0 x 32.0 pt",
+        "664x498 px en (48.5, 546.3) de 239.1 x 179.4 pt",
+        "664x498 px en (307.6, 546.3) de 239.1 x 179.4 pt",
+        "600x200 px en (74.5, 97.4) de 156.0 x 52.0 pt"
+      ],
+      "texto": [
+        "INSTITUTO DE DESARROLLO URBANO - IDU",
+        "NIT 899.999.081-6",
+        "REGISTRO FOTOGRÁFICO",
+        "Consorcio Vías del Centro",
+        "Código: FO-GC-01",
+        "Versión: 3",
+        "Fecha: 01/12/2026",
+        "ANTES · 01/12/2025 08:20 DESPUÉS · 08/12/2025 08:26",
+        "Foto 4",
+        "Hallazgo: Cerrado · Ambiental · Sumidero obstruido",
+        "Sumidero limpio",
+        "Abscisa: K0+150",
+        "Se retiró el lodo y se reparó la rejilla.",
+        "Conclusiones",
+        "Hallazgo: En proceso",
+        "La obra avanza según lo previsto. Queda abierto el hallazgo de señalización.",
+        "Resumen de hallazgos",
+        "Abierto: 1 · En proceso: 1 · Cerrado: 1",
+        "N.º Hallazgo Abscisa Estado Fecha",
+        "Foto 1 SST · Excavación sin señalizar",
+        "Excavación costado norte",
+        "K0+120 Abierto 08/12/2025",
+        "Foto 4 Ambiental · Sumidero obstruido",
+        "Sumidero limpio",
+        "K0+150 Cerrado 08/12/2025",
+        "— Conclusiones — En proceso 08/12/2025",
+        "Elaborado por:",
+        "Ing. Ana Pérez",
+        "Residente de interventoría",
+        "Mat. prof. 25202-123456 CND",
+        "<HOY> Página 4 de 4Contrato IDU-1234-2026"
+      ]
+    }
+  ]
+}

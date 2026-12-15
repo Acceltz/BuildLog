@@ -1,0 +1,9 @@
+﻿rol;componentes;plantilla
+Residente de obra;OBRA|COMPRA|PMT;OBRA
+Residente SST;SST;SST
+Residente ambiental;AMBIENTAL|LLUVIA;AMBIENTAL
+Residente social;SOCIAL;SOCIAL
+Inspector de calidad;CALIDAD|OBRA;CALIDAD
+Almacenista;COMPRA;COMPRA
+Director de interventoría;TODOS;
+Gestión y control;TODOS;

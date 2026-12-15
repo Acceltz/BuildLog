@@ -1,0 +1,9 @@
+﻿cedula;nombre;cargo;rol;proyectos;empresa
+1000000001;Ana Ejemplo;Residente de obra;Residente de obra;PROYECTO EJEMPLO VIA 1;Contratista
+1000000002;Bruno Ejemplo;Profesional SST;Residente SST;PROYECTO EJEMPLO VIA 1|PROYECTO EJEMPLO PARQUE 2;Contratista
+1000000003;Carla Ejemplo;Profesional ambiental;Residente ambiental;PROYECTO EJEMPLO PARQUE 2;Contratista
+1000000004;Diego Ejemplo;Profesional social;Residente social;PROYECTO EJEMPLO PARQUE 2|PROYECTO EJEMPLO PUENTE 3;Interventoría
+1000000005;Elena Ejemplo;Directora de interventoría;Director de interventoría;TODOS;Interventoría
+1000000006;Fabio Ejemplo;Profesional de gestión y control;Gestión y control;TODOS;Entidad
+1000000007;Gloria Ejemplo;Almacenista;Almacenista;PROYECTO EJEMPLO PUENTE 3;Contratista
+1000000008;Hugo Ejemplo;Inspector de calidad;Inspector de calidad;PROYECTO EJEMPLO VIA 1|PROYECTO EJEMPLO PUENTE 3;Interventoría

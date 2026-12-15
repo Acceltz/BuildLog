@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="camera" path="camera/" />
+    <cache-path name="share" path="share/" />
+    <cache-path name="updates" path="updates/" />
+    <!-- Esquemas exportados (DXF e imagen) para compartir. -->
+    <cache-path name="esquemas" path="esquemas/" />
+    <files-path name="exports" path="exports/" />
+</paths>

@@ -1,0 +1,12 @@
+Íconos del mapa sin internet (sprites «ofm» de OpenFreeMap)
+
+Los íconos del estilo Liberty (lugares, comercios, transporte) vienen sobre todo de Maki, de
+Mapbox (https://github.com/mapbox/maki), que sus autores dedicaron al dominio público con
+Creative Commons CC0 1.0 Universal:
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+El resto de los dibujos del estilo (escudos de vías y demás) es parte del estilo Liberty:
+ver «Estilo Liberty del mapa».
+
+BuildLog trae una copia de esos íconos en la app (assets/mapa/sprites) para que el mapa
+descargado se vea igual que el de internet.

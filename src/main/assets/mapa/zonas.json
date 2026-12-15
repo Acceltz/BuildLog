@@ -1,0 +1,126 @@
+{
+ "version": 1,
+ "generado": "2026-12-13T08:47:43Z",
+ "zonas": [
+  {
+   "id": "bogota",
+   "nombre": "Bogotá",
+   "lugar": "Bogotá D.C.",
+   "buscar": "Cundinamarca",
+   "recuadro": [
+    -74.23,
+    4.46,
+    -73.99,
+    4.84
+   ],
+   "zoom": [
+    0,
+    14
+   ],
+   "bytes": 17015578,
+   "sha256": "0df37b0576e97f4dab8e526f18aafebcb8eaffe49cc1445e7c94640ef06b0861",
+   "datos": "2026-11-16",
+   "url": "bogota-20261116.pmtiles"
+  },
+  {
+   "id": "barranquilla",
+   "nombre": "Barranquilla y su área metropolitana",
+   "lugar": "Atlántico",
+   "buscar": "Soledad Malambo Puerto Colombia Galapa",
+   "recuadro": [
+    -74.95,
+    10.85,
+    -74.72,
+    11.1
+   ],
+   "zoom": [
+    0,
+    14
+   ],
+   "bytes": 8047157,
+   "sha256": "e447fd3be6974e8e5d98613494062b2956b6dccfaa0c632570b7c3383493708f",
+   "datos": "2026-11-16",
+   "url": "barranquilla-20261116.pmtiles"
+  },
+  {
+   "id": "cartagena",
+   "nombre": "Cartagena",
+   "lugar": "Bolívar",
+   "buscar": "Cartagena de Indias",
+   "recuadro": [
+    -75.57,
+    10.3,
+    -75.43,
+    10.46
+   ],
+   "zoom": [
+    0,
+    14
+   ],
+   "bytes": 3766776,
+   "sha256": "7f943533b869e57162d44f0e17df1a0d34ea798fc9c80ecc3b790a5701f92721",
+   "datos": "2026-11-16",
+   "url": "cartagena-20261116.pmtiles"
+  },
+  {
+   "id": "santa-marta",
+   "nombre": "Santa Marta y El Rodadero",
+   "lugar": "Magdalena",
+   "buscar": "Rodadero Taganga",
+   "recuadro": [
+    -74.24,
+    11.17,
+    -74.15,
+    11.27
+   ],
+   "zoom": [
+    0,
+    14
+   ],
+   "bytes": 3475579,
+   "sha256": "f58faeb7c6002f9c771caeeebdcd05be806d752c9286d35495083bd18f541e82",
+   "datos": "2026-11-16",
+   "url": "santa-marta-20261116.pmtiles"
+  },
+  {
+   "id": "atlantico",
+   "nombre": "Atlántico (todo el departamento)",
+   "lugar": "Atlántico",
+   "buscar": "Barranquilla Soledad Malambo Puerto Colombia Sabanalarga Baranoa",
+   "recuadro": [
+    -75.28,
+    10.26,
+    -74.7,
+    11.11
+   ],
+   "zoom": [
+    0,
+    14
+   ],
+   "bytes": 11348810,
+   "sha256": "1e43e17c1bc0fb86a45d921ec3d3e1537bc3fb4eca9e12ec310c3db7e0816d47",
+   "datos": "2026-11-16",
+   "url": "atlantico-20261116.pmtiles"
+  },
+  {
+   "id": "colombia",
+   "nombre": "Colombia (vista general, de lejos)",
+   "lugar": "Colombia",
+   "buscar": "país base",
+   "recuadro": [
+    -82.0,
+    -4.3,
+    -66.8,
+    13.6
+   ],
+   "zoom": [
+    0,
+    8
+   ],
+   "bytes": 12379607,
+   "sha256": "398b6a13ba12f1c98bd5e535ca3dfe16db62bb161f4e87689b5e6facc19488e8",
+   "datos": "2026-11-16",
+   "url": "colombia-20261116.pmtiles"
+  }
+ ]
+}
