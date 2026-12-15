@@ -41,6 +41,7 @@ fun PlanLayersSheet(ed: Ed, st: PlanState) {
     ModalBottomSheet(onDismissRequest = { st.layers = false }) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp)) {
             PlanLayersPanel(ed, st.shown ?: st.drawing, withTitle = true)
+            PastedPlans(ed, st)
             Spacer(Modifier.height(8.dp))
         }
     }

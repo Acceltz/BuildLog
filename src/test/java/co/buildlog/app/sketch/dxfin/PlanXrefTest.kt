@@ -75,7 +75,25 @@ class PlanXrefTest {
         assertEquals(1, m.lines.count)
         assertEquals(listOf("C:\\planos\\Topo.dwg"), m.info.xrefs)
         assertEquals(1, m.xrefUses.size)
-        assertTrue(m.info.warnings.any { it.contains("quedaron por fuera") })
+        assertTrue(m.info.warnings.any { it.contains("no caben todos") })
+        // Si no cabe nada, no se copia el plano (en un teléfono de 2 GB, dos copias de un plano grande no caben).
+        assertSame(d.lines, m.lines)
+    }
+
+    /** Lo pegado va debajo: antes en el orden, y los textos del plano siguen detrás de sus propias líneas (y de lo pegado). */
+    @Test fun loPegadoVaDebajo_yLosTextosDelPlanoNoSeCorren() {
+        val conTexto = host.replace("0\nENDSEC\n0\nEOF", "0\nTEXT\n8\n0\n10\n5.0\n20\n5.0\n40\n1.0\n1\nNOTA\n0\nENDSEC\n0\nEOF")
+        val d = read(conTexto)
+        val nota0 = d.texts.single { it.s == "NOTA" }.order
+        val m = PlanXref.merge(d, mapOf("TOPO" to read(topo)), 1_000_000)
+        val ejes = m.layers.indexOfFirst { it.name == "EJES" }
+        val curvas = m.layers.indexOfFirst { it.name == "Topo|CURVAS" }
+        // Las dos líneas pegadas primero; la del plano, de última.
+        assertTrue(m.lines.layer[0] == curvas || m.lines.layer[0] == ejes)
+        assertEquals("0", m.layers[m.lines.layer[2]].name)
+        assertEquals(nota0 + 2, m.texts.single { it.s == "NOTA" }.order)
+        assertTrue(m.texts.single { it.s == "COTA 12" }.order <= 2)
+        assertEquals("arreglos del tamaño justo", 2 * m.lines.vertices, m.lines.xy.size)
     }
 
     @Test fun elEsquemaGuardaLosPlanosPegados() {

@@ -98,7 +98,7 @@ object PlanBaseJson {
         val out = LinkedHashMap<String, String>()
         for (k in o.keys().asSequence().take(XREFS_MAX)) {
             val id = o.optString(k)
-            if (k.isNotBlank() && PlanStore.validId(id)) out[Limits.cut(k, NAME_MAX)] = id
+            if (k.isNotBlank() && (PlanStore.validId(id) || id == NO_XREF)) out[Limits.cut(k, NAME_MAX)] = id
         }
         return out
     }
@@ -122,6 +122,8 @@ object PlanBaseJson {
 
     const val NAME_MAX = 120
     const val XREFS_MAX = 200
+    /** En [PlanBase.xrefs]: el usuario quitó el plano pegado a esa referencia; no se vuelve a pegar uno que se llame igual. */
+    const val NO_XREF = "-"
 }
 
 /**

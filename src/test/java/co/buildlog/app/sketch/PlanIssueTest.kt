@@ -51,6 +51,16 @@ class PlanIssueTest {
         assertTrue(PlanIssue.isDraft(e.copy(base = fondo.copy(epsg = 3116))))
     }
 
+    /** Pegar un plano a una referencia externa del fondo (0.24.0) no sale en el PDF, el DXF ni el LandXML: el plano sigue emitido. */
+    @Test fun huellaNoCambiaConLosPlanosPegados() {
+        val fondo = co.buildlog.app.sketch.dxfin.PlanBase("abc123", "Planta.dxf", co.buildlog.app.sketch.dxfin.How.GUESS, 9377,
+            co.buildlog.app.sketch.dxfin.Fit.ID, listOf(0.0, 0.0, 100.0, 100.0))
+        val e = PlanIssue.issue(base.copy(base = fondo), Purpose.RECORD, "", "13/12/2026", 1)
+        val pegado = e.copy(base = fondo.copy(xrefs = mapOf("TOPO" to "x1")))
+        assertEquals(PlanIssue.key(e), PlanIssue.key(pegado))
+        assertEquals("Emitido · Rev 1", PlanIssue.label(pegado))
+    }
+
     @Test fun huellaCambiaConElDibujoYLaMarquilla() {
         val k = PlanIssue.key(base)
         assertNotEquals(k, PlanIssue.key(base.copy(title = "Otro")))

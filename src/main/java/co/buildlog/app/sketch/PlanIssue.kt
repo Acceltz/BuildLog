@@ -54,13 +54,15 @@ object PlanIssue {
      * Huella de lo que se ve en el plano: título, proyecto, sistema, dibujo, datos de la marquilla y plano de fondo. No cuentan
      * las fechas, la papelera, la foto ni el informe de origen, ni el propio estado (ni lo que se agregue después al JSON fuera
      * de esta lista: cada campo nuevo del esquema queda fuera hasta que se decida que cambia el plano). Del plano de fondo
-     * tampoco cuentan la opacidad, las capas visibles ni el recorte: no salen en el PDF, el DXF ni el LandXML (auditoría 2026-12-13).
+     * tampoco cuentan la opacidad, las capas visibles, el recorte ni los planos pegados a sus referencias externas (0.24.0): no salen
+     * en el PDF, el DXF ni el LandXML (auditoría 2026-12-13).
      */
     fun key(s: Sketch): String {
         // Las capas propias del plano cambian el PDF y el DXF (ocultas, color, tipo): cuentan (auditoría 2026-12-14, hallazgo 7). Sin
         // capas propias el JSON no las escribe, así que la huella de lo ya emitido no cambia.
         val canon = Sketch(s.id, s.title, s.project, geo = s.geo, epsg = s.epsg, els = s.els, plan = s.plan,
-            base = s.base?.copy(vis = emptyMap(), lock = emptySet(), freeze = emptySet(), alpha = KEY_ALPHA, clip = null), layers = s.layers)
+            base = s.base?.copy(vis = emptyMap(), lock = emptySet(), freeze = emptySet(), alpha = KEY_ALPHA, clip = null,
+                xrefs = emptyMap()), layers = s.layers)
         return MessageDigest.getInstance("SHA-256").digest(SketchJson.write(canon).toByteArray())
             .take(12).joinToString("") { "%02x".format(it) }
     }
