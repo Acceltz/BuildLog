@@ -413,7 +413,8 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             }
             // «Por bloque» dentro de la foto es lo del objeto mismo, no lo del bloque que lo contiene.
             override fun color(c: Int) { this.c = if (c == BYBLOCK) col else c }
-            override fun layer(index: Int) { l = layerOrder?.getOrNull(index) ?: lay }
+            // Una capa que el lector no pudo leer (−1) o un número fuera de la tabla: la de la entidad.
+            override fun layer(index: Int) { l = layerOrder?.getOrNull(index)?.takeIf { it in layers.indices } ?: lay }
             override fun linetype(index: Int) {
                 lt = when (index) {
                     ProxyGraphics.LT_BYLAYER_INDEX -> LT_BYLAYER
