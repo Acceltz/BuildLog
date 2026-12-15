@@ -24,7 +24,12 @@ object PlanMissing {
     const val CIVIL = "Objetos de Civil 3D"
     const val OTHERS = "Otros objetos"
     const val PARTS = "Partes del dibujo que no vienen en el archivo"
-    const val CIVIL_TIP = "Se ven si en el PC se exportan antes a AutoCAD (comando AeccExportCivilDrawing)."
+    /**
+     * Desde la 0.24.0 la app dibuja los objetos de Civil 3D con el dibujo que guardan dentro del plano; los que quedan aquí se
+     * guardaron sin él (PROXYGRAPHICS en 0) o lo traen dañado.
+     */
+    const val CIVIL_TIP = "Se guardaron sin su dibujo. Se ven si en el PC se guarda el plano con PROXYGRAPHICS en 1, o si se exporta a " +
+        "AutoCAD (comando AeccExportCivilDrawing)."
 
     private val NAMES = mapOf(
         "MULTILEADER" to "Notas con flecha", "MLEADER" to "Notas con flecha", "WIPEOUT" to "Tapas de fondo",
@@ -87,7 +92,8 @@ object PlanMissing {
         val sb = StringBuilder("Hola. Abrí el plano «${shortName(file)}» en el celular y le faltan cosas:")
         for (x in m.xrefs) sb.append("\n- Falta el plano pegado «$x». Por favor mándenlo, o guarden el plano con todo unido (comando UNIR o eTransmit).")
         if (m.more > 0) sb.append("\n- Y faltan otros ${fmt(m.more)} planos pegados.")
-        if (m.hasCivil) sb.append("\n- Trae objetos de Civil 3D que no se ven. Por favor expórtenlos a AutoCAD (comando AeccExportCivilDrawing) y mándenme el plano de nuevo.")
+        if (m.hasCivil) sb.append("\n- Trae objetos de Civil 3D que se guardaron sin su dibujo y no se ven. Por favor guarden el plano con PROXYGRAPHICS en 1, " +
+            "o expórtenlo a AutoCAD (comando AeccExportCivilDrawing), y mándenmelo de nuevo.")
         if (m.blocks.isNotEmpty()) sb.append("\n- Faltan partes del dibujo (").append(m.items.first { it.name == PARTS }.note).append("): por favor revisen el archivo y mándenmelo de nuevo.")
         val other = m.items.filter { it.name != SHEETS && it.name != CIVIL && it.name != PARTS }
         if (other.isNotEmpty()) sb.append("\n- Tampoco se ven: ").append(other.joinToString(", ") { "${it.name.replaceFirstChar { c -> c.lowercase() }} (${it.count})" }).append(".")

@@ -14,7 +14,8 @@ internal class Bad : Exception() { override fun fillInStackTrace() = this }
  */
 internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boolean) {
     // ---------- capas, bloques y resultado ----------
-    class LB(val name: String, var rgb: Int, var off: Boolean, var frozen: Boolean) { var count = 0 }
+    /** [lt]: el tipo de línea de la capa (0 continua o el número que dio [linetype]); [lw]: su grosor en centésimas de mm (0.24.0). */
+    class LB(val name: String, var rgb: Int, var off: Boolean, var frozen: Boolean) { var count = 0; var lt = 0; var lw = LineStyle.LW_DEFAULT }
     val layers = ArrayList<LB>()
     private val layerIdx = HashMap<String, Int>()
     val blocks = HashMap<String, BlockDef>()
@@ -64,9 +65,108 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
 
     fun fin(v: Double): Double { if (!v.isFinite()) throw Bad(); return v }
 
+    // ---------- tipos de línea y grosores (0.24.0) ----------
+    /** Los tipos de línea del archivo, a escala 1 (el número de cada uno es su posición + 1). */
+    private val ltBase = ArrayList<LineType>()
+    private val ltByName = HashMap<String, Int>()
+    /** La escala general de los tipos de línea del dibujo ($LTSCALE). */
+    var ltGlobal = 1.0
+        set(v) { field = if (v.isFinite() && v > 0) v else 1.0 }
+
+    /**
+     * Registra el tipo de línea [name] con sus trazos [dashes] (en unidades del dibujo a escala 1: positivo trazo, negativo hueco,
+     * 0 punto) y devuelve su número para el estilo. Sin trazos, o con un patrón de largo 0, es continua (0).
+     */
+    fun linetype(name: String, dashes: DoubleArray): Int {
+        val key = name.uppercase()
+        ltByName[key]?.let { return it }
+        val ok = dashes.isNotEmpty() && dashes.size <= 64 && dashes.all { it.isFinite() } && dashes.sumOf { abs(it) } > 0 && dashes.any { it < 0 }
+        val code = if (ok && ltBase.size < MAX_LINETYPES) { ltBase += LineType(name, dashes.copyOf()); ltBase.size } else 0
+        ltByName[key] = code
+        return code
+    }
+
+    /** El número del tipo de línea que se llama [name] (ya registrado), «por capa», «por bloque» o 0 (continua o desconocida). */
+    fun ltCode(name: String): Int = when (val u = name.trim().uppercase()) {
+        "", "BYLAYER", "POR CAPA", "PORCAPA" -> LT_BYLAYER
+        "BYBLOCK", "POR BLOQUE", "PORBLOQUE" -> LT_BYBLOCK
+        else -> ltByName[u] ?: 0
+    }
+
+    /** Grosor de AutoCAD (centésimas de mm; −1 por capa, −2 por bloque, −3 por defecto) al del estilo sin resolver. */
+    fun lwCode(v: Int): Int = when {
+        v == -1 -> LW_BYLAYER
+        v == -2 -> LW_BYBLOCK
+        v in 0..211 -> v
+        else -> LW_DEFAULT
+    }
+
+    /** Los tipos de línea ya escalados que usa el plano (lo que queda en [DxfDrawing.linetypes]). */
+    private val ltOut = ArrayList<LineType>()
+    private val ltOutIdx = HashMap<Int, HashMap<Long, Int>>()
+    private var lastBase = -1; private var lastScale = Double.NaN; private var lastCode = 0
+
+    /** El tipo de línea [base] (de [linetype]) con la escala [scale] (ya multiplicada por la general): su número en el plano. */
+    private fun scaledLt(base: Int, scale: Double): Int {
+        if (base <= 0 || base > ltBase.size) return 0
+        val sc = if (scale.isFinite() && scale > 0) scale else 1.0
+        if (base == lastBase && sc == lastScale) return lastCode
+        // Escalas que difieren en menos de una millonésima son la misma.
+        val q = java.lang.Double.doubleToLongBits(java.math.BigDecimal(sc).round(java.math.MathContext(6)).toDouble())
+        val m = ltOutIdx.getOrPut(base) { HashMap() }
+        val code = m[q] ?: run {
+            if (ltOut.size >= MAX_LINETYPES) return 0
+            val b = ltBase[base - 1]
+            ltOut += LineType(b.name, DoubleArray(b.dashes.size) { b.dashes[it] * sc })
+            m[q] = ltOut.size
+            ltOut.size
+        }
+        lastBase = base; lastScale = sc; lastCode = code
+        return code
+    }
+
+    /**
+     * El estilo final de una polilínea: [raw] sin resolver (con su escala [lts]), en la capa [lay], dentro de un bloque cuyo
+     * INSERT tiene el tipo de línea [pLt] (número de [linetype]; −1 en el espacio modelo), su escala [pLts] y su grosor [pLw]
+     * (−1 en el espacio modelo); [xfScale]: lo que agranda el bloque (los trazos crecen con él).
+     */
+    private fun resolveStyle(raw: Int, lts: Double, lay: Int, pLt: Int, pLts: Double, pLw: Int, xfScale: Double): Int {
+        var s = lts
+        val base = when (val l = LineStyle.lt(raw)) {
+            LT_BYLAYER -> layers[lay].lt
+            LT_BYBLOCK -> { s *= pLts; if (pLt >= 0) pLt else 0 }
+            else -> l
+        }
+        val lw = when (val w = LineStyle.lw(raw)) {
+            LW_BYLAYER -> layers[lay].lw
+            LW_BYBLOCK -> if (pLw >= 0) pLw else LineStyle.LW_DEFAULT
+            LW_DEFAULT -> LineStyle.LW_DEFAULT
+            else -> w.coerceAtMost(211)
+        }
+        return LineStyle.of(scaledLt(base, s * ltGlobal * xfScale), lw, raw and LineStyle.FLAGS)
+    }
+
+    /** El tipo de línea (número de [linetype]) y el grosor de un INSERT, para lo que va «por bloque» adentro. */
+    private fun insertLt(raw: Int, lay: Int, pLt: Int): Int = when (val l = LineStyle.lt(raw)) {
+        LT_BYLAYER -> layers[lay].lt
+        LT_BYBLOCK -> if (pLt >= 0) pLt else 0
+        else -> l
+    }
+    private fun insertLw(raw: Int, lay: Int, pLw: Int): Int = when (val w = LineStyle.lw(raw)) {
+        LW_BYLAYER -> layers[lay].lw
+        LW_BYBLOCK -> if (pLw >= 0) pLw else LineStyle.LW_DEFAULT
+        LW_DEFAULT -> LineStyle.LW_DEFAULT
+        else -> w.coerceAtMost(211)
+    }
+
     /** La polilínea de [tmp] en [bag], pasada por [xf]. */
     fun addPoly(bag: Bag, xf: Xf, lay: Int, col: Int) {
         if (blockRoom(bag, tmp.n / 2)) bag.poly(tmp, xf, lay, col)
+    }
+
+    /** Lo mismo con su estilo sin resolver [st] y su escala de tipo de línea [lts] (0.24.0). */
+    fun addPoly(bag: Bag, xf: Xf, lay: Int, col: Int, st: Int, lts: Double) {
+        if (blockRoom(bag, tmp.n / 2)) bag.poly(tmp, xf, lay, col, st, lts)
     }
 
     /**
@@ -126,7 +226,10 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     }
 
     /** Polilínea de los puntos [xs] con sus «bulge» [bs] (uno por punto), cerrada o no, a [bag]. */
-    fun polyFrom(bag: Bag, xs: DArr, bs: DArr, closed: Boolean, xf: Xf, lay: Int, col: Int) {
+    fun polyFrom(bag: Bag, xs: DArr, bs: DArr, closed: Boolean, xf: Xf, lay: Int, col: Int) = polyFrom(bag, xs, bs, closed, xf, lay, col, RAW_BYLAYER, 1.0)
+
+    /** Lo mismo con su estilo sin resolver [st] y su escala de tipo de línea [lts] (0.24.0). */
+    fun polyFrom(bag: Bag, xs: DArr, bs: DArr, closed: Boolean, xf: Xf, lay: Int, col: Int, st: Int, lts: Double) {
         val m = xs.n / 2
         if (m < 2) return
         tmp.clear()
@@ -136,7 +239,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             val j = (s + 1) % m
             bulgeTo(xs.a[2 * s], xs.a[2 * s + 1], xs.a[2 * j], xs.a[2 * j + 1], bs.a[s])
         }
-        addPoly(bag, xf, lay, col)
+        addPoly(bag, xf, lay, col, st, lts)
     }
 
     /**
@@ -223,6 +326,127 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         for (q in 0..m) { val a = a0 + sweep * q / m; val px = cx + r * cos(a); val py = cy + r * sin(a); if (q == 0) edgePt(px, py) else { tmp.add(px); tmp.add(py) } }
     }
 
+    // ---------- líneas sin fin, fotos guardadas y sombreados (0.24.0) ----------
+    private class Ray(val x: Double, val y: Double, val dx: Double, val dy: Double, val both: Boolean, val lay: Int, val col: Int, val st: Int, val lts: Double)
+    private val rays = ArrayList<Ray>()
+
+    /**
+     * Una línea sin fin (XLINE, [both]) o una semirrecta (RAY) del espacio modelo, en el mundo: desde ([x], [y]) hacia ([dx], [dy]).
+     * Se recorta al final al recuadro del resto del plano. Falso si no se puede (dentro de un bloque: el lector la cuenta como no
+     * dibujada).
+     */
+    fun ray(bag: Bag, x: Double, y: Double, dx: Double, dy: Double, both: Boolean, lay: Int, col: Int, st: Int, lts: Double): Boolean {
+        if (bag !== scratch) return false
+        fin(x); fin(y); fin(dx); fin(dy)
+        if (dx == 0.0 && dy == 0.0) throw Bad()
+        if (rays.size < MAX_RAYS) rays += Ray(x, y, dx, dy, both, lay, col, st, lts)
+        return true
+    }
+
+    /** Las líneas sin fin, recortadas al recuadro de lo dibujado (o de las extensiones del archivo) con un margen del 10 %. */
+    private fun clipRays(extMin: P?, extMax: P?) {
+        if (rays.isEmpty()) return
+        var x0 = Double.MAX_VALUE; var y0 = Double.MAX_VALUE; var x1 = -Double.MAX_VALUE; var y1 = -Double.MAX_VALUE
+        fun add(x: Double, y: Double) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
+        for (k in 0 until out.xy.n / 2) add(out.xy.a[2 * k], out.xy.a[2 * k + 1])
+        for (k in 0 until out.pxy.n / 2) add(out.pxy.a[2 * k], out.pxy.a[2 * k + 1])
+        for (t in texts) add(t.x, t.y)
+        if (x0 > x1 && extMin != null && extMax != null && extMin.x <= extMax.x && extMin.y <= extMax.y) { add(extMin.x, extMin.y); add(extMax.x, extMax.y) }
+        for (r in rays) add(r.x, r.y)
+        val m = maxOf(x1 - x0, y1 - y0, 1.0) * 0.1
+        x0 -= m; y0 -= m; x1 += m; y1 += m
+        for (r in rays) {
+            if (out.layer.n + out.play.n + texts.size + 1 > lim.maxEntities) { setLimit("El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."); return }
+            // Liang-Barsky: el tramo de la recta dentro del recuadro.
+            var lo = if (r.both) -Double.MAX_VALUE else 0.0; var hi = Double.MAX_VALUE
+            fun cut(p: Double, q: Double): Boolean {
+                if (p == 0.0) return q >= 0
+                val t = q / p
+                if (p < 0) { if (t > hi) return false; if (t > lo) lo = t } else { if (t < lo) return false; if (t < hi) hi = t }
+                return true
+            }
+            if (!cut(-r.dx, r.x - x0) || !cut(r.dx, x1 - r.x) || !cut(-r.dy, r.y - y0) || !cut(r.dy, y1 - r.y) || !(hi > lo)) continue
+            out.xy.add(r.x + lo * r.dx); out.xy.add(r.y + lo * r.dy); out.xy.add(r.x + hi * r.dx); out.xy.add(r.y + hi * r.dy)
+            out.start.add(out.xy.n / 2); out.layer.add(r.lay); out.color.add(resolve(r.col, r.lay, -1))
+            out.style.add(resolveStyle(r.st, r.lts, r.lay, -1, 1.0, -1, 1.0))
+            layers[r.lay].count++
+        }
+    }
+
+    /**
+     * La foto guardada de un objeto (proxy graphics: [data] desde [off], [len] bytes) a [bag], pasada por [xf]. Empieza con la capa
+     * [lay], el color [col] y el estilo sin resolver [st] (escala [lts]) de la entidad; la foto los puede cambiar. [layerOrder]: la
+     * capa (número en [layers]) de cada número de capa de la foto, en el orden de la tabla de capas del archivo; [ltOrder]: lo mismo
+     * con los tipos de línea (números de [linetype], [LT_BYLAYER] o [LT_BYBLOCK]); nulos = los de la entidad. [wipeout]: es una
+     * tapa de fondo (sus polígonos tapan lo de antes y no tienen borde). Devuelve cuántas cosas se dibujaron (0 = nada: el lector la
+     * cuenta como no dibujada). Datos que no cuadran: [Bad].
+     */
+    fun proxy(bag: Bag, data: ByteArray, off: Int, len: Int, xf: Xf, lay: Int, col: Int, st: Int, lts: Double,
+              layerOrder: IntArray?, ltOrder: IntArray?, wipeout: Boolean): Int {
+        val sink = object : ProxySink {
+            var l = lay; var c = col; var lt = LineStyle.lt(st); var lw = LineStyle.lw(st)
+            var n = 0
+            override fun poly(xy: DoubleArray, count: Int, closed: Boolean, fill: Boolean) {
+                if (count < 2 || 2 * count > xy.size) return
+                tmp.clear()
+                for (k in 0 until count) { tmp.add(fin(xy[2 * k])); tmp.add(fin(xy[2 * k + 1])) }
+                if ((closed || fill || wipeout) && (xy[0] != xy[2 * count - 2] || xy[1] != xy[2 * count - 1])) { tmp.add(xy[0]); tmp.add(xy[1]) }
+                val flags = when { wipeout -> LineStyle.FILL or LineStyle.WIPEOUT or LineStyle.NOLINE; fill -> LineStyle.FILL or LineStyle.NOLINE; else -> 0 }
+                val before = bag.layer.n
+                addPoly(bag, xf, l, c, LineStyle.of(lt, lw, flags), lts)
+                if (bag.layer.n > before) n++
+            }
+            override fun text(x: Double, y: Double, h: Double, rot: Double, s: String, ha: Int, va: Int) {
+                if (s.isBlank() || !(h > 0) || !h.isFinite()) return
+                this@PlanBuilder.text(bag, xf, x, y, h, rot, s.take(2000), ha.coerceIn(0, 2), va.coerceIn(0, 3), l, c)
+                n++
+            }
+            override fun color(c: Int) { this.c = c }
+            override fun layer(index: Int) { l = layerOrder?.getOrNull(index) ?: lay }
+            override fun linetype(index: Int) { lt = ltOrder?.getOrNull(index) ?: LineStyle.lt(st) }
+            override fun lineweight(lw: Int) { this.lw = lw }
+        }
+        ProxyGraphics.decode(data, off, len, tol, sink)
+        return sink.n
+    }
+
+    /**
+     * Un sombreado (0.24.0): sus bordes [loops] (x, y… de cada uno, en las coordenadas del sombreado; se pasan por [xf]) con
+     * relleno sólido ([solid]) o con las líneas de su patrón [pattern]. Si el patrón no se puede dibujar (sin patrón, o demasiadas
+     * líneas) quedan los bordes, como antes de la 0.24.0. [st] y [lts]: el estilo sin resolver de la entidad y su escala.
+     */
+    fun hatchInto(bag: Bag, loops: List<DoubleArray>, solid: Boolean, pattern: List<PatLine>, xf: Xf, lay: Int, col: Int, st: Int, lts: Double) {
+        val plain = st and LineStyle.FLAGS.inv()
+        fun loop(lp: DoubleArray, flags: Int) {
+            tmp.clear()
+            for (v in lp) tmp.add(fin(v))
+            if ((flags and LineStyle.FILL) != 0 && tmp.n >= 4 && (tmp.a[0] != tmp.a[tmp.n - 2] || tmp.a[1] != tmp.a[tmp.n - 1])) { tmp.add(tmp.a[0]); tmp.add(tmp.a[1]) }
+            addPoly(bag, xf, lay, col, plain or flags, lts)
+        }
+        if (solid) {
+            for ((k, lp) in loops.withIndex()) loop(lp, LineStyle.FILL or LineStyle.NOLINE or (if (k > 0) LineStyle.JOIN else 0))
+            return
+        }
+        if (pattern.isNotEmpty() && hatchBudget > 0) {
+            val segs = DArr()
+            val cap = minOf(MAX_HATCH_SEGMENTS, hatchBudget)
+            val got = HatchFill.lines(loops, pattern, cap) { x0, y0, x1, y1 -> segs.add(x0); segs.add(y0); segs.add(x1); segs.add(y1) }
+            if (got >= 0 && segs.n / 4 <= cap) {
+                hatchBudget -= segs.n / 4
+                val lineSt = LineStyle.of(0, LineStyle.lw(st))
+                for (k in 0 until segs.n / 4) {
+                    tmp.clear()
+                    for (j in 0 until 4) tmp.add(fin(segs.a[4 * k + j]))
+                    addPoly(bag, xf, lay, col, lineSt, 1.0)
+                }
+                return
+            }
+        }
+        for (lp in loops) loop(lp, 0)
+    }
+    /** Tramos de patrones de sombreado que aún caben en el plano (todos los sombreados juntos). */
+    private var hatchBudget = lim.maxVertices / 5
+
     // ---------- desarmar y guardar ----------
     fun setLimit(msg: String) { if (limitMsg == null) limitMsg = msg; full = true; hitNow = true }
 
@@ -230,7 +454,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     fun flush() {
         if (scratch.isEmpty) return
         hitNow = false
-        expand(scratch, Xf.ID, -1, BYLAYER, 0)
+        expand(scratch, Xf.ID, -1, BYLAYER, 0, -1, 1.0, -1)
         if (hitNow) leftOut++
         scratch.clear()
     }
@@ -241,9 +465,12 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         else -> c
     }
 
-    private fun expand(bag: Bag, xf: Xf, pLayer: Int, pColor: Int, depth: Int) {
+    /** [pLt], [pLts] y [pLw]: tipo de línea, su escala y grosor del INSERT de este bloque (−1: espacio modelo), para lo «por bloque». */
+    private fun expand(bag: Bag, xf: Xf, pLayer: Int, pColor: Int, depth: Int, pLt: Int, pLts: Double, pLw: Int) {
         if (full) return
         if (!step()) return
+        // Lo que agranda el bloque: los trazos de los tipos de línea crecen con él.
+        val xfScale = sqrt(abs(xf.a * xf.d - xf.b * xf.c)).takeIf { it.isFinite() && it > 0 } ?: 1.0
         // Polilíneas.
         for (i in 0 until bag.layer.n) {
             val s = bag.start.a[i]; val e = bag.start.a[i + 1]
@@ -256,6 +483,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
                 out.xy.add(xf.x(x, y)); out.xy.add(xf.y(x, y))
             }
             out.start.add(out.xy.n / 2); out.layer.add(lay); out.color.add(col)
+            out.style.add(resolveStyle(bag.style.a[i], bag.lts.a[i], lay, pLt, pLts, pLw, xfScale))
             layers[lay].count++
         }
         // Puntos.
@@ -275,7 +503,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             val dx = xf.a * cos(r) + xf.b * sin(r); val dy = xf.c * cos(r) + xf.d * sin(r)
             val px = -xf.a * sin(r) + xf.b * cos(r); val py = -xf.c * sin(r) + xf.d * cos(r)
             texts += DxfText(xf.x(t.x, t.y), xf.y(t.x, t.y), t.h * hypot(px, py), if (xf.identity) t.rot else Math.toDegrees(atan2(dy, dx)), t.s, lay,
-                resolve(t.color, lay, pColor), t.ha, t.va)
+                resolve(t.color, lay, pColor), t.ha, t.va, order = out.layer.n)
             layers[lay].count++
         }
         // Bloques insertados.
@@ -288,11 +516,14 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             if (depth + 1 > lim.maxDepth) { warnings += "Hay bloques anidados más de ${lim.maxDepth} niveles: lo más profundo se dejó por fuera."; continue }
             val lay = if (ins.layer == 0 && pLayer >= 0) pLayer else ins.layer
             val col = resolve(ins.color, lay, pColor)
+            val iLt = insertLt(ins.style, lay, pLt)
+            val iLts = ins.lts * (if (LineStyle.lt(ins.style) == LT_BYBLOCK) pLts else 1.0)
+            val iLw = insertLw(ins.style, lay, pLw)
             val base = Xf.move(-def.bx, -def.by)
             val sc = Xf.scale(ins.sx, ins.sy)
             for (r in 0 until ins.rows) for (c in 0 until ins.cols) {
                 val cell = xf.after(ins.xf).after(Xf.move(c * ins.colSp, r * ins.rowSp)).after(sc).after(base)
-                expand(def.bag, cell, lay, col, depth + 1)
+                expand(def.bag, cell, lay, col, depth + 1, iLt, iLts, iLw)
                 if (full) return
             }
         }
@@ -329,15 +560,16 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
 
     /** El dibujo final. */
     fun build(version: String, charset: String, insUnits: Int, extMin: P?, extMax: P?, truncated: Boolean, geo: DxfGeo?): DxfDrawing {
+        clipRays(extMin, extMax)
         if (missingMore > 0) warnings += "Y faltan otros $missingMore bloques o referencias externas (no se nombran todos)."
         if (damaged > 0) warnings += "Se saltaron $damaged partes dañadas del archivo."
         val ls = layers.map { DxfLayer(it.name, it.rgb, it.off, it.frozen).also { d -> d.count = it.count } }
-        val lines = Polys(out.xy.a, out.start.a, out.layer.a, out.color.a, out.layer.n)
+        val lines = Polys(out.xy.a, out.start.a, out.layer.a, out.color.a, out.layer.n, out.style.a)
         val pts = Pts(out.pxy.a, out.play.a, out.pcol.a, out.play.n)
         val info = DxfInfo(version, charset, insUnits, extMin, extMax, counts, skipped, paper, damaged, leftOut, limitMsg, truncated, warnings.toList(),
             xrefs = xrefNames.values.toList(), missingBlocks = blockNames.values.toList(), missingMore = blockMore.size,
             xrefsMore = xrefMore.size, readMs = (System.nanoTime() - t0) / 1_000_000)
-        return DxfDrawing(ls, lines, pts, texts, info, geo, if (lim.blocks) fileBlocks() else emptyList())
+        return DxfDrawing(ls, lines, pts, texts, info, geo, if (lim.blocks) fileBlocks() else emptyList(), ltOut.toList())
     }
 
     /** Los bloques con nombre, cada uno desarmado y con su punto base en (0, 0) (0.19.0). A lo sumo [MAX_FILE_BLOCKS]. */
@@ -390,5 +622,11 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         /** Bloques del archivo que se ofrecen para la biblioteca, y vértices de cada uno (0.19.0). */
         const val MAX_FILE_BLOCKS = 500
         const val MAX_FILE_BLOCK_VERTICES = 60_000
+        /** Tipos de línea distintos (con su escala) que se guardan; más allá, continuas (0.24.0). */
+        const val MAX_LINETYPES = 4000
+        /** Líneas sin fin que se dibujan. */
+        const val MAX_RAYS = 10_000
+        /** Tramos del patrón de un solo sombreado; con más, solo sus bordes. */
+        const val MAX_HATCH_SEGMENTS = 20_000
     }
 }

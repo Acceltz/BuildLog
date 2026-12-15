@@ -176,22 +176,40 @@ internal class IArr(cap: Int = 64) {
 internal const val BYLAYER = -1
 internal const val BYBLOCK = -2
 
+/*
+ * Estilo sin resolver (0.24.0), en el mismo Int que [LineStyle]: el tipo de línea es 0 (continua), k (el k-ésimo registrado con
+ * [PlanBuilder.linetype], a escala 1), [LT_BYLAYER] o [LT_BYBLOCK]; el grosor, centésimas de mm (0 a 211), [LW_BYLAYER],
+ * [LW_BYBLOCK] o [LW_DEFAULT]. Se resuelve al desarmar los bloques, como el color.
+ */
+internal const val LT_BYLAYER = 0xFFFF
+internal const val LT_BYBLOCK = 0xFFFE
+internal const val LW_BYLAYER = 255
+internal const val LW_BYBLOCK = 254
+internal const val LW_DEFAULT = 253
+/** Lo que no dice nada: tipo de línea y grosor de la capa. */
+internal val RAW_BYLAYER = LineStyle.of(LT_BYLAYER, LW_BYLAYER)
+
 internal class RawText(val x: Double, val y: Double, val h: Double, val rot: Double, val s: String, val layer: Int, val color: Int, val ha: Int, val va: Int)
-/** Un INSERT: [xf] lleva el punto de inserción y el giro; la escala va aparte porque el arreglo de filas y columnas no se escala. */
+/**
+ * Un INSERT: [xf] lleva el punto de inserción y el giro; la escala va aparte porque el arreglo de filas y columnas no se escala.
+ * [style] y [lts] (0.24.0): su estilo sin resolver y su escala de tipo de línea (lo heredan las entidades «por bloque»).
+ */
 internal class RawInsert(val name: String, val xf: Xf, val cols: Int, val rows: Int, val colSp: Double, val rowSp: Double, val sx: Double, val sy: Double,
-    val layer: Int, val color: Int)
+    val layer: Int, val color: Int, val style: Int = RAW_BYLAYER, val lts: Double = 1.0)
 
 /** Lo que tiene un bloque (o una entidad suelta antes de dibujarla): en las coordenadas del bloque, con capa y color sin resolver. */
 internal class Bag {
     val xy = DArr(); val start = IArr().apply { add(0) }; val layer = IArr(); val color = IArr()
+    /** De cada polilínea: su estilo sin resolver y su escala de tipo de línea (0.24.0). */
+    val style = IArr(); val lts = DArr()
     val pxy = DArr(); val play = IArr(); val pcol = IArr()
     val texts = ArrayList<RawText>(); val inserts = ArrayList<RawInsert>()
     val vertices get() = xy.n / 2
-    fun clear() { xy.clear(); start.clear(); start.add(0); layer.clear(); color.clear(); pxy.clear(); play.clear(); pcol.clear(); texts.clear(); inserts.clear() }
+    fun clear() { xy.clear(); start.clear(); start.add(0); layer.clear(); color.clear(); style.clear(); lts.clear(); pxy.clear(); play.clear(); pcol.clear(); texts.clear(); inserts.clear() }
     val isEmpty get() = layer.n == 0 && play.n == 0 && texts.isEmpty() && inserts.isEmpty()
 
     /** Agrega la polilínea [pts] (x, y…, [n] puntos) pasada por [xf], sin puntos repetidos seguidos; con menos de 2 puntos no queda. */
-    fun poly(pts: DArr, xf: Xf, lay: Int, col: Int) {
+    fun poly(pts: DArr, xf: Xf, lay: Int, col: Int, st: Int = RAW_BYLAYER, ltScale: Double = 1.0) {
         val n0 = xy.n
         var lx = Double.NaN; var ly = Double.NaN
         for (k in 0 until pts.n / 2) {
@@ -201,7 +219,7 @@ internal class Bag {
             xy.add(x); xy.add(y); lx = x; ly = y
         }
         if ((xy.n - n0) / 2 < 2) { xy.n = n0; return }
-        start.add(xy.n / 2); layer.add(lay); color.add(col)
+        start.add(xy.n / 2); layer.add(lay); color.add(col); style.add(st); lts.add(if (ltScale.isFinite() && ltScale > 0) ltScale else 1.0)
     }
 
     fun point(x: Double, y: Double, lay: Int, col: Int) { pxy.add(x); pxy.add(y); play.add(lay); pcol.add(col) }

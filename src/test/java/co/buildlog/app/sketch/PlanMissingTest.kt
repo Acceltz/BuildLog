@@ -38,7 +38,7 @@ class PlanMissingTest {
         val m = PlanMissing.of(info(mapOf("AECC_ALIGNMENT" to 3), paper = 2, xrefs = listOf("C:\\Users\\jefe\\TOPO.dwg")))
         val t = PlanMissing.request(m, "/storage/emulated/0/Download/via.dwg", pdfSheets = true)
         assertTrue(t.contains("TOPO.dwg")); assertTrue(t.contains("via.dwg"))
-        assertTrue(t.contains("PDF de las hojas")); assertTrue(t.contains("AeccExportCivilDrawing"))
+        assertTrue(t.contains("PDF de las hojas")); assertTrue(t.contains("AeccExportCivilDrawing")); assertTrue(t.contains("PROXYGRAPHICS en 1"))
         assertFalse(t.contains("/storage")); assertFalse(t.contains("C:\\")); assertFalse(t.contains("jefe"))
         assertFalse(PlanMissing.request(m, "via.dwg", pdfSheets = false).contains("PDF de las hojas"))
     }
