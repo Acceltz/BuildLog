@@ -40,6 +40,8 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     private val xrefNames = LinkedHashMap<String, String>()
     private val blockNames = LinkedHashMap<String, String>()
     private val xrefMore = HashSet<String>()
+    /** Dónde va cada referencia externa (las primeras [MAX_XREF_USES]). */
+    private val xrefUses = ArrayList<XrefUse>()
     private val blockMore = HashSet<String>()
     private val t0 = System.nanoTime()
     private var work = 0L
@@ -512,7 +514,22 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             if (!step()) return
             val def = blocks[ins.name.uppercase()]
             if (def == null) { noteMissing(blockNames, blockMore, ins.name, ins.name); missing("Falta el bloque «${ins.name.take(80)}»: no viene en el archivo."); continue }
-            if (def.xref) { noteMissing(xrefNames, xrefMore, ins.name, def.path.ifBlank { ins.name }); missing("El plano usa la referencia externa «${ins.name.take(80)}», que no viene dentro del archivo: unirla en el PC (comando UNIR/BIND o eTransmit)."); continue }
+            if (def.xref) {
+                val shown = def.path.ifBlank { ins.name }
+                noteMissing(xrefNames, xrefMore, ins.name, shown)
+                missing("El plano usa la referencia externa «${ins.name.take(80)}», que no viene dentro del archivo: unirla en el PC (comando UNIR/BIND o eTransmit).")
+                // Dónde iría, por si en la app hay un plano que se llame igual (PlanXref).
+                val lay = if (ins.layer == 0 && pLayer >= 0) pLayer else ins.layer
+                val base = Xf.move(-def.bx, -def.by)
+                val sc = Xf.scale(ins.sx, ins.sy)
+                for (r in 0 until ins.rows) for (c in 0 until ins.cols) {
+                    if (xrefUses.size >= MAX_XREF_USES) break
+                    val m = xf.after(ins.xf).after(Xf.move(c * ins.colSp, r * ins.rowSp)).after(sc).after(base)
+                    if (listOf(m.a, m.b, m.c, m.d, m.e, m.f).all { it.isFinite() })
+                        xrefUses += XrefUse(PlanXref.key(shown), shown.take(80), m.a, m.b, m.c, m.d, m.e, m.f, lay)
+                }
+                continue
+            }
             if (depth + 1 > lim.maxDepth) { warnings += "Hay bloques anidados más de ${lim.maxDepth} niveles: lo más profundo se dejó por fuera."; continue }
             val lay = if (ins.layer == 0 && pLayer >= 0) pLayer else ins.layer
             val col = resolve(ins.color, lay, pColor)
@@ -569,7 +586,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         val info = DxfInfo(version, charset, insUnits, extMin, extMax, counts, skipped, paper, damaged, leftOut, limitMsg, truncated, warnings.toList(),
             xrefs = xrefNames.values.toList(), missingBlocks = blockNames.values.toList(), missingMore = blockMore.size,
             xrefsMore = xrefMore.size, readMs = (System.nanoTime() - t0) / 1_000_000)
-        return DxfDrawing(ls, lines, pts, texts, info, geo, if (lim.blocks) fileBlocks() else emptyList(), ltOut.toList())
+        return DxfDrawing(ls, lines, pts, texts, info, geo, if (lim.blocks) fileBlocks() else emptyList(), ltOut.toList(), xrefUses.toList())
     }
 
     /** Los bloques con nombre, cada uno desarmado y con su punto base en (0, 0) (0.19.0). A lo sumo [MAX_FILE_BLOCKS]. */
@@ -628,5 +645,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         const val MAX_RAYS = 10_000
         /** Tramos del patrón de un solo sombreado; con más, solo sus bordes. */
         const val MAX_HATCH_SEGMENTS = 20_000
+        /** Inserciones de referencias externas que se recuerdan para pegarles otro plano (0.24.0). */
+        const val MAX_XREF_USES = 500
     }
 }
