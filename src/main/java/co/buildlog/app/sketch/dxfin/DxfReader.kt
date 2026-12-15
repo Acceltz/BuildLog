@@ -73,7 +73,10 @@ object Aci {
  * Entidades: LINE, LWPOLYLINE, POLYLINE (2D con arcos por «bulge», 3D), ARC, CIRCLE, ELLIPSE, SPLINE (la curva por sus nudos; si no
  * los trae, por los puntos de ajuste o de control), POINT, TEXT, MTEXT (texto plano), ATTRIB, INSERT (bloques desarmados con
  * escala, giro, arreglo de filas y columnas y bloques dentro de bloques hasta [DxfLimits.maxDepth] niveles), DIMENSION (su
- * bloque), SOLID, TRACE, 3DFACE y HATCH (solo el contorno) y LEADER. Lo demás se cuenta en [DxfInfo.skipped].
+ * bloque), SOLID, TRACE, 3DFACE, HATCH y LEADER. Desde la 0.24.0: tipos de línea y grosores (por capa, por bloque y de la
+ * entidad, con sus escalas), SOLID y TRACE rellenos, HATCH sólido o con su patrón, WIPEOUT (tapa de fondo), MULTILEADER, MLINE,
+ * XLINE y RAY, mallas (POLYLINE de caras y de M × N, MESH: sus aristas) y, de lo que la app no dibuja por su cuenta, la foto
+ * guardada (proxy graphics: 92 o 160 y sus 310). Lo demás se cuenta en [DxfInfo.skipped].
  *
  * Textos: ANSI_xxxx o UTF-8 según $ACADVER (2007 en adelante siempre UTF-8) y $DWGCODEPAGE; «\U+XXXX» de los 2000–2004. Lo
  * dañado se salta y se cuenta; un archivo cortado entrega lo que alcanzó a leer. Un DWG (2004 en adelante, y de R13 a 2000) lo lee
@@ -273,7 +276,27 @@ private class Lines(private val inp: InputStream) {
     }
 }
 
-private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -> Unit)?, cancelled: () -> Boolean) : PlanBuilder(lim, cancelled) {
+/** Arreglo de enteros largos que crece (las aristas de las mallas, 0.24.0). */
+private class LArr(cap: Int = 64) {
+    var a = LongArray(cap); var n = 0
+    fun add(v: Long) { if (n == a.size) a = a.copyOf(n + (n shr 1) + 16); a[n++] = v }
+}
+
+/**
+ * Solo para las pruebas (0.24.0): ve lo que el lector de DXF le pasa a [PlanBuilder.proxy] (la foto guardada, con los bytes de sus
+ * 310 ya juntos) y a [PlanBuilder.hatchInto] (los bordes y las líneas del patrón), aunque todavía no se dibujen.
+ */
+internal open class DxfSpy {
+    open fun proxy(type: String, data: ByteArray, off: Int, len: Int, layerOrder: IntArray?, ltOrder: IntArray?) {}
+    open fun hatch(loops: List<DoubleArray>, solid: Boolean, pattern: List<PatLine>) {}
+}
+
+/** Lee un DXF de texto con [spy] mirando (solo pruebas). */
+internal fun readDxfWithSpy(input: InputStream, spy: DxfSpy, limits: DxfLimits = DxfLimits()): DxfDrawing =
+    Parser(input, limits, null, { false }, spy).run()
+
+private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -> Unit)?, cancelled: () -> Boolean,
+                     private val spy: DxfSpy? = null) : PlanBuilder(lim, cancelled) {
     private val lines = Lines(input)
 
     // ---------- la entidad que se está leyendo: pares código/valor ----------
@@ -285,6 +308,10 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
     private var n = 0
     private var overflow = false
     private var sectionName: String? = null
+    /** El código del par anterior: un 92 o 160 seguido de 310 es el tamaño de una foto guardada. */
+    private var lastCode = 0
+    /** Dónde va la lectura de los pares en orden (sombreados, MLINE, MESH). */
+    private var cur = 0
 
     // ---------- estado del archivo ----------
     private var section: String? = null
@@ -308,9 +335,43 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
     private var pairs = 0L
     private var nextProgress = 1L shl 20
 
-    // POLYLINE con sus VERTEX hasta SEQEND.
-    private class PendingPoly(val skip: Boolean, val flags: Int, val layer: Int, val color: Int, val ocs: Xf, val bag: Bag?, val top: Boolean) {
-        val v = DArr(); val bulge = DArr(); var meshFaces = false
+    // ---------- tablas (0.24.0) ----------
+    /** Las capas en el orden de la tabla LAYER y los tipos de línea en el de la tabla LTYPE: los números de la foto guardada. */
+    private val layerTable = IArr()
+    private val ltTable = IArr()
+    private var layerArr: IntArray? = null
+    private var ltArr: IntArray? = null
+    /** El tipo de línea de cada capa por su nombre: se vuelve a buscar al terminar las tablas (LTYPE puede venir después). */
+    private val layerLtNames = ArrayList<Pair<Int, String>>()
+    /** Manejador → nombre del bloque (BLOCK_RECORD y el dueño de cada BLOCK) y → tipo de línea (LTYPE): las notas con flecha los usan. */
+    private val blockByHandle = HashMap<String, String>()
+    private val ltByHandle = HashMap<String, Int>()
+
+    // ---------- estilo de la entidad que se dibuja (0.24.0) ----------
+    /** Su estilo sin resolver (6 y 370) y su escala de tipo de línea (48). */
+    private var est = RAW_BYLAYER
+    private var elts = 1.0
+
+    // ---------- foto guardada de la entidad que se lee (0.24.0) ----------
+    /** La entidad puede traer foto guardada (la app no la dibuja por su cuenta, o la prefiere); [filtered]: guardar solo [keep]. */
+    private var capture = false
+    private var filtered = false
+    /** Los bytes de los 310, en un búfer propio (no en los pares: pueden ser megas). */
+    private var photo = ByteArray(4096)
+    private var photoLen = 0
+    private var photoBad = false
+    /** 0: todavía no; 1: leyendo sus 310; 2: ya pasó. */
+    private var photoState = 0
+    /** El tamaño que dice el 92 o 160 (−1: no se sabe). */
+    private var photoWant = -1L
+    private var sizeSeen = -1L
+
+    // POLYLINE con sus VERTEX hasta SEQEND. [st] y [lts]: su estilo; [m], [nn], [sm], [sn]: el tamaño de una malla (71 a 74).
+    private class PendingPoly(val skip: Boolean, val flags: Int, val layer: Int, val color: Int, val ocs: Xf, val bag: Bag?, val top: Boolean,
+                              val st: Int = RAW_BYLAYER, val lts: Double = 1.0, val m: Int = 0, val nn: Int = 0, val sm: Int = 0, val sn: Int = 0) {
+        val v = DArr(); val bulge = DArr()
+        /** De una malla de caras: los cuatro índices de cada cara (71 a 74; negativo = la arista que empieza ahí no se ve). */
+        val faces = IArr()
     }
     private var poly: PendingPoly? = null
 
@@ -454,6 +515,16 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
             if (code == 2 && sectionName == null) sectionName = text(trim = true).uppercase()
             if (sectionName != "HEADER") return
         }
+        val prev = lastCode
+        lastCode = code
+        if (capture && photoPair(code, prev)) return
+        if (code == 310) {
+            // Datos binarios (vistas previas, la foto de lo que la app dibuja por su cuenta): no se guardan, pueden ser megas. Si un 92
+            // o un 160 iba justo antes, era su tamaño: tampoco (un MESH usa el 92 para otra cosa).
+            if ((prev == 92 || prev == 160) && n > 0 && codes[n - 1] == prev) n--
+            return
+        }
+        if (filtered && !keep(code)) return
         if (n >= MAX_PAIRS) { if (!overflow) { damaged++; overflow = true }; return }
         if (n == codes.size) {
             val m = minOf(n * 2, MAX_PAIRS)
@@ -468,6 +539,85 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
     private fun isNumber(c: Int) = c in 10..99 || c in 110..149 || c in 160..179 || c in 210..239 || c in 270..299 || c in 370..389 ||
         c in 400..409 || c in 420..429 || c in 440..469 || c in 1010..1071
 
+    /** De una entidad que la app no dibuja por su cuenta se guarda solo esto: capa, color, tipo de línea, escala, grosor, hoja y si se ve. */
+    private fun keep(c: Int) = c == 8 || c == 62 || c == 420 || c == 6 || c == 48 || c == 370 || c == 67 || c == 60
+
+    // ---------- foto guardada (0.24.0) ----------
+    /**
+     * Los pares de la foto guardada: un 92 (o un 160 desde 2010) con su tamaño en bytes y, justo después, los 310 en hexadecimal.
+     * Verdadero si el par era de la foto (no se guarda). Los 310 que vienen después de otro código (los datos propios de un
+     * ACAD_PROXY_ENTITY, tras su 93) no son de la foto.
+     */
+    private fun photoPair(code: Int, prev: Int): Boolean {
+        if (photoState == 1) {
+            if (code == 310) { hexInto(); return true }
+            photoState = 2
+        }
+        if (photoState == 0) {
+            if (code == 310 && (prev == 92 || prev == 160)) {
+                photoState = 1
+                photoWant = sizeSeen
+                // El 92 de una nota con flecha (que guarda todos sus pares) no es el color de su texto.
+                if (n > 0 && codes[n - 1] == prev) n--
+                hexInto()
+                return true
+            }
+            if (code == 92 || code == 160) {
+                val v = number()
+                sizeSeen = if (v.isFinite() && v >= 1 && v <= MAX_PHOTO) v.toLong() else -1L
+            }
+        }
+        return false
+    }
+
+    /** Un renglón de 310 (hexadecimal) al búfer de la foto, sin pasar del tamaño que dice el 92 ni de [MAX_PHOTO]. */
+    private fun hexInto() {
+        if (photoBad) return
+        val b = lines.line; var i = 0; var e = lines.len
+        while (i < e && (b[i] == SP || b[i] == TAB)) i++
+        while (e > i && (b[e - 1] == SP || b[e - 1] == TAB)) e--
+        if ((e - i) and 1 != 0) { photoBad = true; return }
+        var k = (e - i) / 2
+        if (photoWant > 0) k = minOf(k.toLong(), photoWant - photoLen).toInt()
+        if (k <= 0) return
+        if (photoLen.toLong() + k > MAX_PHOTO) { photoBad = true; return }
+        if (photoLen + k > photo.size) {
+            // Con el tamaño que dice el 92 (o 160; ya revisado contra [MAX_PHOTO]), una sola vez y de ese tamaño; sin él, se dobla.
+            val cap = if (photoWant > 0) photoWant else minOf(maxOf(photo.size * 2L, photoLen.toLong() + k), MAX_PHOTO.toLong())
+            photo = photo.copyOf(cap.toInt())
+        }
+        for (q in 0 until k) {
+            val hi = hexDigit(b[i + 2 * q]); val lo = hexDigit(b[i + 2 * q + 1])
+            if (hi < 0 || lo < 0) { photoBad = true; return }
+            photo[photoLen++] = ((hi shl 4) or lo).toByte()
+        }
+    }
+
+    private fun hexDigit(c: Byte): Int = when (val x = c.toInt()) {
+        in 48..57 -> x - 48
+        in 65..70 -> x - 55
+        in 97..102 -> x - 87
+        else -> -1
+    }
+
+    private fun resetPhoto() {
+        photoLen = 0; photoBad = false; photoState = 0; photoWant = -1L; sizeSeen = -1L
+        // Una foto de muchos megas no se queda ocupando memoria hasta el final.
+        if (photo.size > (4 shl 20)) photo = ByteArray(4096)
+    }
+
+    /** La foto guardada de la entidad [t] a [bag]: cuántas cosas dibujó (0 = nada). Hexadecimal dañado o datos que no cuadran: [Bad]. */
+    private fun photoTo(bag: Bag, t: String): Int {
+        if (photoBad) throw Bad()
+        if (photoLen == 0) return 0
+        val lo = layerOrder(); val to = ltOrder()
+        spy?.proxy(t, photo, 0, photoLen, lo, to)
+        return proxy(bag, photo, 0, photoLen, Xf.ID, entLayer(), color(), est, elts, lo, to, t == "WIPEOUT")
+    }
+
+    private fun layerOrder(): IntArray? = if (layerTable.n == 0) null else layerArr ?: layerTable.a.copyOf(layerTable.n).also { layerArr = it }
+    private fun ltOrder(): IntArray? = if (ltTable.n == 0) null else ltArr ?: ltTable.a.copyOf(ltTable.n).also { ltArr = it }
+
     // ---------- leer los pares guardados ----------
     private fun idx(code: Int): Int { for (i in 0 until n) if (codes[i] == code) return i; return -1 }
     private fun has(code: Int) = idx(code) >= 0
@@ -478,15 +628,20 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
 
     // ---------- registros ----------
     private fun startRecord(t: String) {
-        type = t; n = 0; overflow = false; sectionName = null
+        type = t; n = 0; overflow = false; sectionName = null; lastCode = 0
+        resetPhoto()
+        val ents = section == "ENTITIES" || section == "BLOCKS"
         storing = when (section) {
             null -> t == "SECTION"
-            "TABLES" -> t == "LAYER"
-            "BLOCKS" -> t == "BLOCK" || t == "ENDBLK" || t in HANDLED || t in SEQ
-            "ENTITIES" -> t in HANDLED || t in SEQ
+            "TABLES" -> t == "LAYER" || t == "LTYPE" || t == "BLOCK_RECORD"
+            "BLOCKS" -> t == "BLOCK" || t == "ENDBLK" || t !in QUIET
+            "ENTITIES" -> t !in QUIET
             "OBJECTS" -> t == "GEODATA"
             else -> false
         }
+        // Lo que la app no dibuja por su cuenta: solo lo necesario y su foto guardada (0.24.0).
+        filtered = ents && t !in HANDLED && t !in SEQ && t !in QUIET && t != "SECTION" && t != "ENDSEC"
+        capture = filtered || (ents && t in PHOTO_FIRST)
         if (t == "SECTION") { storing = true; sawSection = true }
         if (t == "ENDSEC") storing = true
     }
@@ -502,9 +657,14 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
             t == "ENDSEC" -> {
                 poly?.let { finishPoly(it) }
                 if (section == "BLOCKS") block = null
+                if (section == "TABLES") tablesDone()
                 section = null
             }
-            section == "TABLES" -> if (t == "LAYER") tableLayer()
+            section == "TABLES" -> when (t) {
+                "LAYER" -> tableLayer()
+                "LTYPE" -> tableLtype()
+                "BLOCK_RECORD" -> tableBlockRecord()
+            }
             section == "BLOCKS" -> when (t) {
                 "BLOCK" -> startBlock()
                 "ENDBLK" -> { poly?.let { finishPoly(it) }; block = null }
@@ -525,6 +685,7 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
                 "\$ACADVER" -> if (c == 1) version = strs[i] ?: ""
                 "\$DWGCODEPAGE" -> if (c == 3) codepage = strs[i] ?: ""
                 "\$INSUNITS" -> if (c == 70 && nums[i].isFinite()) insUnits = nums[i].toInt()
+                "\$LTSCALE" -> if (c == 40 && nums[i].isFinite()) ltGlobal = nums[i]
                 "\$EXTMIN" -> if (c == 10) extMin = P(nums[i], extMin?.y ?: 0.0) else if (c == 20) extMin = P(extMin?.x ?: 0.0, nums[i])
                 "\$EXTMAX" -> if (c == 10) extMax = P(nums[i], extMax?.y ?: 0.0) else if (c == 20) extMax = P(extMax?.x ?: 0.0, nums[i])
             }
@@ -550,6 +711,42 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         l.off = c < 0
         l.rgb = if (has(420)) int(420, 0) and 0xFFFFFF else Aci.rgb(abs(c))
         l.frozen = int(70, 0) and 1 != 0
+        // 0.24.0: su tipo de línea (6) y su grosor (370; −3 = por defecto).
+        val lt = str(6)
+        l.lt = layerLt(lt)
+        if (lt.isNotBlank()) layerLtNames += i to lt
+        l.lw = int(370, -3).let { if (it in 0..211) it else LineStyle.LW_DEFAULT }
+        layerTable.add(i); layerArr = null
+    }
+
+    /** El tipo de línea de una capa: «por capa» o «por bloque» no tienen sentido ahí (continua). */
+    private fun layerLt(name: String) = ltCode(name).let { if (it == LT_BYLAYER || it == LT_BYBLOCK) 0 else it }
+
+    /** Un tipo de línea (LTYPE): sus trazos (49) a [linetype]; su número en la tabla, para la foto guardada; su manejador. */
+    private fun tableLtype() {
+        val name = str(2).ifBlank { return }
+        val d = DArr(8)
+        for (i in 0 until n) if (codes[i] == 49 && nums[i].isFinite()) d.add(nums[i])
+        val code = when (name.trim().uppercase()) {
+            "BYLAYER" -> LT_BYLAYER
+            "BYBLOCK" -> LT_BYBLOCK
+            // Más de 64 trazos no se acepta (continua): no hace falta copiar más.
+            else -> linetype(name, d.a.copyOf(minOf(d.n, 65)))
+        }
+        ltTable.add(code); ltArr = null
+        str(5).trim().takeIf { it.isNotEmpty() && ltByHandle.size < MAX_HANDLES }?.let { ltByHandle[it.uppercase()] = code }
+    }
+
+    /** Un BLOCK_RECORD: su manejador (5) y su nombre (2), para encontrar el bloque de una nota con flecha. */
+    private fun tableBlockRecord() {
+        val h = str(5).trim(); val name = str(2)
+        if (h.isNotEmpty() && name.isNotBlank() && blockByHandle.size < MAX_HANDLES) blockByHandle[h.uppercase()] = name
+    }
+
+    /** Al terminar las tablas: el tipo de línea de cada capa otra vez (la tabla LTYPE puede venir después de la de capas). */
+    private fun tablesDone() {
+        for ((i, name) in layerLtNames) layers[i].lt = layerLt(name)
+        layerLtNames.clear()
     }
 
     /** Color de la entidad: RGB propio, por capa o por bloque. */
@@ -565,24 +762,57 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         val name = str(2).ifBlank { str(3) }
         val flags = int(70, 0)
         val xref = flags and (4 or 8) != 0
-        val b = BlockDef(name, num(10, 0.0), num(20, 0.0), xref, if (xref) str(1).take(260) else "")
+        // Un punto base dañado no tumba la lectura: el bloque queda en 0, 0 y se cuenta como dañado.
+        val (bx, by) = try { num(10, 0.0) to num(20, 0.0) } catch (e: Bad) { damaged++; 0.0 to 0.0 }
+        val b = BlockDef(name, bx, by, xref, if (xref) str(1).take(260) else "")
         blocks[name.uppercase()] = b
         block = b
+        // Su dueño (330) es su BLOCK_RECORD: por si el archivo no trae esa tabla.
+        val h = str(330).trim()
+        if (h.isNotEmpty() && name.isNotBlank() && blockByHandle.size < MAX_HANDLES) blockByHandle.putIfAbsent(h.uppercase(), name)
     }
+
+    /** El estilo sin resolver de la entidad (tipo de línea 6, grosor 370) y su escala de tipo de línea (48). */
+    private fun entStyle() {
+        // Una sola pasada por los pares (el primero de cada código, como [idx]).
+        var i6 = -1; var i370 = -1; var i48 = -1
+        for (i in 0 until n) when (codes[i]) {
+            6 -> if (i6 < 0) i6 = i
+            370 -> if (i370 < 0) i370 = i
+            48 -> if (i48 < 0) i48 = i
+        }
+        val lt = if (i6 < 0) LT_BYLAYER else ltCode(strs[i6] ?: "")
+        val lw = if (i370 >= 0 && nums[i370].isFinite()) nums[i370].toInt() else -1
+        est = LineStyle.of(lt, lwCode(lw))
+        elts = if (i48 >= 0 && nums[i48].isFinite() && nums[i48] > 0) nums[i48] else 1.0
+    }
+
+    private fun count(t: String) { counts[t] = (counts[t] ?: 0) + 1 }
+    private fun skip(t: String) { skipped[t] = (skipped[t] ?: 0) + 1 }
 
     // ---------- entidades ----------
     private fun entity(t: String, top: Boolean) {
         if (t == "VERTEX") { poly?.let { vertex(it) }; return }
         if (t == "SEQEND") { poly?.let { finishPoly(it) }; return }
         poly?.let { finishPoly(it) }
-        if (t !in HANDLED) { if (t !in QUIET) skipped[t] = (skipped[t] ?: 0) + 1; return }
+        if (t in QUIET) return
+        val old = t in OLD
+        // Lo que la app no dibuja por su cuenta y no trae foto guardada: como antes, «no se muestra».
+        if (!old && t !in NEW && photoLen == 0 && !photoBad) { skip(t); return }
         if (top) {
             if (int(67, 0) == 1) { paper++; if (t == "POLYLINE") poly = PendingPoly(true, 0, 0, 0, Xf.ID, null, true); return }
             if (full) { leftOut++; if (t == "POLYLINE") poly = PendingPoly(true, 0, 0, 0, Xf.ID, null, true); return }
-            counts[t] = (counts[t] ?: 0) + 1
+            if (old) count(t)
         }
         val bag = if (top) scratch else block?.bag
-        if (bag == null || int(60, 0) == 1) { if (t == "POLYLINE") poly = PendingPoly(true, 0, 0, 0, Xf.ID, null, top); return }
+        if (bag == null || int(60, 0) == 1) {
+            if (t == "POLYLINE") poly = PendingPoly(true, 0, 0, 0, Xf.ID, null, top)
+            if (top && !old) count(t)
+            return
+        }
+        entStyle()
+        // Lo de la 0.24.0 se cuenta si dibujó algo; si no (le faltan datos, o la foto no dibuja nada), «no se muestra».
+        var shown = true
         try {
             when (t) {
                 "LINE" -> { tmp.clear(); tmp.add(num(10)); tmp.add(num(20)); tmp.add(num(11)); tmp.add(num(21)); addPoly(bag, Xf.ID) }
@@ -594,17 +824,25 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
                 }
                 "ELLIPSE" -> ellipse(bag)
                 "LWPOLYLINE" -> lwpolyline(bag)
-                "POLYLINE" -> poly = PendingPoly(false, int(70, 0), entLayer(), color(), if (int(70, 0) and 8 != 0) Xf.ID else extrusion(num(30, 0.0)), bag, top)
+                "POLYLINE" -> {
+                    // Las 3D y las mallas van en el mundo; las 2D, en el sistema del objeto.
+                    val f = int(70, 0)
+                    val o = if (f and (8 or 16 or 64) != 0) Xf.ID else extrusion(num(30, 0.0))
+                    poly = PendingPoly(false, f, entLayer(), color(), o, bag, top, est, elts, int(71, 0), int(72, 0), int(73, 0), int(74, 0))
+                }
                 "SPLINE" -> spline(bag)
                 "TEXT", "ATTRIB" -> textEnt(bag, t == "ATTRIB")
                 "MTEXT" -> mtext(bag)
                 "INSERT" -> insert(bag)
-                "DIMENSION" -> str(2).takeIf { it.isNotBlank() && blockRoom(bag, 1) }?.let { bag.inserts += RawInsert(it, Xf.ID, 1, 1, 0.0, 0.0, 1.0, 1.0, entLayer(), color()) }
+                // La cota hereda como un INSERT de su bloque (color, tipo de línea y grosor «por bloque»).
+                "DIMENSION" -> str(2).takeIf { it.isNotBlank() && blockRoom(bag, 1) }?.let {
+                    bag.inserts += RawInsert(it, Xf.ID, 1, 1, 0.0, 0.0, 1.0, 1.0, entLayer(), color(), est, elts)
+                }
                 "SOLID", "TRACE" -> {
                     tmp.clear()
                     val x3 = num(13, num(12)); val y3 = num(23, num(22))
                     for ((x, y) in listOf(num(10) to num(20), num(11) to num(21), x3 to y3, num(12) to num(22), num(10) to num(20))) { tmp.add(x); tmp.add(y) }
-                    addPoly(bag, extrusion(num(30, 0.0)))
+                    addPoly(bag, extrusion(num(30, 0.0)), entLayer(), color(), est or LineStyle.FILL or LineStyle.NOLINE, elts)
                 }
                 "3DFACE" -> {
                     tmp.clear()
@@ -613,16 +851,23 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
                 }
                 "LEADER" -> { tmp.clear(); for (i in 0 until n) if (codes[i] == 10) { tmp.add(fin(nums[i])); tmp.add(fin(nums[nextOf(i, 20)])) }; addPoly(bag, Xf.ID) }
                 "HATCH" -> hatch(bag)
+                "WIPEOUT" -> shown = wipeout(bag)
+                "MULTILEADER", "MLEADER" -> shown = mleader(bag)
+                "MLINE" -> shown = mline(bag)
+                "MESH" -> shown = meshEnt(bag)
+                "XLINE", "RAY" -> shown = rayEnt(t, bag)
+                else -> shown = photoTo(bag, t) > 0
             }
-        } catch (e: Bad) { damaged++ }
+        } catch (e: Bad) { damaged++; shown = false }
         catch (e: CancellationException) { throw e }
-        catch (e: RuntimeException) { damaged++ } // datos que no cuadran (índices, conteos): se salta la entidad
+        catch (e: RuntimeException) { damaged++; shown = false } // datos que no cuadran (índices, conteos): se salta la entidad
+        if (!old) { if (!shown) skip(t) else if (top) count(t) }
         if (top && t != "POLYLINE") flush()
     }
 
     private fun nextOf(i: Int, code: Int): Int { for (k in i + 1 until n) { if (codes[k] == code) return k; if (codes[k] == codes[i]) break }; throw Bad() }
 
-    private fun addPoly(bag: Bag, xf: Xf) = addPoly(bag, xf, entLayer(), color())
+    private fun addPoly(bag: Bag, xf: Xf) = addPoly(bag, xf, entLayer(), color(), est, elts)
 
     private fun addPoint(bag: Bag, x: Double, y: Double) { if (blockRoom(bag, 1)) bag.point(x, y, entLayer(), color()) }
 
@@ -636,23 +881,120 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
             } else if (codes[i] == 42 && bs.n > 0) bs.a[bs.n - 1] = if (nums[i].isFinite()) nums[i] else 0.0
             i++
         }
-        polyFrom(bag, xs, bs, int(70, 0) and 1 != 0, extrusion(num(38, 0.0)), entLayer(), color())
+        polyFrom(bag, xs, bs, int(70, 0) and 1 != 0, extrusion(num(38, 0.0)), entLayer(), color(), est, elts)
     }
 
     private fun vertex(p: PendingPoly) {
         if (p.skip) return
         val f = int(70, 0)
         if (f and 16 != 0) return // punto de control de una polilínea ajustada a spline: no se dibuja
-        if (f and 128 != 0 && f and 64 == 0) { p.meshFaces = true; return } // cara de una malla
+        if (f and 128 != 0 && f and 64 == 0) { // cara de una malla de caras: sus cuatro índices
+            if (p.flags and 64 != 0) { p.faces.add(int(71, 0)); p.faces.add(int(72, 0)); p.faces.add(int(73, 0)); p.faces.add(int(74, 0)) }
+            return
+        }
         try { p.v.add(num(10)); p.v.add(num(20)); p.bulge.add(num(42, 0.0)) } catch (e: Bad) { damaged++ }
     }
 
     private fun finishPoly(p: PendingPoly) {
         poly = null
         if (p.skip || p.bag == null) return
-        if (p.flags and (16 or 64) != 0) { skipped["MALLA"] = (skipped["MALLA"] ?: 0) + 1; return }
-        polyFrom(p.bag, p.v, p.bulge, p.flags and 1 != 0, p.ocs, p.layer, p.color)
+        try {
+            when {
+                p.flags and 64 != 0 -> polyface(p, p.bag)
+                p.flags and 16 != 0 -> mesh(p, p.bag)
+                else -> polyFrom(p.bag, p.v, p.bulge, p.flags and 1 != 0, p.ocs, p.layer, p.color, p.st, p.lts)
+            }
+        } catch (e: Bad) { damaged++ }
+        catch (e: CancellationException) { throw e }
+        catch (e: RuntimeException) { damaged++ }
         if (p.top) flush()
+    }
+
+    /** Malla de caras (POLYLINE 70 & 64): las aristas visibles de sus caras, cada una una sola vez. */
+    private fun polyface(p: PendingPoly, bag: Bag) {
+        val nv = p.v.n / 2
+        val e = LArr()
+        val q = IntArray(4)
+        val f = p.faces
+        for (k in 0 until f.n / 4) {
+            var c = 0
+            for (j in 0 until 4) { val v = f.a[4 * k + j]; if (v != 0) q[c++] = v }
+            if (c < 2) continue
+            for (j in 0 until c) {
+                val a = q[j]
+                if (a < 0) continue // negativo: la arista que empieza en ese vértice no se ve
+                edge(e, a - 1, abs(q[(j + 1) % c]) - 1, nv)
+            }
+        }
+        drawEdges(bag, p.v, e, p.ocs, p.layer, p.color, p.st, p.lts)
+    }
+
+    /**
+     * Malla de M × N (POLYLINE 70 & 16): sus filas y sus columnas, cerradas en M con 70 & 1 y en N con 70 & 32. Suavizada (70 & 4),
+     * los vértices que quedan (sin los de control) son los de la superficie: 73 × 74.
+     */
+    private fun mesh(p: PendingPoly, bag: Bag) {
+        val nv = p.v.n / 2
+        var m = p.m; var nn = p.nn
+        if (p.flags and 4 != 0 && p.sm > 1 && p.sn > 1 && p.sm.toLong() * p.sn == nv.toLong()) { m = p.sm; nn = p.sn }
+        if (m < 1 || nn < 1 || m.toLong() * nn > nv) throw Bad()
+        val cm = p.flags and 1 != 0; val cn = p.flags and 32 != 0
+        fun put(k: Int) { tmp.add(p.v.a[2 * k]); tmp.add(p.v.a[2 * k + 1]) }
+        if (nn > 1) for (r in 0 until m) {
+            tmp.clear(); for (c in 0 until nn) put(r * nn + c); if (cn && nn > 2) put(r * nn)
+            addPoly(bag, p.ocs, p.layer, p.color, p.st, p.lts)
+        }
+        if (m > 1) for (c in 0 until nn) {
+            tmp.clear(); for (r in 0 until m) put(r * nn + c); if (cm && m > 2) put(c)
+            addPoly(bag, p.ocs, p.layer, p.color, p.st, p.lts)
+        }
+    }
+
+    /** La arista de [a] a [b] (índices de vértices, de 0 a [nv] − 1) a [e], la menor primero; las que no cuadran no van. */
+    private fun edge(e: LArr, a: Int, b: Int, nv: Int) {
+        if (a < 0 || b < 0 || a >= nv || b >= nv || a == b) return
+        e.add((minOf(a, b).toLong() shl 32) or maxOf(a, b).toLong())
+    }
+
+    /**
+     * Las aristas [e] entre los vértices [xy], sin repetir y unidas en polilíneas largas: se sigue de arista en arista mientras
+     * haya una sin dibujar en el vértice al que se llega (una polilínea por arista pesa mucho más en una superficie de miles de caras).
+     */
+    private fun drawEdges(bag: Bag, xy: DArr, e: LArr, xf: Xf, lay: Int, col: Int, st: Int, lts: Double) {
+        if (e.n == 0) return
+        java.util.Arrays.sort(e.a, 0, e.n)
+        var m = 0
+        for (k in 0 until e.n) if (m == 0 || e.a[m - 1] != e.a[k]) e.a[m++] = e.a[k]
+        val nv = xy.n / 2
+        // Las aristas de cada vértice, juntas: las de v van de off[v] a off[v + 1] en adj.
+        val off = IntArray(nv + 1)
+        for (k in 0 until m) { off[(e.a[k] ushr 32).toInt() + 1]++; off[(e.a[k] and 0xFFFFFFFFL).toInt() + 1]++ }
+        for (v in 0 until nv) off[v + 1] += off[v]
+        val at = off.copyOf(nv)
+        val adj = IntArray(2 * m)
+        for (k in 0 until m) { adj[at[(e.a[k] ushr 32).toInt()]++] = k; adj[at[(e.a[k] and 0xFFFFFFFFL).toInt()]++] = k }
+        System.arraycopy(off, 0, at, 0, nv)
+        val used = BooleanArray(m)
+        fun put(v: Int) { tmp.add(xy.a[2 * v]); tmp.add(xy.a[2 * v + 1]) }
+        for (k in 0 until m) {
+            if (used[k]) continue
+            used[k] = true
+            tmp.clear()
+            put((e.a[k] ushr 32).toInt())
+            var v = (e.a[k] and 0xFFFFFFFFL).toInt()
+            put(v)
+            while (true) {
+                var next = -1
+                while (at[v] < off[v + 1]) { val q = adj[at[v]++]; if (!used[q]) { next = q; break } }
+                if (next < 0) break
+                used[next] = true
+                val a = (e.a[next] ushr 32).toInt()
+                v = if (a == v) (e.a[next] and 0xFFFFFFFFL).toInt() else a
+                put(v)
+            }
+            addPoly(bag, xf, lay, col, st, lts)
+            if ((k and 1023) == 0 && cancelled()) throw CancellationException("Lectura cancelada")
+        }
     }
 
     private fun ellipse(bag: Bag) {
@@ -718,49 +1060,59 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         val xf = extrusion().after(Xf.move(num(10, 0.0), num(20, 0.0))).after(Xf.rot(num(50, 0.0)))
         if (!blockRoom(bag, 1)) return
         bag.inserts += RawInsert(name, xf, int(70, 1).coerceIn(1, 10_000), int(71, 1).coerceIn(1, 10_000), num(44, 0.0), num(45, 0.0), sx, sy,
-            entLayer(), color())
+            entLayer(), color(), est, elts)
     }
 
+    // ---------- lectura de los pares en orden ----------
+    private fun need(code: Int): Double { if (cur >= n || codes[cur] != code) throw Bad(); return fin(nums[cur++]) }
+    private fun opt(code: Int) { if (cur < n && codes[cur] == code) cur++ }
+
+    /**
+     * HATCH (0.24.0): sus caminos de borde (polilínea con «bulge» o bordes sueltos: líneas, arcos, elipses y splines) se juntan,
+     * uno por camino, y van a [hatchInto] con el relleno sólido (70 = 1, o degradado: 450 = 1) o con las líneas de su patrón.
+     * Los puntos de todos los bordes juntos tienen tope ([MAX_HATCH_POINTS]): un sombreado armado a propósito (miles de círculos
+     * enteros, de 720 puntos cada uno) no llena la memoria; si pasa del tope se rechaza entero (dañado), sin dibujar nada a medias.
+     */
     private fun hatch(bag: Bag) {
-        var i = idx(91)
-        if (i < 0) return
-        val paths = nums[i].toInt()
-        i++
+        val i91 = idx(91)
+        if (i91 < 0) return
+        val paths = nums[i91].toInt()
+        cur = i91 + 1
         val o = extrusion(num(30, 0.0))
         val lay = entLayer(); val col = color()
-        fun need(code: Int): Double { if (i >= n || codes[i] != code) throw Bad(); return fin(nums[i++]) }
-        fun skipTo(vararg c: Int) { while (i < n && codes[i] !in c) i++ }
+        val loops = ArrayList<DoubleArray>()
+        val cap = minOf(lim.maxVertices, MAX_HATCH_POINTS)
+        var held = 0
         for (pth in 0 until paths) {
-            skipTo(92)
-            if (i >= n) break
-            val flags = nums[i++].toInt()
+            while (cur < n && codes[cur] != 92) cur++
+            if (cur >= n) break
+            val flags = nums[cur++].toInt()
             tmp.clear()
             if (flags and 2 != 0) {
-                val hasB = if (i < n && codes[i] == 72) nums[i++].toInt() != 0 else false
-                val closed = if (i < n && codes[i] == 73) nums[i++].toInt() != 0 else true
+                val hasB = if (cur < n && codes[cur] == 72) nums[cur++].toInt() != 0 else false
+                val closed = if (cur < n && codes[cur] == 73) nums[cur++].toInt() != 0 else true
                 val cnt = need(93).toInt()
                 val xs = DArr(); val bs = DArr()
                 for (k in 0 until cnt) {
                     xs.add(need(10)); xs.add(need(20))
-                    bs.add(if (hasB && i < n && codes[i] == 42) fin(nums[i++]) else 0.0)
+                    bs.add(if (hasB && cur < n && codes[cur] == 42) fin(nums[cur++]) else 0.0)
                 }
-                polyFrom(bag, xs, bs, closed, o, lay, col)
+                bulgeLoop(xs, bs, closed, cap - held)
             } else {
                 val edges = need(93).toInt()
                 for (k in 0 until edges) {
-                    val et = need(72).toInt()
-                    when (et) {
+                    when (need(72).toInt()) {
                         1 -> { val x1 = need(10); val y1 = need(20); val x2 = need(11); val y2 = need(21); edgePt(x1, y1); tmp.add(x2); tmp.add(y2) }
                         2 -> {
                             val cx = need(10); val cy = need(20); val r = need(40); val a0 = Math.toRadians(need(50) % 360.0); val a1 = Math.toRadians(need(51) % 360.0)
-                            val ccw = if (i < n && codes[i] == 73) nums[i++].toInt() != 0 else true
+                            val ccw = if (cur < n && codes[cur] == 73) nums[cur++].toInt() != 0 else true
                             val sw = sweep(a0, a1)
                             if (ccw) arcInto(cx, cy, r, a0, sw) else arcInto(cx, cy, r, -a0, -sw)
                         }
                         3 -> {
                             val cx = need(10); val cy = need(20); val mx = need(11); val my = need(21); val ra = need(40)
                             val a0 = Math.toRadians(need(50) % 360.0); val a1 = Math.toRadians(need(51) % 360.0)
-                            val ccw = if (i < n && codes[i] == 73) nums[i++].toInt() != 0 else true
+                            val ccw = if (cur < n && codes[cur] == 73) nums[cur++].toInt() != 0 else true
                             val sw = sweep(a0, a1)
                             val t0 = if (ccw) a0 else -a0
                             val s = if (ccw) sw else -sw
@@ -769,23 +1121,406 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
                         }
                         4 -> {
                             // Spline del borde: se usan sus puntos de control (o de ajuste).
-                            need(94); if (i < n && codes[i] == 73) i++; if (i < n && codes[i] == 74) i++
+                            need(94); opt(73); opt(74)
                             val nk = need(95).toInt(); val ncp = need(96).toInt()
                             repeat(nk) { need(40) }
-                            for (q in 0 until ncp) { val x = need(10); val y = need(20); if (q == 0) edgePt(x, y) else { tmp.add(x); tmp.add(y) }; if (i < n && codes[i] == 42) i++ }
-                            if (i < n && codes[i] == 97) { val nf = nums[i++].toInt(); repeat(nf) { need(11); need(21) } }
-                            if (i < n && codes[i] == 12) { i += 2 }
-                            if (i < n && codes[i] == 13) { i += 2 }
+                            for (q in 0 until ncp) { val x = need(10); val y = need(20); if (q == 0) edgePt(x, y) else { tmp.add(x); tmp.add(y) }; opt(42) }
+                            if (cur < n && codes[cur] == 97) { val nf = nums[cur++].toInt(); repeat(nf) { need(11); need(21) } }
+                            if (cur < n && codes[cur] == 12) { cur += 2 }
+                            if (cur < n && codes[cur] == 13) { cur += 2 }
                         }
                         else -> throw Bad()
                     }
+                    if (held + tmp.n / 2 > cap) throw Bad()
                 }
-                addPoly(bag, o, lay, col)
             }
+            if (tmp.n >= 4) { loops += tmp.a.copyOf(tmp.n); held += tmp.n / 2 }
             // Objetos de origen del contorno (97 y sus 330).
             // Solo los 330 que de verdad siguen: un 97 dañado (miles de millones) no puede dar vueltas en falso (auditoría 2026-12-14, hallazgo 5).
-            if (i < n && codes[i] == 97) { var left = nums[i++].toLong(); while (left-- > 0 && i < n && codes[i] == 330) i++ }
+            if (cur < n && codes[cur] == 97) { var left = nums[cur++].toLong(); while (left-- > 0 && cur < n && codes[cur] == 330) cur++ }
         }
+        val solid = int(70, 0) == 1 || int(450, 0) == 1
+        val pattern = if (solid) emptyList() else patternLines()
+        spy?.hatch(loops, solid, pattern)
+        hatchInto(bag, loops, solid, pattern, o, lay, col, est, elts)
+    }
+
+    /** El borde de una polilínea con «bulge» a [tmp] (como [polyFrom], sin dibujarlo); más de [room] puntos: [Bad]. */
+    private fun bulgeLoop(xs: DArr, bs: DArr, closed: Boolean, room: Int) {
+        tmp.clear()
+        val m = xs.n / 2
+        if (m < 2) return
+        tmp.add(xs.a[0]); tmp.add(xs.a[1])
+        val segs = if (closed) m else m - 1
+        for (s in 0 until segs) {
+            val j = (s + 1) % m
+            bulgeTo(xs.a[2 * s], xs.a[2 * s + 1], xs.a[2 * j], xs.a[2 * j + 1], bs.a[s])
+            if (tmp.n / 2 > room) throw Bad()
+        }
+    }
+
+    /**
+     * Las líneas del patrón del sombreado (78 y, de cada una, 53 ángulo, 43/44 punto base, 45/46 desplazamiento, 79 y sus 49 los
+     * trazos), ya con su escala y su giro como vienen. Si algo no cuadra, ninguna (quedan los bordes).
+     */
+    private fun patternLines(): List<PatLine> {
+        while (cur < n && codes[cur] != 78) cur++
+        if (cur >= n) return emptyList()
+        val count = nums[cur++].let { if (it.isFinite()) it.toInt() else 0 }
+        if (count <= 0 || count > (n - cur) / 5) return emptyList()
+        val out = ArrayList<PatLine>(count)
+        return try {
+            repeat(count) {
+                val a = need(53); val bx = need(43); val by = need(44); val ox = need(45); val oy = need(46)
+                val nd = if (cur < n && codes[cur] == 79) need(79).toInt() else 0
+                if (nd < 0 || nd > n - cur) throw Bad()
+                val d = DoubleArray(nd) { need(49) }
+                out += PatLine(a, bx, by, ox, oy, d)
+            }
+            out
+        } catch (e: Bad) { emptyList() }
+    }
+
+    // ---------- WIPEOUT, notas con flecha, MLINE, MESH, líneas sin fin (0.24.0) ----------
+    /**
+     * WIPEOUT (tapa de fondo): su borde de recorte (71: 1 rectángulo por dos esquinas, 2 polígono; los 14/24) va en el espacio de la
+     * imagen: en píxeles, con el (0, 0) en el centro del píxel de arriba a la izquierda y la Y hacia abajo; la imagen mide 13 × 23
+     * píxeles (1 × 1 en las tapas). Al dibujo: 10 + U·(x + ½) + V·(alto − ½ − y), con U (11) y V (12) el lado de un píxel en el
+     * mundo. Sin borde, la imagen entera. Falso si le faltan datos o no queda nada.
+     */
+    private fun wipeout(bag: Bag): Boolean {
+        if (!has(10) || !has(11) || !has(12)) return false
+        val ox = num(10); val oy = num(20); val ux = num(11); val uy = num(21); val vx = num(12); val vy = num(22)
+        val w = num(13, 1.0); val h = num(23, 1.0)
+        if (!(w > 0) || !(h > 0) || w > 1e9 || h > 1e9) throw Bad()
+        val pts = DArr()
+        for (i in 0 until n) if (codes[i] == 14) { pts.add(fin(nums[i])); pts.add(fin(nums[nextOf(i, 24)])) }
+        val src = DArr()
+        val k = pts.n / 2
+        when {
+            k >= 3 -> for (q in 0 until pts.n) src.add(pts.a[q])
+            k == 2 -> { // dos esquinas opuestas (71 = 1)
+                val x0 = pts.a[0]; val y0 = pts.a[1]; val x1 = pts.a[2]; val y1 = pts.a[3]
+                for (v in doubleArrayOf(x0, y0, x1, y0, x1, y1, x0, y1)) src.add(v)
+            }
+            else -> for (v in doubleArrayOf(-0.5, -0.5, w - 0.5, -0.5, w - 0.5, h - 0.5, -0.5, h - 0.5)) src.add(v)
+        }
+        tmp.clear()
+        for (q in 0 until src.n / 2) {
+            val px = src.a[2 * q] + 0.5; val py = h - 0.5 - src.a[2 * q + 1]
+            tmp.add(ox + ux * px + vx * py); tmp.add(oy + uy * px + vy * py)
+        }
+        if (tmp.a[0] != tmp.a[tmp.n - 2] || tmp.a[1] != tmp.a[tmp.n - 1]) { tmp.add(tmp.a[0]); tmp.add(tmp.a[1]) }
+        val before = bag.layer.n
+        addPoly(bag, Xf.ID, entLayer(), color(), est or LineStyle.WIPEOUT or LineStyle.FILL or LineStyle.NOLINE, elts)
+        return bag.layer.n > before
+    }
+
+    /** Una directriz de una nota con flecha: su último punto (10), el «dogleg» (11 y su largo 40) y sus líneas (vértices desde la flecha). */
+    private class MlLeader {
+        var lx = Double.NaN; var ly = Double.NaN; var hasLast = 1.0; var dx = Double.NaN; var dy = Double.NaN; var len = Double.NaN
+        val lines = ArrayList<DArr>()
+    }
+
+    /**
+     * MULTILEADER (nota con flecha): con foto guardada, la foto; si no trae o no dibuja nada, lo suyo: las líneas de cada directriz
+     * hasta su último punto, el «dogleg», la flecha (triángulo relleno en la punta, del tamaño del contexto), el texto (MTEXT del
+     * contexto) o el bloque (como un INSERT; se busca por su manejador). Falso si no queda nada.
+     */
+    private fun mleader(bag: Bag): Boolean {
+        if (photoLen > 0 || photoBad) {
+            val m = mark(bag)
+            // Foto dañada: se cuenta como dañada (como en las demás) y se dibuja la nota por su cuenta.
+            val got = try { photoTo(bag, "MULTILEADER") } catch (e: Bad) { damaged++; 0 }
+                catch (e: CancellationException) { throw e } catch (e: RuntimeException) { damaged++; 0 }
+            if (got > 0) return true
+            rollback(bag, m)
+        }
+        val lay = entLayer(); val col = color()
+        // 0: la nota; 1: su contexto (CONTEXT_DATA{); 2: una directriz (LEADER{); 3: una línea de la directriz (LEADER_LINE{).
+        var sect = 0
+        var scale = 1.0; var arrow = Double.NaN; var txt: String? = null; var hasText = -1
+        var tx = Double.NaN; var ty = Double.NaN; var tdx = Double.NaN; var tdy = Double.NaN; var trot = 0.0; var th = Double.NaN; var tatt = 1
+        var tcol = Double.NaN
+        var hasBlock = -1; var bh = ""; var bx = Double.NaN; var by = Double.NaN; var bsx = 1.0; var bsy = 1.0; var brot = 0.0; var bcol = Double.NaN
+        var lineType = 1; var lcol = Double.NaN; var ltH = ""; var lw = Int.MIN_VALUE; var landing = 1; var dogleg = 1; var mainDog = Double.NaN
+        var arrowH = ""; var mainArrow = Double.NaN; var content = -1; var mainTcol = Double.NaN; var mainBh = ""; var mainBcol = Double.NaN
+        val leaders = ArrayList<MlLeader>()
+        var ld = MlLeader(); var ln = DArr(0)
+        for (i in 0 until n) {
+            val c = codes[i]; val v = nums[i]; val s = strs[i]?.trim() ?: ""
+            when (sect) {
+                0 -> when (c) {
+                    300 -> if (s.startsWith("CONTEXT_DATA")) sect = 1
+                    170 -> if (v.isFinite()) lineType = v.toInt()
+                    91 -> lcol = v
+                    341 -> ltH = s
+                    171 -> if (v.isFinite()) lw = v.toInt()
+                    290 -> if (v.isFinite()) landing = v.toInt()
+                    291 -> if (v.isFinite()) dogleg = v.toInt()
+                    41 -> mainDog = v
+                    342 -> arrowH = s
+                    42 -> mainArrow = v
+                    172 -> if (v.isFinite()) content = v.toInt()
+                    92 -> mainTcol = v
+                    344 -> mainBh = s
+                    93 -> mainBcol = v
+                }
+                1 -> when (c) {
+                    302 -> if (s.startsWith("LEADER{")) { ld = MlLeader(); leaders += ld; sect = 2 }
+                    301 -> sect = 0
+                    40 -> if (v.isFinite() && v > 0) scale = v
+                    140 -> arrow = v
+                    41 -> th = v
+                    290 -> if (v.isFinite()) hasText = v.toInt()
+                    304 -> txt = strs[i]
+                    12 -> tx = v
+                    22 -> ty = v
+                    13 -> tdx = v
+                    23 -> tdy = v
+                    42 -> trot = v
+                    90 -> tcol = v
+                    171 -> if (v.isFinite()) tatt = v.toInt()
+                    296 -> if (v.isFinite()) hasBlock = v.toInt()
+                    341 -> bh = s
+                    15 -> bx = v
+                    25 -> by = v
+                    16 -> bsx = v
+                    26 -> bsy = v
+                    46 -> brot = v
+                    93 -> bcol = v
+                }
+                2 -> when (c) {
+                    304 -> if (s.startsWith("LEADER_LINE{")) { ln = DArr(16); ld.lines += ln; sect = 3 }
+                    303 -> sect = 1
+                    10 -> ld.lx = v
+                    20 -> ld.ly = v
+                    290 -> ld.hasLast = v
+                    11 -> ld.dx = v
+                    21 -> ld.dy = v
+                    40 -> ld.len = v
+                }
+                3 -> when (c) {
+                    305 -> sect = 2
+                    10 -> { ln.add(fin(v)); ln.add(fin(nums[nextOf(i, 20)])) }
+                }
+            }
+        }
+        val before = bag.layer.n + bag.texts.size + bag.inserts.size
+        // Las directrices: su color (91), tipo de línea (341, manejador) y grosor (171); «por bloque» = los de la nota.
+        val lst = LineStyle.of(mlLt(ltH), if (lw == Int.MIN_VALUE || lw == -2) LineStyle.lw(est) else lwCode(lw))
+        val lc = mlColor(lcol, col)
+        // El tamaño de la flecha del contexto ya viene con la escala de la nota; sin él, el de la nota por la escala.
+        val aSize = when {
+            arrow.isFinite() && arrow > 0 -> arrow
+            mainArrow.isFinite() && mainArrow > 0 -> mainArrow * scale
+            else -> 0.0
+        }
+        val noArrow = blockByHandle[arrowH.uppercase()]?.trim()?.uppercase() == "_NONE"
+        if (lineType != 0) for (l in leaders) {
+            val hasLast = l.lx.isFinite() && l.ly.isFinite() && l.hasLast != 0.0
+            for (line in l.lines) {
+                tmp.clear()
+                for (k in 0 until line.n) tmp.add(line.a[k])
+                if (hasLast) { tmp.add(l.lx); tmp.add(l.ly) }
+                if (tmp.n < 4) continue
+                val x0 = tmp.a[0]; val y0 = tmp.a[1]
+                var k = 2
+                while (k < tmp.n && tmp.a[k] == x0 && tmp.a[k + 1] == y0) k += 2
+                val x1 = if (k < tmp.n) tmp.a[k] else Double.NaN; val y1 = if (k < tmp.n) tmp.a[k + 1] else Double.NaN
+                addPoly(bag, Xf.ID, lay, lc, lst, elts)
+                if (aSize > 0 && !noArrow && k < tmp.n) arrowHead(bag, x0, y0, x1, y1, aSize, lay, lc, lst)
+            }
+            // El «dogleg»: del último punto, en su dirección, su largo.
+            if (hasLast && landing != 0 && dogleg != 0) {
+                val len = if (l.len.isFinite() && l.len > 0) l.len else if (mainDog.isFinite() && mainDog > 0) mainDog * scale else 0.0
+                val dl = hypot(l.dx, l.dy)
+                if (len > 0 && dl.isFinite() && dl > 1e-12) {
+                    tmp.clear(); tmp.add(l.lx); tmp.add(l.ly); tmp.add(l.lx + l.dx / dl * len); tmp.add(l.ly + l.dy / dl * len)
+                    addPoly(bag, Xf.ID, lay, lc, lst, elts)
+                }
+            }
+        }
+        // El texto (2) o el bloque (1); sin el tipo de contenido, lo que diga el contexto.
+        val t = txt
+        if ((content == 2 || (content < 0 && hasText != 0)) && t != null && tx.isFinite() && ty.isFinite()) {
+            val s = TextCodes.mtext(t).take(2000)
+            if (s.isNotBlank()) {
+                val rot = if (tdx.isFinite() && tdy.isFinite() && hypot(tdx, tdy) > 1e-12) Math.toDegrees(atan2(tdy, tdx))
+                    else Math.toDegrees(if (trot.isFinite()) trot else 0.0)
+                val h = if (th.isFinite() && th > 0) th else 1.0
+                val a = if (tatt in 1..9) tatt else 1
+                text(bag, Xf.ID, tx, ty, h, rot, s, (a - 1) % 3, 3 - (a - 1) / 3, lay, mlColor(if (tcol.isFinite()) tcol else mainTcol, col))
+            }
+        }
+        if ((content == 1 || (content < 0 && hasBlock == 1)) && bx.isFinite() && by.isFinite()) {
+            val name = blockByHandle[bh.uppercase()] ?: blockByHandle[mainBh.uppercase()]
+            if (name != null && blockRoom(bag, 1)) {
+                val sx = if (bsx.isFinite() && bsx != 0.0) bsx else 1.0
+                val sy = if (bsy.isFinite() && bsy != 0.0) bsy else 1.0
+                val r = if (brot.isFinite()) Math.toDegrees(brot) else 0.0
+                bag.inserts += RawInsert(name, Xf.move(bx, by).after(Xf.rot(r)), 1, 1, 0.0, 0.0, sx, sy, lay,
+                    mlColor(if (bcol.isFinite()) bcol else mainBcol, col), est, elts)
+            }
+        }
+        return bag.layer.n + bag.texts.size + bag.inserts.size > before
+    }
+
+    /** Un color de las notas con flecha (32 bits; el byte alto dice cómo): por capa, por bloque (el de la nota), RGB o ACI. */
+    private fun mlColor(v: Double, ent: Int): Int {
+        if (!v.isFinite()) return ent
+        val c = v.toLong().toInt()
+        return when ((c ushr 24) and 0xFF) {
+            0xC0 -> BYLAYER
+            0xC2 -> c and 0xFFFFFF
+            0xC3 -> (c and 0xFF).let { if (it in 1..255) Aci.rgb(it) else ent }
+            else -> ent
+        }
+    }
+
+    /** El tipo de línea de las directrices por su manejador; «por bloque» o sin él, el de la nota. */
+    private fun mlLt(h: String): Int {
+        val code = if (h.isBlank()) null else ltByHandle[h.uppercase()]
+        return if (code == null || code == LT_BYBLOCK) LineStyle.lt(est) else code
+    }
+
+    /** La flecha cerrada y rellena de AutoCAD: punta en ([x0], [y0]), hacia ([x1], [y1]); largo [size], ancho un tercio. */
+    private fun arrowHead(bag: Bag, x0: Double, y0: Double, x1: Double, y1: Double, size: Double, lay: Int, col: Int, st: Int) {
+        val l = hypot(x1 - x0, y1 - y0)
+        if (!(l > 1e-12) || !size.isFinite()) return
+        val ux = (x1 - x0) / l; val uy = (y1 - y0) / l
+        val bx = x0 + ux * size; val by = y0 + uy * size; val w = size / 6
+        tmp.clear()
+        tmp.add(x0); tmp.add(y0); tmp.add(bx - uy * w); tmp.add(by + ux * w); tmp.add(bx + uy * w); tmp.add(by - ux * w); tmp.add(x0); tmp.add(y0)
+        addPoly(bag, Xf.ID, lay, col, LineStyle.of(0, LineStyle.lw(st), LineStyle.FILL or LineStyle.NOLINE), 1.0)
+    }
+
+    /** Cuánto había en [b] (para quitar lo que dibujó una foto que no sirvió). */
+    private class Mark(val xy: Int, val polys: Int, val pts: Int, val texts: Int, val inserts: Int)
+    private fun mark(b: Bag) = Mark(b.xy.n, b.layer.n, b.play.n, b.texts.size, b.inserts.size)
+    private fun rollback(b: Bag, m: Mark) {
+        b.xy.n = m.xy; b.start.n = m.polys + 1; b.layer.n = m.polys; b.color.n = m.polys; b.style.n = m.polys; b.lts.n = m.polys
+        b.pxy.n = 2 * m.pts; b.play.n = m.pts; b.pcol.n = m.pts
+        while (b.texts.size > m.texts) b.texts.removeAt(b.texts.size - 1)
+        while (b.inserts.size > m.inserts) b.inserts.removeAt(b.inserts.size - 1)
+    }
+
+    /**
+     * MLINE: cada elemento por sus vértices (el vértice más la dirección del inglete por el primer parámetro del elemento), cerrada
+     * con 71 & 2. Los demás parámetros de un tramo son sus cortes, medidos desde el comienzo del elemento en ese tramo: dónde empieza
+     * a dibujarse, dónde para, dónde vuelve a empezar…; el último que empieza llega al vértice siguiente. Falso si no queda nada.
+     */
+    private fun mline(bag: Bag): Boolean {
+        val ne = int(73, 0)
+        if (ne < 1 || ne > MAX_MLINE_ELEMENTS) throw Bad()
+        cur = idx(11)
+        if (cur < 0) return false
+        val v = DArr(); val mit = DArr()
+        val p0 = DArr()                        // el primer parámetro de cada vértice y elemento
+        val cutAt = IArr(); val cuts = DArr()  // los demás: de cutAt[k] a cutAt[k + 1] en cuts
+        cutAt.add(0)
+        while (cur < n && codes[cur] == 11) {
+            v.add(need(11)); v.add(need(21)); opt(31)
+            need(12); need(22); opt(32)
+            mit.add(need(13)); mit.add(need(23)); opt(33)
+            for (e in 0 until ne) {
+                val np = need(74).toInt()
+                if (np < 0 || np > n - cur) throw Bad()
+                p0.add(if (np > 0) need(41) else 0.0)
+                for (q in 1 until np) cuts.add(need(41))
+                cutAt.add(cuts.n)
+                val nf = need(75).toInt()
+                if (nf < 0 || nf > n - cur) throw Bad()
+                repeat(nf) { need(42) }
+            }
+        }
+        val nv = v.n / 2
+        if (nv < 2) return false
+        val closed = int(71, 0) and 2 != 0
+        val lay = entLayer(); val col = color()
+        val before = bag.layer.n
+        fun flushRun() { if (tmp.n >= 4) addPoly(bag, Xf.ID, lay, col, est, elts); tmp.clear() }
+        fun piece(ax: Double, ay: Double, bx: Double, by: Double) {
+            if (tmp.n >= 2 && (tmp.a[tmp.n - 2] != ax || tmp.a[tmp.n - 1] != ay)) flushRun()
+            if (tmp.n == 0) { tmp.add(ax); tmp.add(ay) }
+            tmp.add(bx); tmp.add(by)
+        }
+        for (e in 0 until ne) {
+            tmp.clear()
+            val segs = if (closed) nv else nv - 1
+            for (s in 0 until segs) {
+                val j = (s + 1) % nv
+                val x0 = v.a[2 * s] + mit.a[2 * s] * p0.a[s * ne + e]; val y0 = v.a[2 * s + 1] + mit.a[2 * s + 1] * p0.a[s * ne + e]
+                val x1 = v.a[2 * j] + mit.a[2 * j] * p0.a[j * ne + e]; val y1 = v.a[2 * j + 1] + mit.a[2 * j + 1] * p0.a[j * ne + e]
+                val c0 = cutAt.a[s * ne + e]; val c1 = cutAt.a[s * ne + e + 1]
+                val len = hypot(x1 - x0, y1 - y0)
+                if (!hasCuts(cuts, c0, c1) || !(len > 1e-12)) { piece(x0, y0, x1, y1); continue }
+                val ux = (x1 - x0) / len; val uy = (y1 - y0) / len
+                var k = c0
+                while (k < c1) {
+                    val a = cuts.a[k].coerceIn(0.0, len); val b = if (k + 1 < c1) cuts.a[k + 1].coerceIn(0.0, len) else len
+                    if (b > a) piece(if (a == 0.0) x0 else x0 + ux * a, if (a == 0.0) y0 else y0 + uy * a,
+                        if (b == len) x1 else x0 + ux * b, if (b == len) y1 else y0 + uy * b)
+                    k += 2
+                }
+            }
+            flushRun()
+        }
+        return bag.layer.n > before
+    }
+
+    /** Si los parámetros de un tramo cortan el elemento: sin ninguno o con solo un 0 va entero; en desorden, también entero. */
+    private fun hasCuts(c: DArr, from: Int, to: Int): Boolean {
+        if (to - from == 0 || (to - from == 1 && c.a[from] <= 0.0)) return false
+        for (k in from + 1 until to) if (c.a[k] < c.a[k - 1]) return false
+        return true
+    }
+
+    /** MESH (malla de subdivisión): las aristas de su malla de base (sin suavizar), sin repetir. Falso si no trae vértices. */
+    private fun meshEnt(bag: Bag): Boolean {
+        var i = 0
+        while (i < n - 1 && !(codes[i] == 92 && codes[i + 1] == 10)) i++
+        if (i >= n - 1) return false
+        val nv = nums[i].toInt()
+        cur = i + 1
+        if (nv <= 0 || nv > (n - cur) / 2) throw Bad()
+        val xy = DArr(2 * nv)
+        repeat(nv) { xy.add(need(10)); xy.add(need(20)); opt(30) }
+        val e = LArr()
+        var faceFrom = -1; var faceTo = -1
+        if (cur < n && codes[cur] == 93) {
+            val size = need(93).toInt()
+            if (size < 0 || size > n - cur) throw Bad()
+            faceFrom = cur; faceTo = cur + size; cur = faceTo
+        }
+        // Las aristas que trae (94); si no trae, las de sus caras (cada cara: cuántos vértices y cuáles).
+        if (cur < n && codes[cur] == 94) {
+            val ne = need(94).toInt()
+            if (ne < 0 || ne > (n - cur) / 2) throw Bad()
+            repeat(ne) { edge(e, need(90).toInt(), need(90).toInt(), nv) }
+        }
+        if (e.n == 0 && faceFrom >= 0) {
+            var j = faceFrom
+            while (j < faceTo) {
+                if (codes[j] != 90) throw Bad()
+                val k = fin(nums[j]).toInt()
+                if (k < 0 || j + 1 + k > faceTo) throw Bad()
+                for (q in 0 until k) {
+                    if (codes[j + 1 + q] != 90) throw Bad()
+                    edge(e, fin(nums[j + 1 + q]).toInt(), fin(nums[j + 1 + (q + 1) % k]).toInt(), nv)
+                }
+                j += 1 + k
+            }
+        }
+        val before = bag.layer.n
+        drawEdges(bag, xy, e, Xf.ID, entLayer(), color(), est, elts)
+        return bag.layer.n > before
+    }
+
+    /** XLINE (sin fin) y RAY (semirrecta): del espacio modelo, a [ray]; dentro de un bloque o sin sus puntos, falso (no se muestra). */
+    private fun rayEnt(t: String, bag: Bag): Boolean {
+        if (!has(10) || !has(11)) return false
+        return ray(bag, num(10), num(20), num(11), num(21), t == "XLINE", entLayer(), color(), est, elts)
     }
 
     private fun geodata() {
@@ -807,8 +1542,22 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         const val DOT = '.'.code.toByte()
         const val ZERO = '0'.code.toByte().toInt()
         val POW10 = DoubleArray(23) { 10.0.pow(it) }
-        val HANDLED = setOf("LINE", "POINT", "CIRCLE", "ARC", "ELLIPSE", "LWPOLYLINE", "POLYLINE", "SPLINE", "TEXT", "MTEXT", "ATTRIB",
+        /** Lo que se dibujaba antes de la 0.24.0: se cuenta al leerlo (aunque esté dañado). */
+        val OLD = setOf("LINE", "POINT", "CIRCLE", "ARC", "ELLIPSE", "LWPOLYLINE", "POLYLINE", "SPLINE", "TEXT", "MTEXT", "ATTRIB",
             "INSERT", "DIMENSION", "SOLID", "TRACE", "3DFACE", "LEADER", "HATCH")
+        /** Lo que se dibuja desde la 0.24.0: se cuenta si sale algo; si no, «no se muestra». */
+        val NEW = setOf("WIPEOUT", "MULTILEADER", "MLEADER", "MLINE", "MESH", "XLINE", "RAY")
+        val HANDLED = OLD + NEW
+        /** Lo que se dibuja con su foto guardada si la trae y, si no, por su cuenta. */
+        val PHOTO_FIRST = setOf("MULTILEADER", "MLEADER")
+        /** La foto guardada más grande que se lee (más: dañada). */
+        const val MAX_PHOTO = 32 shl 20
+        /** Puntos de los bordes de un sombreado, todos sus caminos juntos (16 MB): más, se rechaza (ver [hatch]). */
+        const val MAX_HATCH_POINTS = 1_000_000
+        /** Elementos de una MLINE (AutoCAD no pasa de 16). */
+        const val MAX_MLINE_ELEMENTS = 16
+        /** Manejadores de bloques y tipos de línea que se recuerdan. */
+        const val MAX_HANDLES = 200_000
         val SEQ = setOf("VERTEX", "SEQEND")
         /** Lo que no se dibuja y tampoco se avisa: definiciones de atributos y ventanas de las presentaciones. */
         val QUIET = setOf("ATTDEF", "VIEWPORT", "BLOCK", "ENDBLK")
