@@ -31,6 +31,11 @@ data class PlanBase(
     val lock: Set<String> = emptySet(),
     /** Capas congeladas: no se dibujan (más rápido en teléfonos de 2 GB) (0.23). */
     val freeze: Set<String> = emptySet(),
+    /**
+     * Planos pegados a mano a las referencias externas que faltan (0.24.0): nombre corto de la referencia ([PlanXref.key]) → el
+     * archivo en [PlanStore]. Las que no están aquí se buscan entre los planos recibidos con el mismo nombre.
+     */
+    val xrefs: Map<String, String> = emptyMap(),
 ) {
     /** Si la capa [layer] se ve: lo que escogió el usuario o, si no escogió, lo del archivo ([fileDefault]); congelada, nunca. */
     fun visible(layer: String, fileDefault: Boolean): Boolean = layer !in freeze && (vis[layer] ?: fileDefault)
@@ -62,6 +67,7 @@ object PlanBaseJson {
         if (b.lock.isNotEmpty()) o.put("lock", JSONArray(b.lock.toList()))
         if (b.freeze.isNotEmpty()) o.put("freeze", JSONArray(b.freeze.toList()))
         b.clip?.let { c -> o.put("clip", JSONObject().put("cloud", c.cloud).put("pts", JSONArray(c.pts.flatMap { listOf(it.x, it.y) }))) }
+        if (b.xrefs.isNotEmpty()) o.put("xrefs", JSONObject().apply { b.xrefs.forEach { (k, v) -> put(k, v) } })
         return o
     }
 
@@ -83,7 +89,18 @@ object PlanBaseJson {
         val epsg = o.optInt("epsg").takeIf { e -> Proj.KNOWN.any { it.epsg == e } } ?: 0
         val alpha = o.optDouble("alpha", 0.8).takeIf { it.isFinite() } ?: 0.8
         return PlanBase(file, Limits.cut(o.optString("name"), NAME_MAX), how(o.optString("how")), epsg, fit, box, vis,
-            alpha.coerceIn(0.1, 1.0).toFloat(), clip(o.optJSONObject("clip")), lock, freeze)
+            alpha.coerceIn(0.1, 1.0).toFloat(), clip(o.optJSONObject("clip")), lock, freeze, xrefs(o.optJSONObject("xrefs")))
+    }
+
+    /** Los planos pegados: hasta [XREFS_MAX], con nombres de hasta [NAME_MAX] letras y archivos que son de la app. */
+    private fun xrefs(o: JSONObject?): Map<String, String> {
+        if (o == null) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for (k in o.keys().asSequence().take(XREFS_MAX)) {
+            val id = o.optString(k)
+            if (k.isNotBlank() && PlanStore.validId(id)) out[Limits.cut(k, NAME_MAX)] = id
+        }
+        return out
     }
 
     /** Una lista de nombres de capa (candado, congeladas): con el mismo límite que [PlanBase.vis] (5000 de hasta 255 letras). */
@@ -104,6 +121,7 @@ object PlanBaseJson {
     }
 
     const val NAME_MAX = 120
+    const val XREFS_MAX = 200
 }
 
 /**

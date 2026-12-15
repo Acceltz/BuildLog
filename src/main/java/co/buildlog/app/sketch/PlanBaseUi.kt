@@ -109,11 +109,13 @@ fun rememberPlan(ed: Ed): PlanState {
     val st = remember { PlanState() }
     val base = ed.sk.base
     val file = base?.file
-    LaunchedEffect(file) {
+    // Con los planos pegados a mano a sus referencias externas (0.24.0): cambiar uno vuelve a armar el dibujo.
+    val key = base?.let { planKey(it) }
+    LaunchedEffect(key) {
         st.missing = false
-        if (file == null) { st.drawing = null; st.drawingId = null; st.lines = null; st.texts = null; st.shown = null; return@LaunchedEffect }
-        if (st.drawingId == file && st.drawing != null) return@LaunchedEffect
-        PlanCache.get(file)?.let { st.drawing = it; st.drawingId = file; return@LaunchedEffect }
+        if (file == null || key == null) { st.drawing = null; st.drawingId = null; st.lines = null; st.texts = null; st.shown = null; return@LaunchedEffect }
+        if (st.drawingId == key && st.drawing != null) return@LaunchedEffect
+        PlanCache.get(key)?.let { st.drawing = it; st.drawingId = key; return@LaunchedEffect }
         val f = PlanStore.file(PlanStore.dir(ctx), file)
         if (f == null || !f.exists()) {
             st.missing = true; st.drawing = null
@@ -125,11 +127,14 @@ fun rememberPlan(ed: Ed): PlanState {
         val len = f.length().coerceAtLeast(1L)
         val r = try {
             withContext(Dispatchers.IO) {
-                runCatching { f.inputStream().use { DxfReader.read(it, DxfLimits.forDevice(java.io.File(ctx.cacheDir, "planos-tmp")),
-                    progress = { b -> st.progress = b.toFloat() / len }, cancelled = { st.cancel }) } }
+                runCatching {
+                    val lim = DxfLimits.forDevice(java.io.File(ctx.cacheDir, "planos-tmp"))
+                    val d0 = f.inputStream().use { DxfReader.read(it, lim, progress = { b -> st.progress = b.toFloat() / len }, cancelled = { st.cancel }) }
+                    withXrefs(ctx, d0, file, base.xrefs, lim) { st.cancel }
+                }
             }
         } finally { st.busy = null; st.progress = -1f }
-        r.onSuccess { PlanCache.put(file, it); st.drawing = it; st.drawingId = file }
+        r.onSuccess { PlanCache.put(key, it); st.drawing = it; st.drawingId = key }
             .onFailure { e ->
                 if (e is CancellationException && !st.cancel) throw e
                 if (!st.cancel) st.error = e.message ?: "No se pudo leer el plano"
@@ -154,6 +159,74 @@ fun rememberPlan(ed: Ed): PlanState {
         st.texts = if (shown == null || fit == null) null else withContext(Dispatchers.Default) { PlanTextsWorld.of(shown, fit) }
     }
     return st
+}
+
+/** Con qué se guarda en [PlanCache] el dibujo del plano de [b]: su archivo y los planos pegados a sus referencias externas. */
+fun planKey(b: PlanBase): String = if (b.xrefs.isEmpty()) b.file else b.file + "#" + b.xrefs.entries.sortedBy { it.key }.joinToString(",") { it.key + "=" + it.value }
+
+/**
+ * [d] con los planos de sus referencias externas que faltan (0.24.0): los que se buscaron a mano ([xrefs]) y, si no, otro plano
+ * recibido en la app que se llame igual (sin contar el mismo [self]). Lo que no se pueda leer sigue faltando.
+ */
+fun withXrefs(c: Context, d: DxfDrawing, self: String, xrefs: Map<String, String>, lim: DxfLimits, cancelled: () -> Boolean): DxfDrawing {
+    val keys = PlanXref.keys(d)
+    if (keys.isEmpty()) return d
+    val dir = PlanStore.dir(c)
+    val byName by lazy {
+        HashMap<String, String>().apply {
+            for (s in SketchStore.all(c)) { val b = s.base ?: continue; if (b.file != self) putIfAbsent(PlanXref.key(b.name), b.file) }
+        }
+    }
+    val found = HashMap<String, DxfDrawing>()
+    for (k in keys) {
+        if (cancelled()) break
+        val id = xrefs[k] ?: byName[k] ?: continue
+        val f = PlanStore.file(dir, id)?.takeIf { id != self && it.exists() } ?: continue
+        // Uno que no se puede leer (dañado, o sin memoria) sigue en «Lo que el plano no muestra».
+        val x = try { f.inputStream().use { DxfReader.read(it, lim, cancelled = cancelled) } } catch (e: Exception) { null } catch (e: OutOfMemoryError) { null }
+        if (x != null) found[k] = x
+    }
+    if (cancelled()) throw CancellationException("Lectura cancelada")
+    return PlanXref.merge(d, found, lim.maxVertices)
+}
+
+/**
+ * «Buscar el plano» (0.24.0): copia [uri] a la app, lo lee y lo pega a la referencia externa [key] del plano abierto, que queda
+ * pegada en el esquema. Devuelve si quedó pegado y lo que se le dice al usuario.
+ */
+suspend fun attachXref(c: Context, uri: Uri, key: String, ed: Ed, st: PlanState): Pair<Boolean, String> {
+    val d = st.drawing ?: return false to "El plano no está abierto"
+    val base = ed.sk.base ?: return false to "El plano no está abierto"
+    val name = withContext(Dispatchers.IO) { planName(c, uri) }
+    val limits = DxfLimits.forDevice(java.io.File(c.cacheDir, "planos-tmp"))
+    val dir = PlanStore.dir(c)
+    var id: String? = null
+    val merged = try {
+        withContext(Dispatchers.IO) {
+            val input = c.contentResolver.openInputStream(uri) ?: throw java.io.IOException("No se pudo abrir el archivo")
+            id = input.use { PlanStore.save(dir, it, limits.maxBytes) }
+            val x = PlanStore.file(dir, id!!)!!.inputStream().use { DxfReader.read(it, limits) }
+            if (x.isEmpty) throw DxfError("«$name» no tiene nada dibujado en el espacio modelo.")
+            PlanXref.merge(d, mapOf(key to x), limits.maxVertices)
+        }
+    } catch (e: CancellationException) {
+        id?.let { PlanStore.file(dir, it)?.delete() }
+        throw e
+    } catch (e: Throwable) {
+        id?.let { PlanStore.file(dir, it)?.delete() }
+        return false to when (e) {
+            is DxfError -> e.message ?: "No se pudo leer «$name»"
+            is OutOfMemoryError -> "«$name» no cabe en la memoria del teléfono."
+            else -> "No se pudo leer «$name»: ${e.message ?: "archivo dañado"}"
+        }
+    }
+    // El dibujo ya armado queda listo con la clave nueva: no se vuelve a leer el plano.
+    val nb = base.copy(xrefs = base.xrefs + (key to id!!))
+    PlanCache.put(planKey(nb), merged)
+    st.drawing = merged; st.drawingId = planKey(nb)
+    ed.planXref(key, id!!)
+    return true to if (merged.xrefUses.any { it.key == key }) "«$name» quedó pegado, pero con este plano no cabe en la memoria del teléfono: no se ve."
+    else "Plano pegado: «$name»"
 }
 
 /** El color de una línea o un texto del plano sobre el fondo: el mapa o el papel ([dark] falso) o el negro. */
@@ -271,6 +344,8 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
     val dir = PlanStore.dir(c)
     st.cancel = false
     var id: String? = null
+    // Planos de la app pegados a sus referencias externas por llamarse igual (0.24.0).
+    var pasted = 0
     val d = try {
         st.busy = "Guardando el plano…"; st.progress = -1f
         id = withContext(Dispatchers.IO) {
@@ -281,10 +356,15 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
         st.busy = "Leyendo «$name»…"
         val len = f.length().coerceAtLeast(1L)
         val r = withContext(Dispatchers.IO) {
-            f.inputStream().use { DxfReader.read(it, limits, progress = { b -> st.progress = b.toFloat() / len }, cancelled = { st.cancel }) }
+            val d0 = f.inputStream().use { DxfReader.read(it, limits, progress = { b -> st.progress = b.toFloat() / len }, cancelled = { st.cancel }) }
+            // Sus referencias externas, si en la app hay planos que se llamen igual (0.24.0).
+            withXrefs(c, d0, id!!, emptyMap(), limits) { st.cancel }.also { pasted = PlanXref.keys(d0).size - PlanXref.keys(it).size }
         }
-        if (r.isEmpty) throw DxfError("«$name» no tiene nada dibujado en el espacio modelo" +
-            (if (r.info.paperSpace > 0) " (lo que trae está en las presentaciones)." else "."))
+        if (r.isEmpty) throw DxfError(when {
+            r.xrefUses.isNotEmpty() -> "«$name» solo trae planos pegados (referencias externas) que no vinieron con él. Ábrelos primero en la " +
+                "app, o pide el plano con todo unido (comando UNIR o eTransmit)."
+            else -> "«$name» no tiene nada dibujado en el espacio modelo" + (if (r.info.paperSpace > 0) " (lo que trae está en las presentaciones)." else ".")
+        })
         r
     } catch (e: CancellationException) {
         id?.let { PlanStore.file(dir, it)?.delete() }
@@ -312,7 +392,7 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
     } finally { st.busy = null }
     val box = PlanPlace.robustBox(d)?.toList()
     PlanCache.put(id0, d)
-    st.drawing = d; st.drawingId = id0
+    st.drawing = d; st.drawingId = id0 // el plano nuevo no tiene planos pegados a mano: su clave es su archivo (planKey)
     val lines = ArrayList<String>()
     lines += "«$name»: ${fmtInt(d.lines.count)} líneas, ${fmtInt(d.points.count)} puntos, ${fmtInt(d.texts.size)} textos y " +
         "${fmtInt(d.layers.count { it.count > 0 })} capas."
@@ -345,6 +425,8 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
         ed.attachPlan(PlanBase(id0, name, How.MANUAL, 0, Fit(c0, here, u, 0.0), box), ed.sk.epsg)
     }
     d.info.limit?.let { lines += it }
+    if (pasted > 0) lines += if (pasted == 1) "Se le pegó un plano de la app que se llama igual que su referencia externa."
+        else "Se le pegaron $pasted planos de la app que se llaman igual que sus referencias externas."
     lines += PlanMissing.dialogWarnings(d.info)
     // Lo que no se dibuja ya no se lista aquí: una línea y el botón «Ver qué falta» (hoja «Lo que el plano no muestra»).
     PlanMissing.dialogLine(PlanMissing.of(d.info))?.let { lines += it }
