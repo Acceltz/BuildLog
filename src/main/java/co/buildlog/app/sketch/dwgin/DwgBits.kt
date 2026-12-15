@@ -38,6 +38,15 @@ internal class Bits(val data: Bytes, var pos: Long = 0, end: Long = data.size * 
     }
 
     fun skipBytes(n: Long) { if (n < 0 || pos + n * 8 > end) throw DwgBad("salto fuera de los datos"); pos += n * 8 }
+
+    /** [n] bytes seguidos (RC), alineados o no (la foto guardada de una entidad no empieza en un byte entero; 0.24.0). */
+    fun bytes(n: Int): ByteArray {
+        if (n < 0 || pos + n * 8L > end) throw DwgBad("bytes fuera de los datos")
+        val out = ByteArray(n)
+        if (pos and 7 == 0L) { val i = pos ushr 3; for (k in 0 until n) out[k] = data[i + k]; pos += n * 8L }
+        else for (k in 0 until n) out[k] = rc().toByte()
+        return out
+    }
     fun rs(): Int = rc() or (rc() shl 8)
     fun rl(): Long = rs().toLong() or (rs().toLong() shl 16)
     fun rd(): Double {
