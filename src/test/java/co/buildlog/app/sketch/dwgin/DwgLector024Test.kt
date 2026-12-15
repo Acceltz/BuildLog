@@ -92,12 +92,16 @@ class DwgLector024Test {
 
         fun block(handle: Long, name: String) = table(49, handle, name, { bit(0); bit(0); bit(0); bit(0); bit(0); bd3(0.0, 0.0) })
 
-        /** Entidad: en el espacio modelo ([owner] 0) o en un bloque; con foto guardada ([photo]) o solo su tamaño ([photoSize], miente). */
+        /**
+         * Entidad: en el espacio modelo ([owner] 0), en un bloque o en las presentaciones ([paper]); con foto guardada ([photo]) o solo
+         * su tamaño ([photoSize], miente); visible o no.
+         */
         fun ent(type: Int, handle: Long, layer: Long, owner: Long = 0, ltFlags: Int = 0, ltH: Long = 0, lts: Double = 1.0, lw: Int = 29,
-                photo: ByteArray? = null, photoSize: Long = photo?.size?.toLong() ?: 0, refs: W.() -> Unit = {}, data: W.() -> Unit = {}) =
+                photo: ByteArray? = null, photoSize: Long = photo?.size?.toLong() ?: 0, paper: Boolean = false, invisible: Boolean = false,
+                refs: W.() -> Unit = {}, data: W.() -> Unit = {}) =
             obj(type, handle, {
                 if (photoSize > 0) { bit(1); rl(photoSize); photo?.forEach { rc(it.toInt()) } } else bit(0)
-                bb(if (owner == 0L) 2 else 0); bl(0); bit(1); bs(256); bd(lts); bb(ltFlags); bb(0); bs(0); rc(lw)
+                bb(if (paper) 1 else if (owner == 0L) 2 else 0); bl(0); bit(1); bs(256); bd(lts); bb(ltFlags); bb(0); bs(if (invisible) 1 else 0); rc(lw)
                 data()
             }) { if (owner != 0L) h(4, owner); h(3, 0); h(5, layer); if (ltFlags == 3) h(5, ltH); refs() }
 
@@ -142,25 +146,47 @@ class DwgLector024Test {
         return ByteArray(16) + le32(b.size) + (if (ver >= Ver.R2010) le32(0) else ByteArray(0)) + b + ByteArray(32)
     }
 
-    /** Una foto guardada con un solo comando: la polilínea (6) de los puntos [pts] (x, y…). */
-    private fun photo(vararg pts: Double): ByteArray {
-        val n = pts.size / 2
-        val cmd = 12 + 24 * n
-        val b = ByteBuffer.allocate(8 + cmd).order(ByteOrder.LITTLE_ENDIAN)
-        b.putInt(8 + cmd).putInt(1).putInt(cmd).putInt(6).putInt(n)
-        for (k in 0 until n) b.putDouble(pts[2 * k]).putDouble(pts[2 * k + 1]).putDouble(0.0)
+    /** Una foto guardada con los comandos [cmds] (tipo y datos de cada uno). */
+    private fun pg(vararg cmds: Pair<Int, ByteArray>): ByteArray {
+        val size = 8 + cmds.sumOf { 8 + it.second.size }
+        val b = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).putInt(size).putInt(cmds.size)
+        for ((t, d) in cmds) b.putInt(8 + d.size).putInt(t).put(d)
         return b.array()
     }
+    private fun buf(n: Int) = ByteBuffer.allocate(n).order(ByteOrder.LITTLE_ENDIAN)
+    /** Comando con un entero: 16 capa, 18 tipo de línea… */
+    private fun cmd(t: Int, v: Int) = t to le32(v)
+    /** Comando 6: polilínea de los puntos [pts] (x, y…). */
+    private fun poly(vararg pts: Double): Pair<Int, ByteArray> {
+        val b = buf(4 + 12 * pts.size).putInt(pts.size / 2)
+        for (k in 0 until pts.size / 2) b.putDouble(pts[2 * k]).putDouble(pts[2 * k + 1]).putDouble(0.0)
+        return 6 to b.array()
+    }
+    /** Comando 10: texto de una línea en (x, y). */
+    private fun text(x: Double, y: Double, s: String): Pair<Int, ByteArray> {
+        val chars = (s.length + 4) / 4 * 4
+        val b = buf(9 * 8 + 8 + 16 + chars)
+        for (v in doubleArrayOf(x, y, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.5, 1.0, 0.0)) b.putDouble(v)
+        s.forEach { b.put(it.code.toByte()) }
+        return 10 to b.array()
+    }
+    private fun photo(vararg pts: Double) = pg(poly(*pts))
 
-    // Números de los objetos del DWG de muestra.
+    // Fotos del DWG de muestra.
     private val wipe = photo(50.0, 0.0, 51.0, 0.0, 51.0, 1.0, 50.0, 1.0, 50.0, 0.0)
     private val prox = photo(60.0, 0.0, 61.0, 1.0)
+    /** Nombra capas y tipos de línea por su lugar en las tablas: el 3 de capas (TRAZOS) y el 4 de tipos (DASHED), y luego el 2 de
+     * capas, que no se pudo leer (queda la de la entidad), y «por capa». */
+    private val named = pg(cmd(16, 3), cmd(18, 4), poly(70.0, 0.0, 71.0, 0.0), cmd(16, 2), cmd(18, 32767), poly(70.0, 1.0, 71.0, 1.0))
+    /** Lo que AutoCAD guarda cuando no supo dibujar el objeto: un recuadro y el nombre técnico de la clase. */
+    private val marker = pg(poly(80.0, 0.0, 81.0, 0.0, 81.0, 1.0, 80.0, 1.0, 80.0, 0.0), text(80.0, 0.0, "AcDbMLeader"))
 
     private fun sample(): Dwg = Dwg().apply {
-        classes += 500 to "WIPEOUT"; classes += 501 to "AECC_COSA"
-        control(50, 0x02, 0x10, 0x19, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18)
-        // La tabla de tipos de línea: los suyos y al final «por bloque» y «por capa» (como en los DWG reales).
-        control(56, 0x05, 0x1C, 0x1D, 0x1E, 0x1A, 0x1B)
+        classes += 500 to "WIPEOUT"; classes += 501 to "AECC_COSA"; classes += 502 to "MULTILEADER"
+        // La tabla de capas, con una sin nombre (0x21) en el tercer lugar y una borrada (referencia nula, no cuenta) en el cuarto.
+        control(50, 0x02, 0x10, 0x19, 0x21, 0x00, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x00)
+        // La tabla de tipos de línea: los suyos (uno que no está, 0x7F) y al final «por bloque» y «por capa» (como en los DWG reales).
+        control(56, 0x05, 0x1C, 0x7F, 0x00, 0x1D, 0x1E, 0x00, 0x1A, 0x1B)
         layer(0x10, "0", 0x1C)
         layer(0x11, "TRAZOS", 0x1D, lwIndex = 5)
         layer(0x12, "RELLENO", 0x1C); layer(0x13, "SOMBRA", 0x1C); layer(0x14, "PATRON", 0x1C); layer(0x15, "MULTI", 0x1C)
@@ -170,6 +196,9 @@ class DwgLector024Test {
         // Su largo no es la suma de sus trazos: queda continua.
         ltype(0x1E, "MALO", 3.0, 0.5, -0.25)
         block(0x1F, "*Model_Space"); block(0x20, "B1")
+        layer(0x21, "", 0x1C)
+        // Un bloque que nadie inserta.
+        block(0x22, "SIN_USAR")
         fun line(h: Long, layer: Long, y: Double, flags: Int, ltH: Long = 0, lts: Double = 1.0, lw: Int = 29) =
             ent(19, h, layer, ltFlags = flags, ltH = ltH, lts = lts, lw = lw) { bit(1); rd(0.0); dd(4.0); rd(y); dd(y) }
         line(0x30, 0x11, 0.0, 3, 0x1D, lts = 2.0, lw = 9)
@@ -226,12 +255,22 @@ class DwgLector024Test {
         ent(500, 0x53, 0x19, owner = 0x20, photo = wipe)
         // Línea múltiple con conteos absurdos (65.535 vértices de 255 elementos en unos pocos bytes).
         ent(47, 0x55, 0x15) { bd(1.0); rc(0); bd3(0.0, 0.0); bd3(0.0, 0.0, 1.0); bs(1); rc(255); bs(65535) }
+        // Foto que nombra capas y tipos de línea; foto que es solo un marcador; línea con un tipo de línea que no está (0x7E).
+        ent(498, 0x56, 0x19, photo = named)
+        ent(502, 0x57, 0x19, photo = marker)
+        line(0x58, 0x11, 5.0, 3, 0x7E)
+        // Tapas de fondo con foto en las presentaciones, en el bloque sin usar e invisible: como lo que la app dibuja por su cuenta.
+        ent(500, 0x59, 0x19, paper = true, photo = wipe)
+        ent(500, 0x5B, 0x19, owner = 0x22, photo = wipe)
+        ent(500, 0x5C, 0x19, photo = wipe, invisible = true)
     }
 
     private class Seen : DwgProbe {
         val photos = ArrayList<Triple<String, Long, ByteArray>>()
         val layers = HashMap<Long, Int>()
         val hatches = ArrayList<Pair<Boolean, List<PatLine>>>()
+        val hidden = java.util.TreeMap<String, Int>()
+        override fun hidden(type: String, why: String) { val k = "$type $why"; hidden[k] = (hidden[k] ?: 0) + 1 }
         var ltScale: Double? = null; var layerOrder: IntArray? = null; var ltOrder: IntArray? = null; var ltMissing = -1
         override fun photo(type: String, handle: Long, data: ByteArray, drawn: Boolean, layer: Int, layerOrder: IntArray?, ltOrder: IntArray?) {
             if (drawn) { photos += Triple(type, handle, data); layers[handle] = layer }
@@ -280,6 +319,8 @@ class DwgLector024Test {
         // Una variable de antes fuera de sus valores posibles, una escala absurda o un encabezado corto: no se confía.
         assertNull(DwgHeader.ltScale(Ver.R2000, header(Ver.R2000, 2.5, shadedge = 9)))
         assertNull(DwgHeader.ltScale(Ver.R2000, header(Ver.R2000, -1.0)))
+        assertNull(DwgHeader.ltScale(Ver.R2000, header(Ver.R2000, 2e6)))
+        assertEquals(1e6, DwgHeader.ltScale(Ver.R2000, header(Ver.R2000, 1e6))!!, 0.0)
         assertNull(DwgHeader.ltScale(Ver.R2018, header(Ver.R2000, 2.5)))
         assertNull(DwgHeader.ltScale(Ver.R2000, ByteArray(20)))
         val rnd = Random(3)
@@ -293,20 +334,23 @@ class DwgLector024Test {
         val d = DwgReader.parse(sample().sections(header(Ver.R2000, 2.0)), probe = seen)
         // Las dos fotos que mienten y la línea múltiple absurda (que se cuenta antes de ver que miente): dañadas; lo demás se lee.
         assertEquals(3, d.info.damaged)
-        assertEquals(0, seen.ltMissing)
+        // La línea con un tipo de línea que no está: «por capa».
+        assertEquals(1, seen.ltMissing)
         assertEquals(2.0, seen.ltScale!!, 0.0)
-        assertEquals(mapOf("LINE" to 5, "SOLID" to 1, "HATCH" to 2, "MLINE" to 3, "MALLA" to 2, "XLINE" to 1, "RAY" to 1, "INSERT" to 1),
+        assertEquals(mapOf("LINE" to 6, "SOLID" to 1, "HATCH" to 2, "MLINE" to 3, "MALLA" to 2, "XLINE" to 1, "RAY" to 1, "INSERT" to 1),
             d.info.counts.filterKeys { it !in setOf("WIPEOUT", "ACAD_PROXY_ENTITY") })
-        assertEquals(1, d.info.skipped["AECC_COSA"]); assertEquals(1, d.info.skipped["XLINE"])
+        assertEquals(1, d.info.skipped["AECC_COSA"]); assertEquals(1, d.info.skipped["XLINE"]); assertEquals(1, d.info.skipped["MULTILEADER"])
         assertTrue(d.info.skipped.keys.none { it in setOf("MLINE", "MALLA", "RAY", "SOLID", "HATCH") })
 
         // Tipos de línea: el del objeto (escala 2 de la entidad × 2 del dibujo) y el de la capa (× 2 del dibujo); grosores.
         val tr = d.on("TRAZOS")
-        assertEquals(2, tr.size)
+        assertEquals(4, tr.size)
         assertArrayEquals(doubleArrayOf(2.0, -1.0), d.linetype(d.lines.style(tr[0]))!!.dashes, 1e-12)
         assertEquals(35, LineStyle.lw(d.lines.style(tr[0])))
         assertArrayEquals(doubleArrayOf(1.0, -0.5), d.linetype(d.lines.style(tr[1]))!!.dashes, 1e-12)
         assertEquals(18, LineStyle.lw(d.lines.style(tr[1])))
+        val lost = tr.single { d.lines.y(it, 0) == 5.0 }
+        assertArrayEquals(doubleArrayOf(1.0, -0.5), d.linetype(d.lines.style(lost))!!.dashes, 1e-12)
         // En la capa 0: «por bloque» en el espacio modelo y continua (grosor por defecto) y el tipo que no cuadra (continua, grosor 0).
         val z = d.on("0")
         assertEquals(listOf(0, 0, 0), z.map { LineStyle.lt(d.lines.style(it)) })
@@ -352,22 +396,43 @@ class DwgLector024Test {
         val r = d.lines.pts(sf[1])
         assertEquals(5.0, r[0].x, 0.0); assertEquals(5.0, r[0].y, 0.0); assertEquals(5.0, r[1].x, 0.0); assertTrue(r[1].y > 50)
 
-        // Fotos guardadas: las tres que se pasan al dibujo, enteras (también la del bloque), con su capa y los órdenes de las tablas.
-        assertEquals(listOf(0x4CL, 0x4DL, 0x53L), seen.photos.map { it.second }.sorted())
+        // Fotos guardadas: las que se pasan al dibujo, enteras (también la del bloque), con su capa y los órdenes de las tablas.
+        assertEquals(listOf(0x4CL, 0x4DL, 0x53L, 0x56L, 0x57L), seen.photos.map { it.second }.sorted())
         assertArrayEquals(wipe, seen.photos.first { it.second == 0x4CL }.third)
         assertArrayEquals(prox, seen.photos.first { it.second == 0x4DL }.third)
         assertEquals("ACAD_PROXY_ENTITY", seen.photos.first { it.second == 0x4DL }.first)
         assertEquals(d.lay("FOTO"), seen.layers[0x4CL]); assertEquals(d.lay("FOTO"), seen.layers[0x53L])
         // La foto nombra la capa por su lugar en la tabla de capas, y el tipo de línea por el suyo (primero «por bloque» y «por capa»).
-        assertEquals(listOf("0", "FOTO", "TRAZOS", "RELLENO"), seen.layerOrder!!.take(4).map { d.layers[it].name })
-        val dashed = LineStyle.lt(d.lines.style(tr[1])).let { d.linetypes[it - 1].name }
-        assertEquals("DASHED", dashed)
-        assertEquals(5, seen.ltOrder!!.size)
-        assertEquals(listOf(LT_BYBLOCK, LT_BYLAYER, 0), seen.ltOrder!!.take(3))
-        assertTrue(seen.ltOrder!![3] > 0); assertEquals(0, seen.ltOrder!![4])
-        // Las tapas de fondo y la entidad «proxy»: dibujadas por su foto o, mientras no haya cómo, en «no se muestran».
-        assertTrue(((d.info.counts["WIPEOUT"] ?: 0) + (d.info.skipped["WIPEOUT"] ?: 0)) in 1..2)
-        assertEquals(1, (d.info.counts["ACAD_PROXY_ENTITY"] ?: 0) + (d.info.skipped["ACAD_PROXY_ENTITY"] ?: 0))
+        // Lo que no se pudo leer guarda su lugar: −1 en las capas, 0 (continua) en los tipos de línea.
+        assertEquals(listOf(d.lay("0"), d.lay("FOTO"), -1, d.lay("TRAZOS"), d.lay("RELLENO")), seen.layerOrder!!.take(5))
+        val dashedLt = LineStyle.lt(d.lines.style(tr[1]))
+        assertEquals("DASHED", d.linetypes[dashedLt - 1].name)
+        // (Los números del orden son los del lector; el dibujo terminado los cambia al escalar cada tipo de línea.)
+        val lo = seen.ltOrder!!.toList()
+        assertEquals(listOf(LT_BYBLOCK, LT_BYLAYER, 0, 0), lo.take(4)); assertTrue(lo[4] > 0); assertEquals(listOf(0), lo.drop(5))
+        // Con esos órdenes, la foto [named]: la primera línea en TRAZOS y con trazos (DASHED × 2 del dibujo); la segunda en la capa
+        // de la entidad, continua.
+        val n0 = tr.single { d.lines.x(it, 0) == 70.0 }
+        assertArrayEquals(doubleArrayOf(1.0, -0.5), d.linetype(d.lines.style(n0))!!.dashes, 1e-12)
+        val n1 = d.on("FOTO").single { d.lines.x(it, 0) == 70.0 }
+        assertEquals(1.0, d.lines.y(n1, 0), 0.0)
+        assertEquals(0, LineStyle.lt(d.lines.style(n1)))
+        // Las tapas de fondo (la del espacio modelo y la del bloque): rellenas, de tapa y sin borde, cerradas.
+        val wipes = d.on("FOTO").filter { LineStyle.has(d.lines.style(it), LineStyle.WIPEOUT) }
+        assertEquals(2, wipes.size)
+        for (w in wipes) {
+            val st = d.lines.style(w)
+            assertTrue(LineStyle.has(st, LineStyle.FILL) && LineStyle.has(st, LineStyle.NOLINE))
+            assertEquals(5, d.lines.size(w)); assertEquals(50.0, d.lines.x(w, 0), 0.0)
+        }
+        // La invisible cuenta como las demás entidades invisibles (no se dibuja); la de las presentaciones va al papel; la del bloque
+        // sin usar no cuenta. Ninguna va a «no se muestran».
+        assertEquals(2, d.info.counts["WIPEOUT"]); assertNull(d.info.skipped["WIPEOUT"]); assertEquals(1, d.info.paperSpace)
+        assertEquals(mapOf("AECC_COSA sin foto" to 1, "MULTILEADER nada" to 1, "WIPEOUT bloque sin usar" to 1, "WIPEOUT invisible" to 1,
+            "WIPEOUT papel" to 1), seen.hidden)
+        // La entidad «proxy» y la de las capas se dibujan; el marcador no deja nada (ni su recuadro).
+        assertEquals(2, d.info.counts["ACAD_PROXY_ENTITY"]); assertNull(d.info.skipped["ACAD_PROXY_ENTITY"])
+        assertTrue(d.on("FOTO").none { d.lines.x(it, 0) == 80.0 })
     }
 
     @Test fun encabezadoQueNoCuadra_escalaUno() {

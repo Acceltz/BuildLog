@@ -6,6 +6,7 @@ import co.buildlog.app.sketch.dxfin.DxfReader
 import co.buildlog.app.sketch.dxfin.LineStyle
 import co.buildlog.app.sketch.dxfin.PlanPlace
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -117,7 +118,7 @@ class DwgPlanosTest {
         val sb = StringBuilder()
         val samples = File(dir, "foto-guardada").listFiles { f -> f.name.endsWith(".bin") }?.toList() ?: emptyList()
         val found = HashSet<String>()
-        var dashedLayers = 0; var dashedTypes = 0
+        var dashedLayers = 0; var dashedTypes = 0; var mlSkipped = 0
         for ((n, f) in files.withIndex()) {
             val photos = HashMap<Long, Pair<String, ByteArray>>()
             val passed = ArrayList<Pair<String, ByteArray>>()
@@ -126,6 +127,7 @@ class DwgPlanosTest {
             var ltOk = 0; var ltBad = 0
             var solid = 0; var patterned = 0; var noPattern = 0
             var tables: Array<Any?> = arrayOfNulls(5)
+            val hidden = java.util.TreeMap<String, Int>()
             val probe = object : DwgProbe {
                 override fun photo(type: String, handle: Long, data: ByteArray, drawn: Boolean, layer: Int, layerOrder: IntArray?, ltOrder: IntArray?) {
                     val old = photos[handle]
@@ -147,8 +149,9 @@ class DwgPlanosTest {
                     if (solid0) solid++ else if (pattern.isNotEmpty()) patterned++ else noPattern++
                     if (pattern.isNotEmpty() && patterned <= 3) sb.append("  patrón: " + pattern.joinToString { p -> "%.1f° (%.3f, %.3f) cada (%.3f, %.3f) %s".format(p.angle, p.bx, p.by, p.ox, p.oy, p.dashes.joinToString("/") { "%.3f".format(it) }) } + "\n")
                 }
+                override fun hidden(type: String, why: String) { val k = "$type $why"; hidden[k] = (hidden[k] ?: 0) + 1 }
                 override fun tables(layers: List<co.buildlog.app.sketch.dxfin.PlanBuilder.LB>, ltScale: Double?, layerOrder: IntArray?, ltOrder: IntArray?, ltMissing: Int) {
-                    tables = arrayOf(layers.count { it.lt != 0 }, ltScale, layerOrder?.size, ltOrder?.take(3), ltMissing)
+                    tables = arrayOf(layers.count { it.lt != 0 }, ltScale, layerOrder?.size, ltOrder?.take(3), ltMissing, layerOrder?.count { it < 0 }, ltOrder?.size)
                     dashedLayers += layers.count { it.lt != 0 }
                 }
             }
@@ -160,7 +163,7 @@ class DwgPlanosTest {
             // Las muestras sacadas de este plano (su nombre empieza igual) son una de sus fotos, byte por byte.
             val key = f.name.replace(' ', '_')
             for (s in samples) {
-                val prefix = s.name.substringBefore("-" + s.name.split('-').dropLast(1).last() + "-")
+                val prefix = samplePlan(s.name) ?: continue
                 if (!key.startsWith(prefix)) continue
                 val bytes = s.readBytes()
                 if (photos.values.any { it.second.contentEquals(bytes) }) found += s.name
@@ -171,11 +174,13 @@ class DwgPlanosTest {
             sb.append("plano $n (${d.info.version}): fotos ${photos.values.groupingBy { it.first }.eachCount().toSortedMap()}, pasadas al dibujo " +
                 "${passed.groupingBy { it.first }.eachCount().toSortedMap()}\n")
             sb.append("  capas de la foto: $layerHits, la de la entidad $layerSame, fuera de la tabla $layerOut\n")
-            sb.append("  tablas: capas con tipo de línea ${tables[0]}, LTSCALE ${tables[1]}, orden capas ${tables[2]}, orden tipos ${tables[3]}, " +
+            sb.append("  tablas: capas con tipo de línea ${tables[0]}, LTSCALE ${tables[1]}, orden capas ${tables[2]} (sin leer ${tables[5]}), " +
+                "orden tipos ${tables[6]} ${tables[3]}, " +
                 "sin tipo ${tables[4]}; tipos de línea cuadran $ltOk, no cuadran $ltBad\n")
             sb.append("  grosores (número del DWG) entidades $lwEnt, capas $lwLay; en el dibujo $lws; polilíneas con trazos $lts, rellenas $fills\n")
             sb.append("  sombreados: sólidos $solid, con patrón $patterned, patrón sin leer $noPattern; tipos de línea ${d.linetypes.size}\n")
             sb.append("  entidades ${d.info.counts.toSortedMap()}; no se muestran ${d.info.skipped.toSortedMap()}; dañadas ${d.info.damaged}\n")
+            sb.append("  sin dibujar, por qué: $hidden; papel ${d.info.paperSpace}\n")
             sb.append("  referencias externas ${d.info.xrefs.size} (terminan en ${d.info.xrefs.map { it.takeLast(4) }})\n")
             File(out, "estilos.txt").writeText(sb.toString())
             assertEquals("partes dañadas", 0, d.info.damaged)
@@ -187,6 +192,11 @@ class DwgPlanosTest {
             // Las referencias externas se nombran por su archivo (el que trae el DWG).
             assertTrue("referencias externas por su archivo: ${d.info.xrefs.map { it.takeLast(4) }}", d.info.xrefs.all { it.endsWith(".dwg", ignoreCase = true) })
             assertTrue("\$LTSCALE leída", tables[1] != null)
+            // Las notas con flecha y las tapas de fondo se dibujan por su foto: ninguna tapa va a «no se muestran», y de las notas a lo
+            // sumo una en todos los planos (un marcador: un recuadro con el nombre de la clase). Las de bloques sin usar no cuentan.
+            assertNull("tapas de fondo sin dibujar", d.info.skipped["WIPEOUT"])
+            assertTrue("tapas de fondo cuya foto no dejó nada: $hidden", hidden.keys.none { it == "WIPEOUT nada" || it == "WIPEOUT sin foto" })
+            mlSkipped += d.info.skipped["MULTILEADER"] ?: 0
             // 28 aparece en algún plano: no está en la tabla de la especificación y se toma como «por defecto».
             assertTrue("grosores de entidad conocidos: $lwEnt", lwEnt.keys.all { it in 0..23 || it in 28..31 })
             assertTrue("grosores de capa conocidos: $lwLay", lwLay.keys.all { it in 0..23 || it == 31 })
@@ -195,10 +205,20 @@ class DwgPlanosTest {
         File(out, "estilos.txt").writeText(sb.toString())
         println(sb)
         // Toda muestra que salió de uno de estos planos se encontró.
-        val mine = samples.filter { s -> val p = s.name.substringBefore("-" + s.name.split('-').dropLast(1).last() + "-"); files.any { it.name.replace(' ', '_').startsWith(p) } }
+        val mine = samples.filter { s -> val p = samplePlan(s.name); p != null && files.any { it.name.replace(' ', '_').startsWith(p) } }
         assertEquals("muestras de la foto guardada encontradas", mine.map { it.name }.toSortedSet(), found.toSortedSet())
+        assertTrue("notas con flecha sin dibujar: $mlSkipped", mlSkipped <= 1)
         // Si el plano tiene tipos de línea con trazos, alguna capa los usa.
         if (dashedTypes > 0) assertTrue("capas con tipo de línea no continuo", dashedLayers > 0)
+    }
+
+    /**
+     * De qué plano sale una muestra de foto guardada: su nombre es «<plano>-<TIPO>-<n>.bin» y se devuelve «<plano>» (nulo si el
+     * nombre no tiene esa forma).
+     */
+    private fun samplePlan(name: String): String? {
+        val parts = name.removeSuffix(".bin").split('-')
+        return if (parts.size < 3) null else parts.dropLast(2).joinToString("-").ifEmpty { null }
     }
 
     /** Entero de 32 bits (little-endian) en [o]. */

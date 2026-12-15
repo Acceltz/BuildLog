@@ -139,6 +139,11 @@ internal interface DwgProbe {
      * cuántas capas o entidades apuntan a un tipo de línea que no está ([ltMissing]).
      */
     fun tables(layers: List<PlanBuilder.LB>, ltScale: Double?, layerOrder: IntArray?, ltOrder: IntArray?, ltMissing: Int) {}
+    /**
+     * Algo que la app no dibuja por su cuenta y no quedó en el dibujo, y por qué ([why]): «sin foto», «papel» (presentaciones o
+     * sin dueño conocido), «bloque sin usar», «invisible» o «nada» (su foto no dejó nada que dibujar, como la de un marcador).
+     */
+    fun hidden(type: String, why: String) {}
 }
 
 /** Grosores de línea del DWG: el número guardado (0 a 23) en centésimas de mm. */
@@ -226,7 +231,8 @@ internal object DwgHeader {
         val ok = proxy in 0..1 && lunits in 1..5 && luprec in 0..8 && aunits in 0..4 && auprec in 0..8 && attmode in 0..2 &&
             surftype in intArrayOf(5, 6, 8) && splinetype in 5..6 && shadedge in 0..3 && shadedif in 0..100 && unitmode in 0..1 &&
             cmljust in 0..2 && textqlty in 0..100
-        return if (ok && lts.isFinite() && lts > 0) lts else null
+        // Una escala de más de un millón tampoco se cree: queda 1.
+        return if (ok && lts > 0 && lts <= 1e6) lts else null
     }
 }
 
@@ -359,21 +365,16 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         }
         val todo = ArrayDeque<Long>().apply { add(MODEL) }
         while (todo.isNotEmpty()) for (b in uses[todo.removeFirst()] ?: emptySet()) if (used.add(b)) todo.add(b)
-        // 4. Lo de esos bloques; lo del espacio modelo se anota para el final (necesita los bloques completos). Lo que la app no dibuja
-        // por su cuenta se abre igual (0.24.0): si trae su foto guardada, se dibuja la foto.
+        // 4. Lo de esos bloques; lo del espacio modelo se anota para el final (necesita los bloques completos).
         for (i in 0 until n) {
             val c = types[i]
             if (!isEntity(c)) continue
             tick(i, n, 0.50, 0.70)
             if (quiet(c)) continue
+            if (!handled(c)) { guard { if (!photoOwner(i, c)) skip(name(c)) }; continue }
             guard {
                 open(offs.a[i]); entHead(); entHandles()
-                val k = ownerKey()
-                if (!handled(c)) when {
-                    k == MODEL -> model.add(i)
-                    k != null && k in used -> { val b = blockByHandle[k]; if (b == null || proxyEnt(c, b.bag) == 0) skip(name(c)) }
-                    else -> skip(name(c))
-                } else when (k) {
+                when (val k = ownerKey()) {
                     null -> if (entmode == 1) paper++
                     MODEL -> model.add(i)
                     in used -> if (!invisible) blockByHandle[k]?.let { entity(c, it.bag) }
@@ -391,7 +392,7 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
                 if (handled(c)) {
                     counts[name(c)] = (counts[name(c)] ?: 0) + 1
                     if (!invisible) entity(c, scratch)
-                } else if (proxyEnt(c, scratch) > 0) counts[name(c)] = (counts[name(c)] ?: 0) + 1
+                } else if (proxyShown(c, scratch)) counts[name(c)] = (counts[name(c)] ?: 0) + 1
                 else skip(name(c))
             }
             flush()
@@ -558,12 +559,23 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         }
     }
 
-    /** La tabla de capas o de tipos de línea (LAYER_CONTROL, LTYPE_CONTROL): todas sus referencias, en su orden (0.24.0). */
-    private fun controlObj(): LongArray { objHead(); readHandles(); return hb.copyOf(hn) }
+    /**
+     * La tabla de capas o de tipos de línea (LAYER_CONTROL, LTYPE_CONTROL): las referencias a sus filas, en su orden (0.24.0), sin
+     * las del comienzo (su dueño, sus reactores y su diccionario). En la de tipos de línea, al final van «por bloque» y «por capa».
+     * Las filas borradas quedan como referencias nulas (0), en cualquier lugar de la lista.
+     */
+    private fun controlObj(): LongArray {
+        objHead(); readHandles()
+        val s = ownRefs()
+        return if (s < hn) hb.copyOfRange(s, hn) else LongArray(0)
+    }
 
     /**
      * Al terminar el primer recorrido: el tipo de línea de cada capa, el orden de las tablas de capas y de tipos de línea para la foto
-     * guardada (el mismo de la tabla del DXF: primero «por bloque» y «por capa», luego los demás) y $LTSCALE.
+     * guardada (el mismo de la tabla del DXF: primero «por bloque» y «por capa», luego los demás) y $LTSCALE. Una fila borrada
+     * (referencia nula) no cuenta, como en el DXF. Una que existe pero no se pudo leer (sin nombre, dañada, que no está) deja su
+     * lugar para que las que siguen no se corran: −1 en las capas (= la capa de la entidad, ver [layerOrderFor]) y 0 (continua) en
+     * los tipos de línea.
      */
     private fun tables() {
         for (k in 0 until layLt.n) {
@@ -571,18 +583,28 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
             if (c == null) ltMissing++ else layers[layLt.a[k]].lt = if (c == LT_BYLAYER || c == LT_BYBLOCK) 0 else c
         }
         layerCtl?.let { hs ->
-            val seen = HashSet<Long>(); val o = IArr()
-            for (h in hs) { val i = layerByHandle[h] ?: continue; if (seen.add(h)) o.add(i) }
-            if (o.n > 0) layerOrder = o.a.copyOf(o.n)
+            val o = IArr()
+            for (h in hs) if (h != 0L) o.add(layerByHandle[h] ?: -1)
+            if (o.n == 0) return@let
+            layerOrder = o.a.copyOf(o.n)
+            layerHoles = layerOrder!!.any { it < 0 }
         }
         ltCtl?.let { hs ->
-            val seen = HashSet<Long>(); val o = IArr()
+            val o = IArr()
             o.add(LT_BYBLOCK); o.add(LT_BYLAYER)
-            for (h in hs) { val c = ltByHandle[h] ?: continue; if (seen.add(h) && c != LT_BYLAYER && c != LT_BYBLOCK) o.add(c) }
+            for (h in hs) { if (h == 0L) continue; val c = ltByHandle[h] ?: 0; if (c != LT_BYLAYER && c != LT_BYBLOCK) o.add(c) }
             ltOrder = o.a.copyOf(o.n)
         }
         ltRead = DwgHeader.ltScale(ver, header)
         ltRead?.let { ltGlobal = it }
+    }
+    /** La tabla de capas tiene filas que no se pudieron leer (−1 en [layerOrder]). */
+    private var layerHoles = false
+
+    /** El orden de las capas para la foto de una entidad de la capa [lay]: las filas que no se leyeron son su misma capa. */
+    private fun layerOrderFor(lay: Int): IntArray? {
+        val o = layerOrder ?: return null
+        return if (!layerHoles) o else IntArray(o.size) { if (o[it] < 0) lay else o[it] }
     }
     /** $LTSCALE tal como se leyó (nulo: no se pudo; queda 1). */
     private var ltRead: Double? = null
@@ -669,14 +691,50 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         return LineStyle.of(lt, lw)
     }
 
-    /** El tipo de línea de la referencia [h] (0, continua, si no está). */
-    private fun ltOf(h: Long): Int = ltByHandle[h] ?: run { ltMissing++; 0 }
+    /** El tipo de línea de la referencia [h] («por capa» si no está). */
+    private fun ltOf(h: Long): Int = ltByHandle[h] ?: run { ltMissing++; LT_BYLAYER }
 
     /** Los bytes de la foto guardada de la entidad abierta. */
     private fun graphic(): ByteArray {
         val at = r.pos
         r.pos = gPos
         try { return r.bytes(gLen.toInt()) } finally { r.pos = at }
+    }
+
+    /**
+     * Una entidad que la app no dibuja por su cuenta ([c], objeto número [i]), en el recorrido de los bloques (0.24.0). Sin foto
+     * guardada se salta sin leer más (su primer bit lo dice). Con foto se trata como lo que la app sí dibuja: en el espacio modelo
+     * se anota para el final, en un bloque usado se dibuja su foto, en las presentaciones cuenta como papel y en los bloques sin usar
+     * no cuenta. Falso: va a «no se muestran» (sin foto, o su foto no dejó nada).
+     */
+    private fun photoOwner(i: Int, c: Int): Boolean {
+        open(offs.a[i])
+        val at = r.pos
+        if (!r.b()) { probe?.hidden(name(c), "sin foto"); return false }
+        r.pos = at
+        entHead()
+        if (entmode == 2) { model.add(i); return true }
+        if (entmode == 1) { paper++; probe?.hidden(name(c), "papel"); return true }
+        entHandles()
+        val k = ownerKey()
+        when {
+            k == MODEL -> { model.add(i); return true }
+            k == null -> { probe?.hidden(name(c), "papel"); return true }
+            k !in used -> { probe?.hidden(name(c), "bloque sin usar"); return true }
+        }
+        val b = blockByHandle[k] ?: return true
+        return proxyShown(c, b.bag)
+    }
+
+    /**
+     * La foto de la entidad abierta a [bag] ([proxyEnt]); falso si no dejó nada (sin foto, o una foto que es solo un marcador). La
+     * invisible no se dibuja pero no es falso: tampoco se ve en AutoCAD. A las pruebas les cuenta por qué no se dibujó.
+     */
+    private fun proxyShown(c: Int, bag: Bag): Boolean {
+        if (invisible && gLen > 0) { probe?.hidden(name(c), "invisible"); return true }
+        if (proxyEnt(c, bag) > 0) return true
+        probe?.hidden(name(c), if (gLen <= 0) "sin foto" else "nada")
+        return false
     }
 
     /**
@@ -687,8 +745,9 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         if (gLen <= 0 || invisible) return 0
         val data = graphic()
         val lay = lay()
-        probe?.photo(name(c), handle, data, true, lay, layerOrder, ltOrder)
-        return proxy(bag, data, 0, data.size, Xf.ID, lay, color, style(), ltScale, layerOrder, ltOrder, name(c) == "WIPEOUT")
+        val order = layerOrderFor(lay)
+        probe?.photo(name(c), handle, data, true, lay, order, ltOrder)
+        return proxy(bag, data, 0, data.size, Xf.ID, lay, color, style(), ltScale, order, ltOrder, name(c) == "WIPEOUT")
     }
 
     /** Color: RGB, por capa ([BYLAYER]) o por bloque ([BYBLOCK]). */
