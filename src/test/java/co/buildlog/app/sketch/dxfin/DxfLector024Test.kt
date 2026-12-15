@@ -19,7 +19,7 @@ import kotlin.random.Random
  * MLINE, líneas sin fin y mallas; y archivos dañados.
  *
  * La foto guardada y las líneas de los patrones las dibuja otra parte ([ProxyGraphics], [HatchFill]): aquí se mira lo que el lector
- * les entrega (con [DxfSpy]) y, donde el resultado depende de ellas, se acepta lo de antes y lo de después.
+ * les entrega (con [DxfSpy]) y lo que queda dibujado.
  */
 class DxfLector024Test {
     /** Lo que el lector le pasa a la foto guardada y a los sombreados. */
@@ -63,6 +63,8 @@ class DxfLector024Test {
     private fun hex310(b: ByteArray, chunk: Int = 127) = b.toList().chunked(chunk).joinToString("") { c -> g(310, c.joinToString("") { "%02X".format(it) }) }
     /** 10 puntos: 260 bytes, tres renglones de 310. */
     private val foto = photoPoly(*DoubleArray(20) { it.toDouble() })
+    /** Lo que dibuja [foto]: una polilínea de (0, 1) a (18, 19). */
+    private val fotoPts = (0 until 10).map { P(2.0 * it, 2.0 * it + 1) }
 
     private fun near(a: P, b: P, tol: Double = 1e-9) = hypot(a.x - b.x, a.y - b.y) <= tol
     private fun assertPts(exp: List<P>, got: List<P>, tol: Double = 1e-9) {
@@ -176,16 +178,55 @@ class DxfLector024Test {
         with(pat[0]) { assertEquals(45.0, angle, 0.0); assertEquals(0.0, bx, 0.0); assertEquals(0.0, by, 0.0); assertEquals(-2.2, ox, 0.0); assertEquals(2.2, oy, 0.0); assertEquals(0, dashes.size) }
         with(pat[1]) { assertEquals(135.0, angle, 0.0); assertEquals(1.0, bx, 0.0); assertEquals(2.0, by, 0.0); assertEquals(3.0, ox, 0.0); assertEquals(4.0, oy, 0.0) }
         assertArrayEquals(doubleArrayOf(0.5, -0.25), pat[1].dashes, 0.0)
-        // Sin el patrón dibujado quedan los bordes; con él, sus líneas: nunca un relleno.
-        assertTrue(d.lines.count >= 1)
-        assertTrue((0 until d.lines.count).none { has(d, it, LineStyle.FILL) })
+        // Lo dibujado: las líneas del patrón, tramos sueltos dentro del cuadrado, a 45° (continuas) y a 135° (trazos de 0,5); ni
+        // relleno ni borde.
+        assertTrue(d.lines.count > 2)
+        val dirs = HashSet<Long>()
+        for (i in 0 until d.lines.count) {
+            assertFalse(has(d, i, LineStyle.FILL))
+            val p = d.lines.pts(i)
+            assertEquals("un tramo suelto: $p", 2, p.size)
+            for (q in p) assertTrue("dentro del cuadrado: $q", q.x in -1e-9..10 + 1e-9 && q.y in -1e-9..10 + 1e-9)
+            val len = hypot(p[1].x - p[0].x, p[1].y - p[0].y)
+            if (len < 1e-9) continue // un trazo cortado justo en el borde puede quedar en un punto: sin dirección
+            val ang = Math.round(Math.toDegrees(atan2(p[1].y - p[0].y, p[1].x - p[0].x)).mod(180.0)) % 180
+            assertTrue("a 45° o a 135°: $ang $p", ang == 45L || ang == 135L)
+            if (ang == 135L) assertTrue("trazo de 0,5 como mucho", len <= 0.5 + 1e-9)
+            dirs += ang
+        }
+        assertEquals(setOf(45L, 135L), dirs)
         assertEquals(1, d.info.counts["HATCH"])
+        assertEquals(0, d.info.damaged)
         // Un patrón dañado (dice 99.999 trazos): sin patrón, quedan los bordes, como antes.
         val (d2, spy2) = spied(doc(h(99_999)))
         assertTrue(spy2.hatches.single().third.isEmpty())
         assertEquals(1, d2.lines.count)
         assertEquals(listOf(P(0.0, 0.0), P(10.0, 0.0), P(10.0, 10.0), P(0.0, 10.0), P(0.0, 0.0)), d2.lines.pts(0))
         assertEquals(0, d2.info.damaged)
+    }
+
+    /** Un sombreado sólido de [paths] caminos con [arcs] círculos enteros cada uno; de radio grande: 720 puntos por círculo. */
+    private fun sombreadoDeArcos(paths: Int, arcs: Int): String {
+        val sb = StringBuilder(g(0, "HATCH", 8, "0", 10, 0.0, 20, 0.0, 30, 0.0, 2, "SOLID", 70, 1, 71, 0, 91, paths))
+        val arc = g(72, 2, 10, 0.0, 20, 0.0, 40, 1e6, 50, 0.0, 51, 360.0, 73, 1)
+        repeat(paths) { sb.append(g(92, 0, 93, arcs)); repeat(arcs) { sb.append(arc) }; sb.append(g(97, 0)) }
+        return sb.append(g(75, 0, 76, 1, 98, 0)).toString()
+    }
+
+    @Test(timeout = 60_000) fun sombreadoDeMillonesDePuntos_seRechazaSinLlenarLaMemoria() {
+        // 140.000 círculos (casi un millón de pares): sin tope serían unos cien millones de puntos (1,6 GB). En un camino o
+        // repartidos en 2.000: se rechaza entero (dañado, nada a medias) y lo que sigue se lee.
+        for (s in listOf(sombreadoDeArcos(1, 140_000), sombreadoDeArcos(2_000, 70))) {
+            val d = read(doc(s + line(0.0, 0.0, 1.0, 1.0)))
+            assertEquals(1, d.info.damaged)
+            assertEquals("solo la línea de después", 1, d.lines.count)
+            assertEquals(2, d.lines.pts(0).size)
+            assertEquals(1, d.info.counts["LINE"])
+        }
+        // Uno de 1.000 círculos (720.000 puntos) cabe y se dibuja.
+        val d = read(doc(sombreadoDeArcos(1, 1_000)))
+        assertEquals(0, d.info.damaged)
+        assertEquals(1, d.lines.count)
     }
 
     // ---------- 4. tapas de fondo ----------
@@ -242,9 +283,11 @@ class DxfLector024Test {
         val (d, spy) = spied(doc(g(0, "AECC_TIN_SURFACE", 8, "VIAS", 92, foto.size) + hex310(foto), tables = t))
         assertEquals(listOf("0", "VIAS", "ANDEN"), spy.layerOrder!!.map { d.layers[it].name })
         assertArrayEquals(intArrayOf(LT_BYBLOCK, LT_BYLAYER, 0, 1, 2), spy.ltOrder)
-        // Sin el decodificador la foto no dibuja nada y queda en «no se muestran»; con él, se cuenta como leída.
-        if (d.lines.count > 0) { assertEquals(1, d.info.counts["AECC_TIN_SURFACE"]); assertNull(d.info.skipped["AECC_TIN_SURFACE"]) }
-        else { assertEquals(1, d.info.skipped["AECC_TIN_SURFACE"]); assertNull(d.info.counts["AECC_TIN_SURFACE"]) }
+        // La foto dibujada: su polilínea, en la capa de la entidad; se cuenta como leída.
+        assertEquals(1, d.lines.count)
+        assertEquals(fotoPts, d.lines.pts(0))
+        assertEquals("VIAS", d.layers[d.lines.layer[0]].name)
+        assertEquals(1, d.info.counts["AECC_TIN_SURFACE"]); assertNull(d.info.skipped["AECC_TIN_SURFACE"])
     }
 
     @Test fun fotoGuardada_dañada() {
@@ -257,7 +300,8 @@ class DxfLector024Test {
         assertEquals(listOf("AECC_C", "AECC_D"), spy.photos.map { it.first })
         assertArrayEquals(byteArrayOf(0, 0x11, 0x22, 0x33, 0x44), spy.photos[0].second)
         assertArrayEquals(byteArrayOf(0, 0x11), spy.photos[1].second)
-        assertTrue(d.info.damaged >= 2)
+        // Las cuatro, dañadas: las dos primeras por su hexadecimal; las otras dos, porque sus bytes no son una foto.
+        assertEquals(4, d.info.damaged)
         for (t in listOf("AECC_A", "AECC_B", "AECC_C", "AECC_D")) assertEquals(t, 1, d.info.skipped[t])
         assertEquals(1, d.lines.count)
     }
@@ -350,10 +394,23 @@ class DxfLector024Test {
         val (d, spy) = spied(doc(notaTexto(g(92, foto.size) + hex310(foto))))
         assertEquals("MULTILEADER", spy.photos.single().first)
         assertArrayEquals(foto, spy.photos.single().second)
-        // Con la foto dibujada, solo la foto; si la foto no dibuja nada, lo suyo, sin repetir nada.
-        if (d.texts.isEmpty()) assertEquals(1, d.lines.count) else { assertEquals(3, d.lines.count); assertEquals(1, d.texts.size) }
+        // Con la foto dibujada, solo la foto: nada de lo propio de la nota.
+        assertEquals(1, d.lines.count)
+        assertEquals(fotoPts, d.lines.pts(0))
+        assertTrue(d.texts.isEmpty())
         assertEquals(1, d.info.counts["MULTILEADER"])
         assertEquals(0, d.info.damaged)
+    }
+
+    @Test fun notaConFlecha_conFotoDañada_seDibujaPorSuCuenta() {
+        // Hexadecimal malo, o bytes que no son una foto: dañada, y la nota se dibuja por su cuenta, entera y sin restos de la foto.
+        for (f in listOf(g(92, 4, 310, "ZZ00AA11"), g(92, 5, 310, "0011223344"))) {
+            val d = read(doc(notaTexto(f)))
+            assertEquals(1, d.info.damaged)
+            assertEquals(3, d.lines.count)
+            assertEquals("POZO\nNo. 3", d.texts.single().s)
+            assertEquals(1, d.info.counts["MULTILEADER"]); assertNull(d.info.skipped["MULTILEADER"])
+        }
     }
 
     @Test fun notaConFlecha_sinNada_noSeMuestra() {
@@ -503,7 +560,8 @@ class DxfLector024Test {
         assertEquals(0, d.info.damaged)
         assertFalse(d.info.truncated)
         assertEquals(2, d.info.counts["MULTILEADER"])
-        for (t in listOf("LINE", "MLINE", "WIPEOUT", "HATCH", "POLYLINE", "XLINE", "MESH")) assertEquals(t, 1, d.info.counts[t])
+        for (t in listOf("LINE", "MLINE", "WIPEOUT", "HATCH", "POLYLINE", "XLINE", "MESH", "AECC_TIN_SURFACE")) assertEquals(t, 1, d.info.counts[t])
+        assertTrue("no se muestran: ${d.info.skipped}", d.info.skipped.isEmpty())
     }
 
     @Test fun bloqueConPuntoBaseDañado_noTumbaLaLectura() {

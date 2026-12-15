@@ -582,9 +582,9 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         if (k <= 0) return
         if (photoLen.toLong() + k > MAX_PHOTO) { photoBad = true; return }
         if (photoLen + k > photo.size) {
-            var cap = maxOf(photo.size * 2L, photoLen.toLong() + k)
-            if (photoWant > 0) cap = minOf(cap, maxOf(photoWant, photoLen.toLong() + k))
-            photo = photo.copyOf(minOf(cap, MAX_PHOTO.toLong()).toInt())
+            // Con el tamaño que dice el 92 (o 160; ya revisado contra [MAX_PHOTO]), una sola vez y de ese tamaño; sin él, se dobla.
+            val cap = if (photoWant > 0) photoWant else minOf(maxOf(photo.size * 2L, photoLen.toLong() + k), MAX_PHOTO.toLong())
+            photo = photo.copyOf(cap.toInt())
         }
         for (q in 0 until k) {
             val hi = hexDigit(b[i + 2 * q]); val lo = hexDigit(b[i + 2 * q + 1])
@@ -774,10 +774,16 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
 
     /** El estilo sin resolver de la entidad (tipo de línea 6, grosor 370) y su escala de tipo de línea (48). */
     private fun entStyle() {
-        val i6 = idx(6)
+        // Una sola pasada por los pares (el primero de cada código, como [idx]).
+        var i6 = -1; var i370 = -1; var i48 = -1
+        for (i in 0 until n) when (codes[i]) {
+            6 -> if (i6 < 0) i6 = i
+            370 -> if (i370 < 0) i370 = i
+            48 -> if (i48 < 0) i48 = i
+        }
         val lt = if (i6 < 0) LT_BYLAYER else ltCode(strs[i6] ?: "")
-        est = LineStyle.of(lt, lwCode(int(370, -1)))
-        val i48 = idx(48)
+        val lw = if (i370 >= 0 && nums[i370].isFinite()) nums[i370].toInt() else -1
+        est = LineStyle.of(lt, lwCode(lw))
         elts = if (i48 >= 0 && nums[i48].isFinite() && nums[i48] > 0) nums[i48] else 1.0
     }
 
@@ -1064,6 +1070,8 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
     /**
      * HATCH (0.24.0): sus caminos de borde (polilínea con «bulge» o bordes sueltos: líneas, arcos, elipses y splines) se juntan,
      * uno por camino, y van a [hatchInto] con el relleno sólido (70 = 1, o degradado: 450 = 1) o con las líneas de su patrón.
+     * Los puntos de todos los bordes juntos tienen tope ([MAX_HATCH_POINTS]): un sombreado armado a propósito (miles de círculos
+     * enteros, de 720 puntos cada uno) no llena la memoria; si pasa del tope se rechaza entero (dañado), sin dibujar nada a medias.
      */
     private fun hatch(bag: Bag) {
         val i91 = idx(91)
@@ -1073,6 +1081,8 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         val o = extrusion(num(30, 0.0))
         val lay = entLayer(); val col = color()
         val loops = ArrayList<DoubleArray>()
+        val cap = minOf(lim.maxVertices, MAX_HATCH_POINTS)
+        var held = 0
         for (pth in 0 until paths) {
             while (cur < n && codes[cur] != 92) cur++
             if (cur >= n) break
@@ -1087,7 +1097,7 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
                     xs.add(need(10)); xs.add(need(20))
                     bs.add(if (hasB && cur < n && codes[cur] == 42) fin(nums[cur++]) else 0.0)
                 }
-                bulgeLoop(xs, bs, closed)
+                bulgeLoop(xs, bs, closed, cap - held)
             } else {
                 val edges = need(93).toInt()
                 for (k in 0 until edges) {
@@ -1121,9 +1131,10 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
                         }
                         else -> throw Bad()
                     }
+                    if (held + tmp.n / 2 > cap) throw Bad()
                 }
             }
-            if (tmp.n >= 4) loops += tmp.a.copyOf(tmp.n)
+            if (tmp.n >= 4) { loops += tmp.a.copyOf(tmp.n); held += tmp.n / 2 }
             // Objetos de origen del contorno (97 y sus 330).
             // Solo los 330 que de verdad siguen: un 97 dañado (miles de millones) no puede dar vueltas en falso (auditoría 2026-12-14, hallazgo 5).
             if (cur < n && codes[cur] == 97) { var left = nums[cur++].toLong(); while (left-- > 0 && cur < n && codes[cur] == 330) cur++ }
@@ -1134,8 +1145,8 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         hatchInto(bag, loops, solid, pattern, o, lay, col, est, elts)
     }
 
-    /** El borde de una polilínea con «bulge» a [tmp] (como [polyFrom], sin dibujarlo). */
-    private fun bulgeLoop(xs: DArr, bs: DArr, closed: Boolean) {
+    /** El borde de una polilínea con «bulge» a [tmp] (como [polyFrom], sin dibujarlo); más de [room] puntos: [Bad]. */
+    private fun bulgeLoop(xs: DArr, bs: DArr, closed: Boolean, room: Int) {
         tmp.clear()
         val m = xs.n / 2
         if (m < 2) return
@@ -1144,6 +1155,7 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         for (s in 0 until segs) {
             val j = (s + 1) % m
             bulgeTo(xs.a[2 * s], xs.a[2 * s + 1], xs.a[2 * j], xs.a[2 * j + 1], bs.a[s])
+            if (tmp.n / 2 > room) throw Bad()
         }
     }
 
@@ -1218,7 +1230,9 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
     private fun mleader(bag: Bag): Boolean {
         if (photoLen > 0 || photoBad) {
             val m = mark(bag)
-            val got = try { photoTo(bag, "MULTILEADER") } catch (e: Bad) { 0 }
+            // Foto dañada: se cuenta como dañada (como en las demás) y se dibuja la nota por su cuenta.
+            val got = try { photoTo(bag, "MULTILEADER") } catch (e: Bad) { damaged++; 0 }
+                catch (e: CancellationException) { throw e } catch (e: RuntimeException) { damaged++; 0 }
             if (got > 0) return true
             rollback(bag, m)
         }
@@ -1537,7 +1551,9 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         /** Lo que se dibuja con su foto guardada si la trae y, si no, por su cuenta. */
         val PHOTO_FIRST = setOf("MULTILEADER", "MLEADER")
         /** La foto guardada más grande que se lee (más: dañada). */
-        const val MAX_PHOTO = 64 shl 20
+        const val MAX_PHOTO = 32 shl 20
+        /** Puntos de los bordes de un sombreado, todos sus caminos juntos (16 MB): más, se rechaza (ver [hatch]). */
+        const val MAX_HATCH_POINTS = 1_000_000
         /** Elementos de una MLINE (AutoCAD no pasa de 16). */
         const val MAX_MLINE_ELEMENTS = 16
         /** Manejadores de bloques y tipos de línea que se recuerdan. */
