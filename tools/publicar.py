@@ -1,5 +1,4 @@
 # Publica la versión actual de BuildLog en GitHub Releases del repositorio público de la app (código y versiones juntos).
-# Mientras haya teléfonos con la 0.23.0 o antes (buscan en el repositorio viejo de versiones), la publica también allá.
 # Antes de publicar: git push (la etiqueta de la versión queda en el último commit de main en GitHub).
 # Uso: python tools/publicar.py "Notas de la versión" [--prueba]
 #   sin --prueba: versión estable (la ven los canales «Estable» y «Última»)
@@ -8,8 +7,6 @@
 import os, re, subprocess, sys, shutil, tempfile
 
 REPO = "Acceltz/BuildLog"
-# Repositorio viejo, solo de APK: quitarlo de aquí cuando todos los teléfonos tengan la 0.23.1 o una más nueva (y luego borrarlo).
-OLD = ["Acceltz/BuildLog-releases"]
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 prueba = "--prueba" in sys.argv
@@ -28,7 +25,7 @@ apk = os.path.join(root, "build", "outputs", "apk", "release", "app-release.apk"
 tmp = os.path.join(tempfile.mkdtemp(), f"BuildLog-{name}-{code}.apk")
 shutil.copy(apk, tmp)
 
-for repo in [REPO] + OLD:
+for repo in [REPO]:
     cmd = ["gh", "release", "create", tag, tmp, "--repo", repo, "--title", f"BuildLog {name}", "--notes", notes]
     if prueba:
         cmd.append("--prerelease")

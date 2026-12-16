@@ -22,8 +22,8 @@ Dentro de la app: **Configuración › Actualizaciones**.
 La app verifica antes de instalar que la actualización sea de BuildLog, más nueva que la instalada y firmada con la misma llave.
 Las versiones se numeran 0.x.y (arreglos en el tercer número, funciones nuevas en el segundo). Hasta el 13 de diciembre de 2026
 se llamaban 2.x: 2.0 = 0.7.0, 2.0.1 = 0.7.1, 2.0.2 = 0.7.2, 2.1 = 0.8.0, 2.2 = 0.9.0, 2.3 = 0.10.0, 2.4 = 0.11.0, 2.6 = 0.13.0,
-2.7 = 0.14.0, 2.8 = 0.15.0, 2.9 = 0.16.0. Hasta la 0.23.0 las versiones se publicaban en un repositorio aparte,
-`Acceltz/BuildLog-releases`; desde la 0.23.1 todo está aquí.
+2.7 = 0.14.0, 2.8 = 0.15.0, 2.9 = 0.16.0. Hasta la 0.23.0 las versiones se publicaban en un repositorio aparte
+(ya borrado); desde la 0.23.1 todo está aquí.
 
 ## Comprobar que el APK es auténtico
 Todos los APK van firmados con el mismo certificado (`CN=BuildLog`). Huella SHA-256:
