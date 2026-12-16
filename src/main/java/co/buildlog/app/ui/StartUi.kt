@@ -23,14 +23,34 @@ import kotlinx.coroutines.withContext
 
 /**
  * Lo que sale al abrir la app, después del desbloqueo: la primera vez, para qué sirve cada permiso y la pregunta de Android;
- * después, como máximo una vez al día, el aviso de versión estable nueva. Va una sola vez, en MainActivity.
+ * después, como máximo una vez al día, el aviso de versión nueva (estable o de prueba). Va una sola vez, en MainActivity.
  */
 @Composable
 fun StartDialogs(vm: MainVm) {
     val ctx = LocalContext.current
     if (AppLock.locked && AppLock.enabled(ctx)) return
     PermsIntro(vm)
-    if (StartPerms.done) UpdateNoticeDialog(vm)
+    if (!StartPerms.done) return
+    NoticesAsk()
+    UpdateNoticeDialog(vm)
+}
+
+/** Una sola vez, a quien ya tenía la app (Android 13+): permiso de notificaciones para el aviso de versiones nuevas. */
+@Composable
+private fun NoticesAsk() {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("app", 0) }
+    var show by remember {
+        mutableStateOf(StartPerms.askNotices(android.os.Build.VERSION.SDK_INT, Reminders.canNotify(ctx), prefs.getBoolean(StartPerms.NOTICES_KEY, false)))
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    if (!show) return
+    fun done() { show = false; prefs.edit().putBoolean(StartPerms.NOTICES_KEY, true).apply() }
+    AlertDialog(onDismissRequest = { done() }, title = { Text("Aviso de versiones nuevas") },
+        text = { Text("BuildLog puede avisarte con una notificación cuando haya una versión nueva, estable o de prueba, para instalarla. " +
+            "Android te va a preguntar si permites las notificaciones.") },
+        confirmButton = { TextButton(onClick = { done(); ask.launch(StartPerms.NOTIFICATIONS) }) { Text("Continuar") } },
+        dismissButton = { TextButton(onClick = { done() }) { Text("Ahora no") } })
 }
 
 /** Una línea por permiso y «Continuar», que abre la pregunta de Android con todos los que faltan juntos. */
@@ -74,14 +94,14 @@ private fun UpdateNoticeDialog(vm: MainVm) {
     LifecycleResumeEffect(Unit) {
         scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { UpdateNotice.check(ctx.applicationContext) }.getOrNull() }
-            if (r != null) found = r
+            if (r != null) { found = r; UpdateWatch.seen(ctx.applicationContext, r.versionCode) }
         }
         onPauseOrDispose { }
     }
     val r = found ?: return
     AlertDialog(onDismissRequest = { found = null }, title = { Text("BuildLog ${r.versionName} disponible") },
         text = {
-            Text("Hay una versión estable nueva de BuildLog (tienes la ${Updates.installedName(ctx)}). Se descarga de GitHub" + (if (r.size > 0) " (${sizeText(r.size)})" else "") + " " +
+            Text("Hay una versión ${if (r.prerelease) "nueva de prueba" else "estable nueva"} de BuildLog (tienes la ${Updates.installedName(ctx)}). Se descarga de GitHub" + (if (r.size > 0) " (${sizeText(r.size)})" else "") + " " +
                 "y Android te pide confirmar la instalación. Tus informes y fotos no se tocan.")
         },
         confirmButton = { TextButton(onClick = {

@@ -46,10 +46,20 @@ class MainActivity : FragmentActivity() {
         if (vm.screen != Screen.Sketches) vm.go(Screen.Sketches)
     }
 
+    /** Se tocó la notificación de versión nueva ([UpdateWatch]): Configuración › Actualizaciones la baja. */
+    private fun takeUpdate(i: android.content.Intent?) {
+        if (i?.getBooleanExtra(UpdateWatch.EXTRA, false) != true) return
+        i.removeExtra(UpdateWatch.EXTRA)
+        UpdateNotice.fromNotice = true
+        val to = Screen.SettingsPart(SettingsPage.UPDATES)
+        if (vm.screen != to) vm.go(to)
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         takePlan(intent)
+        takeUpdate(intent)
     }
 
     /** Cualquier toque cuenta para [Dictation.accept] (un dictado que llega tarde no va a otro campo). */
@@ -70,8 +80,9 @@ class MainActivity : FragmentActivity() {
         Sync.schedule(this) // p. ej. tras restaurar una copia con equipo
         DirectoryStore.refresh(this) // cada vez que abre la app busca el directorio del equipo
         Reminders.schedule(this) // por si cambió la hora del teléfono o se restauró una copia
+        UpdateWatch.schedule(this) // notificación de versión nueva, también con la app cerrada (0.25.2)
         Support.install(this) // guarda el último error de la app para «Reportar un problema»
-        if (savedInstanceState == null) takePlan(intent)
+        if (savedInstanceState == null) { takePlan(intent); takeUpdate(intent) }
         setContent {
             val dark = when (vm.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
             // La cámara va sobre negro también detrás de las barras del sistema (con íconos claros).

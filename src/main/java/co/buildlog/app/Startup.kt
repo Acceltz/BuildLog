@@ -37,7 +37,7 @@ object StartPerms {
         if (gps) add(Need("Ubicación", "para guardar dónde se tomó cada foto (GPS, dirección y mapa).", listOf(FINE, COARSE)))
         if (sdk >= 29) add(Need("Fotos", "para ver en «Fotos» también las de DCIM/BuildLog que puso otra app o el computador, y dónde se tomaron.",
             listOf(if (sdk >= 33) READ_IMAGES else READ_STORAGE, MEDIA_LOCATION)))
-        if (sdk >= 33) add(Need("Notificaciones", "para los recordatorios de hacer el informe.", listOf(NOTIFICATIONS)))
+        if (sdk >= 33) add(Need("Notificaciones", "para los recordatorios de hacer el informe y el aviso de versiones nuevas.", listOf(NOTIFICATIONS)))
     }
 
     /** Los que faltan (la ubicación aproximada ya cuenta como dada, como en [Geo.hasPermission]). */
@@ -47,12 +47,20 @@ object StartPerms {
 
     /** Ya pasó lo de los permisos en esta apertura (el recorrido de primeros pasos y el aviso de versión esperan). */
     var done by mutableStateOf(false)
-    fun finish(c: Context) { c.getSharedPreferences("app", 0).edit().putBoolean(KEY, true).apply(); done = true }
+    fun finish(c: Context) { c.getSharedPreferences("app", 0).edit().putBoolean(KEY, true).putBoolean(NOTICES_KEY, true).apply(); done = true }
+
+    /**
+     * El permiso de notificaciones para el aviso de versiones nuevas (0.25.2) se pide una sola vez a quien ya tenía la app
+     * ([NOTICES_KEY]): a quien la instala, [wanted] ya se lo pide con los demás.
+     */
+    const val NOTICES_KEY = "permisoAvisoVersion"
+    fun askNotices(sdk: Int, granted: Boolean, asked: Boolean) = sdk >= 33 && !granted && !asked
 }
 
 /**
- * Aviso de versión nueva al abrir la app: como máximo una consulta a GitHub al día, en segundo plano, solo del canal estable.
- * Sin red o si falla, no se muestra nada; la misma versión no se vuelve a avisar el mismo día.
+ * Aviso de versión nueva al abrir la app: como máximo una consulta a GitHub al día, en segundo plano, de la versión más nueva,
+ * estable o de prueba (desde la 0.25.2; antes, solo estables). Sin red o si falla, no se muestra nada; la misma versión no se
+ * vuelve a avisar el mismo día. Con la app cerrada avisa la notificación de [UpdateWatch].
  */
 object UpdateNotice {
     private const val CHECKED = "avisoDia"
@@ -72,6 +80,9 @@ object UpdateNotice {
     /** Versión que se avisó; «Instalar» la deja aquí para que Configuración › Actualizaciones la baje de una vez (y la quite). */
     var offer by mutableStateOf<Updates.Release?>(null)
 
+    /** Se tocó la notificación de versión nueva: Actualizaciones busca la más nueva (estable o de prueba) y la baja. */
+    var fromNotice by mutableStateOf(false)
+
     /**
      * Consulta GitHub si toca y devuelve la versión para avisar (nula: nada). Llamar fuera del hilo de la pantalla; de a una
      * (si se abre dos veces seguidas, la segunda espera y ya no consulta).
@@ -81,7 +92,7 @@ object UpdateNotice {
         val p = c.getSharedPreferences("app", 0)
         val today = day(now)
         if (!due(p.getLong(CHECKED, Long.MIN_VALUE), today)) return null
-        val r = try { Updates.pick(Updates.list(), stable = true) }
+        val r = try { Updates.pick(Updates.list(), stable = false) }
             // Sin red no llegó a GitHub: se vuelve a intentar la próxima vez que se abra la app.
             catch (e: UnknownHostException) { return null }
             catch (e: SocketException) { return null }

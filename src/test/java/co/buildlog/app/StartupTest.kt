@@ -76,4 +76,44 @@ class StartupTest {
         assertEquals("Puente Norte", after.first { it.group == "Puente norte" }.folder)
         assertEquals("Vía Sur", after.first { it.group == "Vía Sur" }.folder)
     }
+
+    @Test fun notificacion_versionNueva_estableODePrueba_unaVezCadaUna() {
+        // Instalada la 35: la 36 se notifica; si ya se notificó la 36, no otra vez; la 37 sí.
+        assertTrue(UpdateWatch.shouldNotify(35, 36, 0))
+        assertFalse(UpdateWatch.shouldNotify(35, 36, 36))
+        assertTrue(UpdateWatch.shouldNotify(35, 37, 36))
+        // La misma, una más vieja o nada publicado: no.
+        assertFalse(UpdateWatch.shouldNotify(35, 35, 0))
+        assertFalse(UpdateWatch.shouldNotify(36, 35, 0))
+        assertFalse(UpdateWatch.shouldNotify(35, null, 0))
+        // Dice si es estable o de prueba, y el título trae el número de versión.
+        val prueba = Updates.Release("0.26.0", 36, true, "", "u", 1)
+        val estable = Updates.Release("0.26.0", 36, false, "", "u", 1)
+        assertEquals("BuildLog 0.26.0 disponible", UpdateWatch.title(prueba))
+        assertTrue(UpdateWatch.text(prueba).contains("de prueba"))
+        assertTrue(UpdateWatch.text(estable).contains("estable"))
+    }
+
+    @Test fun notificacion_laMasNuevaDeTodas_noSoloEstables() {
+        val todas = listOf(Updates.Release("0.26.0", 36, true, "", "u", 1), Updates.Release("0.16.0", 22, false, "", "u", 1))
+        assertEquals(36L, Updates.pick(todas, stable = false)?.versionCode)
+        val src = { f: String -> java.io.File("src/main/java/co/buildlog/app/$f").readText() }
+        // La notificación, el aviso al abrir y el toque en la notificación buscan en todas (estable o de prueba).
+        assertTrue(src("UpdateWatch.kt").contains("Updates.pick(Updates.list(), stable = false)"))
+        assertTrue(src("Startup.kt").contains("Updates.pick(Updates.list(), stable = false)"))
+        assertFalse(src("Startup.kt").contains("Updates.pick(Updates.list(), stable = true)"))
+        // Se programa cada vez que abre la app, y tocarla lleva a Actualizaciones.
+        val main = src("MainActivity.kt")
+        assertTrue(main.contains("UpdateWatch.schedule(this)"))
+        assertTrue(main.contains("takeUpdate(intent)"))
+        assertTrue(src("ui/SettingsUi.kt").contains("UpdateNotice.fromNotice"))
+    }
+
+    @Test fun permisoDeNotificaciones_unaVezAQuienYaTeniaLaApp() {
+        assertTrue(StartPerms.askNotices(34, granted = false, asked = false))
+        assertFalse(StartPerms.askNotices(34, granted = true, asked = false))   // ya lo dio
+        assertFalse(StartPerms.askNotices(34, granted = false, asked = true))   // ya se le preguntó
+        assertFalse(StartPerms.askNotices(32, granted = false, asked = false))  // antes del 13 no se pide
+        assertTrue(StartPerms.wanted(34, true).first { StartPerms.NOTIFICATIONS in it.perms }.why.contains("versiones nuevas"))
+    }
 }

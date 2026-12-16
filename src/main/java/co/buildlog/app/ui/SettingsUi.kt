@@ -507,6 +507,23 @@ private fun UpdatesBox(version: String) {
     // Desde el aviso de versión nueva («Instalar»): ya trae la versión y empieza a bajarla.
     val offered = UpdateNotice.offer
     LaunchedEffect(offered) { if (offered != null) { UpdateNotice.offer = null; if (offered.versionCode > code) { found = offered; get(offered) } } }
+    // Desde la notificación de versión nueva: busca la más nueva, estable o de prueba, y empieza a bajarla.
+    val fromNotice = UpdateNotice.fromNotice
+    LaunchedEffect(fromNotice) {
+        if (!fromNotice) return@LaunchedEffect
+        UpdateNotice.fromNotice = false
+        UpdateWatch.clear(ctx)
+        busy = true; msg = null; found = null
+        val r = try { withContext(Dispatchers.IO) { Updates.pick(Updates.list(), stable = false) } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { msg = if (Updates.offline(e)) Updates.OFFLINE else "No se pudo consultar GitHub: ${e.message}"; null }
+        busy = false
+        when {
+            r == null -> if (msg == null) msg = "Aún no hay versiones publicadas."
+            r.versionCode <= code -> msg = "Ya tienes la versión más reciente (${r.versionName})."
+            else -> { found = r; get(r) }
+        }
+    }
     found?.let { r ->
         Text("Disponible: BuildLog ${r.versionName}${if (r.prerelease) " (de prueba)" else ""}", style = MaterialTheme.typography.titleSmall)
         if (r.notes.isNotBlank()) Text(r.notes.take(1200), style = MaterialTheme.typography.bodySmall)
