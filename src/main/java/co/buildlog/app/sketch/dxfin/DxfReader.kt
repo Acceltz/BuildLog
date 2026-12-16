@@ -116,6 +116,9 @@ object DxfReader {
             if (cancelled()) throw CancellationException("Lectura cancelada")
             return d
         }
+        // Lo que no es ni DXF de texto se dice como al recibirlo (teléfono virtual 0.25.0: «Buscar» con un «.dwg» que no era un
+        // plano decía «no es un plano DXF»).
+        sniff(head, n)?.let { throw DxfError(it) }
         return Parser(inp, limits, progress, cancelled).run()
     }
 

@@ -45,6 +45,13 @@ class DxfSniffTest {
         assertEquals(no, sniff("SECTION\n0\n"))
     }
 
+    @Test fun leerAlgoQueNoEsPlano_diceLoMismoQueAlRecibirlo() {
+        // Teléfono virtual 0.25.0: «Buscar» con un «.dwg» de bytes al azar decía «no es un plano DXF».
+        val basura = ByteArray(5000) { ((it * 37 + 11) % 251).toByte() }
+        val e = runCatching { DxfReader.read(basura.inputStream()) }.exceptionOrNull()
+        org.junit.Assert.assertEquals(co.buildlog.app.sketch.landxml.LandXmlReader.NOT_LAND, e?.message)
+    }
+
     @Test fun vacio_loDice() {
         assertEquals(DxfReader.EMPTY, DxfReader.sniff(ByteArray(0)))
         assertEquals(DxfReader.EMPTY, sniff("  \n\n"))
