@@ -21,6 +21,15 @@ class LandPickTest {
     private val p2 = LxPoint("P-2", "", "", at(32.0, 30.0), null)
     private val data = LandData(9377, null, "Prueba", emptyList(), emptyList(), listOf(pz1, pz2, pz3), listOf(t1, t2), listOf(p1, p2), emptyList())
 
+    @Test fun puntoTocadoDeLleno_junto_aUnTubo_ganaElPunto() {
+        // Emulador 0.25.0: el punto a 0,4 m de un tubo, tocado encima, abría el tubo (antes el tubo siempre ganaba).
+        val q = LxPoint("P-7", "BM", "", at(30.0, 10.4), 2558.0)
+        val d = LandData(9377, null, "Prueba", emptyList(), emptyList(), listOf(pz1, pz2, pz3), listOf(t1, t2), listOf(q), emptyList())
+        assertEquals("Punto P-7", LandPick.at(d, at(30.0, 10.4), 1.0)!!.title)
+        // Más cerca del tubo que del punto: gana el tubo.
+        assertEquals("Tubo T-2", LandPick.at(d, at(30.0, 10.05), 1.0)!!.title)
+    }
+
     @Test fun pozo_filasYFormatos() {
         val h = LandPick.at(data, at(10.2, 10.1), 0.0)!!
         assertEquals("Pozo PZ-1", h.title)

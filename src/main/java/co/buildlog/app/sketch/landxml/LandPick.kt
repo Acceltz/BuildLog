@@ -8,7 +8,7 @@ import kotlin.math.roundToLong
 
 /**
  * Lo que se toca en un plano de LandXML (0.25.0): un pozo, un tubo o un punto, con sus datos. Primero los pozos (dentro de su
- * círculo o cerca), luego los tubos y luego los puntos; de cada clase, el más cercano. Lo que el archivo no trae no sale.
+ * círculo o cerca); si no, el tubo o el punto más cercano. Lo que el archivo no trae no sale.
  */
 object LandPick {
     /** Lo tocado: [title] («Pozo PZ-3»), [rows] pares (dato, valor ya con sus unidades) y [at] dónde está (coordenadas del archivo). */
@@ -16,15 +16,18 @@ object LandPick {
 
     /**
      * Lo de [data] a menos de [tol] (m, en coordenadas del archivo) de [p], solo en las capas que se ven ([visible], por el nombre
-     * de [LandLayers]): primero pozos y estructuras, luego tubos, luego puntos. Nulo si no hay nada.
+     * de [LandLayers]): primero pozos y estructuras; si no, el tubo o el punto más cercano. Nulo si no hay nada.
      */
     fun at(data: LandData, p: P, tol: Double, visible: (String) -> Boolean = { true }): Hit? {
         if (!LandDrawing.ok(p)) return null
         val t = if (tol.isFinite() && tol > 0) tol else 0.0
         if (data.structs.isNotEmpty() && visible(LandLayers.STRUCTS)) struct(data, p, t)?.let { return it }
-        if (data.pipes.isNotEmpty() && visible(LandLayers.PIPES)) pipe(data, p, t)?.let { return it }
-        if (data.points.isNotEmpty() && visible(LandLayers.POINTS)) point(data, p, t)?.let { return it }
-        return null
+        // Entre un tubo y un punto gana el más cercano al dedo (emulador 0.25.0: un punto tocado de lleno junto a un tubo abría el tubo).
+        val pipe = if (data.pipes.isNotEmpty() && visible(LandLayers.PIPES)) pipe(data, p, t) else null
+        val point = if (data.points.isNotEmpty() && visible(LandLayers.POINTS)) point(data, p, t) else null
+        if (pipe == null || point == null) return pipe ?: point
+        // Empate (un punto justo sobre el tubo): el tubo, como antes.
+        return if (hypot(p.x - point.at.x, p.y - point.at.y) < hypot(p.x - pipe.at.x, p.y - pipe.at.y)) point else pipe
     }
 
     /** Un largo o una profundidad (coma decimal): «3,30 m». Nulo si no es un número de verdad. */

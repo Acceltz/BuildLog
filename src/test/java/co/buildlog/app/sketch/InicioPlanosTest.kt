@@ -21,6 +21,18 @@ class InicioPlanosTest {
             if (rev == null) s else s.copy(issued = Issued(rev, if (draft) "otra" else PlanIssue.key(s), 3_000L))
         }
 
+    @Test fun cancelarAlAbrirUnArchivo_noDejaUnBorradorVacio() {
+        // Emulador 0.25.0: cada «Cancelar» al abrir un archivo dejaba un plano vacío «Borrador» en la lista.
+        assertTrue(emptyForPlan(plano("a")))
+        assertFalse(emptyForPlan(plano("b", base = recibido)))
+        val ed = java.io.File("src/main/java/co/buildlog/app/sketch/SketchEditor.kt").readText()
+        assertTrue(ed.contains("openPlan(it, fresh = true)"))
+        assertTrue(ed.contains("onCancelled = {") && ed.contains("SketchStore.purge(ctx, sid)"))
+        assertTrue(ed.contains("if (!discarded && ed.sk !== saved"))
+        val ui = java.io.File("src/main/java/co/buildlog/app/sketch/PlanBaseUi.kt").readText()
+        assertTrue(ui.contains("if (st.cancel) { onCancelled(); return }"))
+    }
+
     @Test fun estadoDeLaTarjeta() {
         assertEquals("1.520 no se ven" to Tone.AMBER, PlanCards.state(plano("a", base = recibido), 1520))
         assertEquals("Emitido Rev 2" to Tone.GREEN, PlanCards.state(plano("b", rev = 2), -1))

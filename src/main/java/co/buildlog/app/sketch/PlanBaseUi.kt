@@ -403,8 +403,9 @@ fun placeText(b: PlanBase, sketchEpsg: Int): String = when (b.how) {
 /**
  * Abre el plano [uri]: lo copia a la app sin cambiarlo, lo lee, lo ubica (GEODATA; si no, por el tamaño de las coordenadas con el
  * GPS; si no, deja que el usuario toque dos puntos) y lo pone de fondo del esquema. [me]: dónde está el teléfono, si se sabe.
+ * [onCancelled]: el usuario tocó «Cancelar» y el plano no se puso.
  */
-suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location?, onPoints: () -> Unit) {
+suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location?, onCancelled: () -> Unit = {}, onPoints: () -> Unit) {
     val name = withContext(Dispatchers.IO) { planName(c, uri) }
     val limits = DxfLimits.forDevice(java.io.File(c.cacheDir, "planos-tmp"))
     val dir = PlanStore.dir(c)
@@ -434,7 +435,7 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
         r
     } catch (e: CancellationException) {
         id?.let { PlanStore.file(dir, it)?.delete() }
-        if (st.cancel) return else throw e
+        if (st.cancel) { onCancelled(); return } else throw e
     } catch (e: Throwable) {
         // También sin memoria (un archivo armado a propósito), como ya hace la carga del plano: se avisa en vez de cerrar la app.
         id?.let { PlanStore.file(dir, it)?.delete() }

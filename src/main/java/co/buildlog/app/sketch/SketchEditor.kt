@@ -79,14 +79,16 @@ fun SketchEditor(vm: MainVm, id: String) {
     // Sin espacio en el teléfono no se guarda, pero la app no se cierra: avisa una vez y lo vuelve a intentar con el siguiente cambio.
     var saved by remember { mutableStateOf(first) }
     var full by remember { mutableStateOf(false) }
+    // El plano vacío que se creó solo para abrir un archivo y se canceló: se borra y no se vuelve a guardar (emulador 0.25.0).
+    var discarded by remember { mutableStateOf(false) }
     LaunchedEffect(ed.sk) {
         val s = ed.sk
-        if (s === saved) return@LaunchedEffect
+        if (s === saved || discarded) return@LaunchedEffect
         delay(400)
         if (withContext(Dispatchers.IO) { co.buildlog.app.NoSpace.attempt { SketchStore.save(ctx, s) } }) { saved = s; full = false }
         else if (!full) { full = true; vm.message = co.buildlog.app.NoSpace.MESSAGE }
     }
-    DisposableEffect(Unit) { onDispose { if (ed.sk !== saved && !co.buildlog.app.NoSpace.attempt { SketchStore.save(ctx, ed.sk) }) vm.message = co.buildlog.app.NoSpace.MESSAGE } }
+    DisposableEffect(Unit) { onDispose { if (!discarded && ed.sk !== saved && !co.buildlog.app.NoSpace.attempt { SketchStore.save(ctx, ed.sk) }) vm.message = co.buildlog.app.NoSpace.MESSAGE } }
     // Al abrirlo: su proyecto (por el nombre, si aún no lo tiene guardado), los datos del proyecto donde los del plano estén vacíos y
     // el número del plano («JP-003») si no tiene (iniciales de quien elabora y consecutivo del proyecto).
     LaunchedEffect(id) {
@@ -199,10 +201,21 @@ fun SketchEditor(vm: MainVm, id: String) {
     }
     val scope = rememberCoroutineScope()
     fun twoPoints() = startTwoPoints(ed, plan) { vm.message = it }
-    fun openPlan(uri: android.net.Uri) {
+    fun openPlan(uri: android.net.Uri, fresh: Boolean = false) {
         // El plano pone el esquema sobre el mapa (como «Sobre el mapa»: sin imán).
         if (!ed.sk.geo) { online = hasInternet(ctx); ed.snap = false }
-        scope.launch { importPlan(ctx, uri, ed, plan, me) { twoPoints() } }
+        // [fresh]: el plano se creó solo para este archivo (Planos › Abrir archivo, «Abrir con…»). Si se cancela la lectura y sigue
+        // vacío, se borra y se vuelve atrás: antes quedaba un «Borrador» vacío en la lista por cada «Cancelar» (emulador 0.25.0).
+        scope.launch {
+            importPlan(ctx, uri, ed, plan, me, onCancelled = {
+                if (fresh && emptyForPlan(ed.sk)) {
+                    discarded = true
+                    val sid = ed.sk.id
+                    scope.launch(Dispatchers.IO) { SketchStore.purge(ctx, sid) }
+                    vm.back()
+                }
+            }) { twoPoints() }
+        }
     }
     val pickPlan = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) openPlan(uri) }
     fun askPlan() {
@@ -215,7 +228,7 @@ fun SketchEditor(vm: MainVm, id: String) {
         runCatching { pickPlan.launch(arrayOf("*/*")) }.onFailure { vm.message = "No hay una app para escoger archivos" }
     }
     // El que llegó de afuera o de «Abrir plano» en la lista.
-    LaunchedEffect(id) { vm.pendingPlan?.let { vm.pendingPlan = null; openPlan(it) } }
+    LaunchedEffect(id) { vm.pendingPlan?.let { vm.pendingPlan = null; openPlan(it, fresh = true) } }
     // «Esquema aquí»: la cruz roja en el sitio de la foto (como «Ir a…»).
     LaunchedEffect(id) { GoTo.hereMark(vm.sketchHereMark, ed.sk)?.let { ed.mark = it; vm.sketchHereMark = null } }
 

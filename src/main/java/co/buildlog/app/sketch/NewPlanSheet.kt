@@ -167,6 +167,9 @@ internal fun createPlan(c: Context, title: String, group: GroupE?, onMap: Boolea
     return if (n != s) n.also { SketchStore.save(c, it) } else s
 }
 
+/** Sin nada propio: ni plano de fondo ni dibujo. El que se creó para abrir un archivo y se canceló se borra (emulador 0.25.0). */
+internal fun emptyForPlan(s: Sketch): Boolean = s.base == null && s.els.isEmpty()
+
 /** Un plano recibido ([uri], ya revisado con [PlanIntake.check]) en un plano nuevo de [group] con el nombre [title]. */
 internal fun createOnReceived(c: Context, uri: Uri, title: String?, group: GroupE?): Sketch {
     val t = title?.takeIf { it.isNotBlank() } ?: planName(c, uri).substringBeforeLast('.').ifBlank { "Plano" }
