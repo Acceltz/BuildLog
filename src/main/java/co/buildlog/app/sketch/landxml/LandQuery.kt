@@ -45,6 +45,7 @@ object LandQuery {
      * La cota de la rasante [pr] en la abscisa interna [sta]: entre los PVI en línea recta y, cerca de un PVI con curva vertical, la
      * parábola (asimétrica si [LxProfile.lenIn] ≠ [LxProfile.lenOut]: dos parábolas que se unen en la abscisa del PVI, con la flecha
      * e = lenIn·lenOut·(g2 − g1) / (2·(lenIn + lenOut))). Nula fuera del perfil.
+     * El primer y el último PVI no tienen curva (les falta una de las dos pendientes); si dos curvas se montan, manda la primera.
      */
     fun grade(pr: LxProfile, sta: Double): Double? {
         val n = pr.size
@@ -105,6 +106,10 @@ object LandQuery {
     ) {
         /** Cuántas referencias de triángulo guarda (para las pruebas de memoria). */
         val refs get() = items.size
+        /** Cuántas celdas tiene la rejilla (para las pruebas). */
+        internal val cells get() = nx * ny
+        /** Cuántos triángulos tiene la celda más llena (para las pruebas). */
+        internal fun most(): Int = (0 until nx * ny).maxOfOrNull { start[it + 1] - start[it] } ?: 0
 
         /** La cota en [x], [y] (interpolada en el triángulo que lo contiene, con las aristas incluidas); nula fuera. */
         fun z(x: Double, y: Double): Double? {
@@ -156,7 +161,8 @@ object LandQuery {
             val a = tri[3 * t]; val b = tri[3 * t + 1]; val c = tri[3 * t + 2]
             if (a !in 0 until np || b !in 0 until np || c !in 0 until np || !fine(a) || !fine(b) || !fine(c)) continue
             val area = (xyz[3 * b] - xyz[3 * a]) * (xyz[3 * c + 1] - xyz[3 * a + 1]) - (xyz[3 * b + 1] - xyz[3 * a + 1]) * (xyz[3 * c] - xyz[3 * a])
-            if (abs(area) < 1e-12) continue
+            // Sin área, o con un área que no es número (coordenadas enormes de un archivo dañado): fuera.
+            if (!(abs(area) >= 1e-12) || !area.isFinite()) continue
             ok.set(t); good++
             minX = min(minX, min(xyz[3 * a], min(xyz[3 * b], xyz[3 * c]))); maxX = max(maxX, max(xyz[3 * a], max(xyz[3 * b], xyz[3 * c])))
             minY = min(minY, min(xyz[3 * a + 1], min(xyz[3 * b + 1], xyz[3 * c + 1]))); maxY = max(maxY, max(xyz[3 * a + 1], max(xyz[3 * b + 1], xyz[3 * c + 1])))
@@ -164,7 +170,10 @@ object LandQuery {
         if (good == 0) return Tin(xyz, tri, 0.0, 0.0, 1.0, 0, 0, IntArray(1), IntArray(0))
         val w = maxX - minX; val h = maxY - minY
         val target = (good / 2).coerceIn(1, MAX_CELLS).toDouble()
-        var cell = max(sqrt(max(w * h, 1e-12) / target), max(w, h) / MAX_SIDE).coerceAtLeast(1e-6)
+        // √w·√h y no √(w·h): con coordenadas enormes el producto se desborda. Si aun así el ancho no es un número (puntos a ±1e308),
+        // todo va en una sola celda: se responde igual, solo que más despacio.
+        var cell = if (w.isFinite() && h.isFinite()) max(max(sqrt(w) * sqrt(h), 1e-6) / sqrt(target), max(w, h) / MAX_SIDE).coerceAtLeast(1e-6)
+        else Double.POSITIVE_INFINITY
         // Tope de referencias: unas pocas por triángulo; si los triángulos son largos y tocan muchas celdas, la rejilla se agranda.
         val cap = 4L * good + 1_000_000L
         val r = IntArray(4)
@@ -344,11 +353,14 @@ object LandQuery {
 
     /**
      * Lo tocado en [p] (coordenadas del archivo): lo de [LandPick] (pozos, tubos, puntos) o, si no hay nada, la cota del terreno si el
-     * toque cae dentro de una superficie cuyas curvas o colores se ven ([visible], por el nombre de capa). Nulo si no hay nada.
+     * toque cae dentro de una superficie cuyas curvas o colores se ven ([visible], por el nombre de capa). Si varias se montan, primero
+     * la del terreno ([groundSurface], la misma de «Dónde estás»). Nulo si no hay nada.
      */
     fun tap(data: LandData, p: P, tol: Double, visible: (String) -> Boolean): LandPick.Hit? {
         LandPick.at(data, p, tol, visible)?.let { return it }
-        for (i in data.surfaces.indices) {
+        val first = groundSurface(data, null)?.let { g -> data.surfaces.indexOfFirst { it === g } } ?: -1
+        val order = if (first < 0) data.surfaces.indices.toList() else listOf(first) + data.surfaces.indices.filter { it != first }
+        for (i in order) {
             if (!visible(LandLayers.contours(data, i)) && !visible(LandLayers.colors(data, i))) continue
             val z = surfaceZ(data.surfaces[i], p) ?: continue
             return LandPick.Hit("Cota del terreno: ${Coords.meters(z)} m", listOf("Superficie" to LandLayers.surface(data, i)), p)

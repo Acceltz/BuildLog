@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import co.buildlog.app.Limits
@@ -163,11 +164,17 @@ fun MeChip(ed: Ed, me: Location?, label: String?, onClick: (() -> Unit)? = null)
     val x = v.sx(p); val y = v.sy(p)
     val d = LocalDensity.current
     val gap = with(d) { 14.dp.toPx() }
-    var h by remember { mutableIntStateOf(0) }
-    val at = Modifier.offset { IntOffset((x + gap).roundToInt(), (y - gap - h).roundToInt()) }.onSizeChanged { h = it.height }
+    // [box]: lo que ocupa en pantalla (con onClick, el área de 48 dp para el dedo); [chip]: la pastilla que se ve, centrada en [box].
+    // La esquina de abajo a la izquierda de la pastilla queda a [gap] del punto, como antes de tener el toque.
+    var box by remember { mutableStateOf(IntSize.Zero) }
+    var chip by remember { mutableStateOf(IntSize.Zero) }
+    val at = Modifier.offset {
+        IntOffset((x + gap - (box.width - chip.width) / 2f).roundToInt(), (y - gap - (box.height + chip.height) / 2f).roundToInt())
+    }.onSizeChanged { box = it }
     val shape = RoundedCornerShape(10.dp)
     val text: @Composable () -> Unit = {
-        Text(label, Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        Text(label, Modifier.onSizeChanged { chip = it }.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold)
     }
     if (onClick == null) Surface(at, shape = shape, color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) { text() }
     // Surface con onClick ya da el área de 48 dp para el dedo (con guantes) y TalkBack lo lee como botón.

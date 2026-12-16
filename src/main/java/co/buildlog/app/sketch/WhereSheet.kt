@@ -45,7 +45,7 @@ import kotlin.math.roundToLong
  * Lo puro se prueba en el PC (`EjeLandXmlTest`).
  */
 class MeWhere(val k: Double, val off: Double, val axis: String, val plan: String, val on: ProjectAxis.Axis?, val land: LandQuery.Where?,
-              val partial: Boolean, val surface: String?) {
+              val partial: Boolean, val surface: String?, val warnings: List<String> = emptyList()) {
     /** La etiqueta junto al punto azul. */
     val label: String? get() = PlanMode.meLabel(k, off, land?.cut)
 
@@ -71,7 +71,8 @@ class MeWhere(val k: Double, val off: Double, val axis: String, val plan: String
          * Dónde está [p] (en el sistema de [s]): sobre los ejes dibujados en [s] y, si no y va sobre el mapa, sobre los del plano
          * LandXML abierto ([plan]) y si no los del proyecto ([project]) (ver [PlanMode.station]). Con un eje de un LandXML, las cotas
          * salen de [dataOf] (los datos de su plano, si ya están) o, si no, solo de su eje (perfiles y secciones, sin superficies).
-         * Nulo si no cae sobre ningún eje.
+         * Nulo si no cae sobre ningún eje. Ojo: [off] va positivo a la izquierda (como [ProjectAxis.Station]); en [LandQuery.Where]
+         * (`sta.off`) va positivo a la derecha, como en las secciones del LandXML.
          */
         fun of(s: Sketch, p: P, plan: List<ProjectAxis.Axis>, project: List<ProjectAxis.Axis>, dataOf: (ProjectAxis.Axis) -> LandData?): MeWhere? {
             if (!p.x.isFinite() || !p.y.isFinite()) return null
@@ -88,7 +89,7 @@ class MeWhere(val k: Double, val off: Double, val axis: String, val plan: String
             val ll = Proj.inverse(s.crs, p.x, p.y)
             val en = Proj.forward(a.crs, ll[0], ll[1])
             val w = LandQuery.where(use, lx, fit.inverse(P(en[0], en[1])))
-            return MeWhere(st.k, st.off, a.name, a.plan, a, w, data == null, LandQuery.groundSurface(use, lx)?.name)
+            return MeWhere(st.k, st.off, a.name, a.plan, a, w, data == null, LandQuery.groundSurface(use, lx)?.name, data?.warnings ?: a.warnings)
         }
 
         /** «3,2 m a la izquierda», «0,4 m a la derecha» o «Sobre el eje» ([off] positiva a la izquierda, a 0,1 m). */
@@ -174,11 +175,22 @@ fun WhereSheet(w: MeWhere?, reading: Boolean, readingPlan: String, error: String
                 }
                 if (l != null) Text("Las cotas salen del plano, no de la altura del GPS.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Lo que avisó la lectura del plano (topes, partes dañadas): que un eje o una superficie que faltan no pasen callados.
+                if (w.warnings.isNotEmpty()) {
+                    Text("Avisos al leer el plano", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+                    for (m in w.warnings.take(SHOW_WARNINGS)) Text("• $m", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (w.warnings.size > SHOW_WARNINGS) Text("…y ${w.warnings.size - SHOW_WARNINGS} avisos más.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             TextButton(onClose, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cerrar") }
         }
     }
 }
+
+/** Cuántos avisos de la lectura del plano se muestran en la hoja (los demás se cuentan). */
+private const val SHOW_WARNINGS = 3
 
 /** Escalas verticales que se prueban para que una sección plana se lea (1 = sin exagerar). */
 private val EXAG = intArrayOf(50, 20, 10, 5, 2, 1)

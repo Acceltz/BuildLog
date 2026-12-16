@@ -26,27 +26,31 @@ object LandAxes {
 
     /**
      * Los ejes de [data] como ejes del proyecto: de [planId] ([plan] su título, [rev] su revisión emitida o 0), con sus puntos pasados
-     * por [fit] al sistema [crs] del esquema; guardan el eje del archivo, [file] y [fit] para volver a sus datos. Los sin largo se saltan.
+     * por [fit] al sistema [crs] del esquema; guardan el eje del archivo, [file] y [fit] para volver a sus datos, y [warnings] (los
+     * avisos de la lectura del archivo). Los sin largo se saltan.
      */
-    fun of(data: List<LxAlignment>, planId: String, plan: String, rev: Int, file: String, fit: Fit, crs: Crs): List<ProjectAxis.Axis> =
+    fun of(data: List<LxAlignment>, planId: String, plan: String, rev: Int, file: String, fit: Fit, crs: Crs,
+           warnings: List<String> = emptyList()): List<ProjectAxis.Axis> =
         data.mapNotNull { a ->
             if (a.pts.size < 2 || !a.staStart.isFinite() || !(a.length > 1e-6) || a.pts.any { !it.x.isFinite() || !it.y.isFinite() }) null
-            else ProjectAxis.Axis(planId, plan, rev, a.name.ifBlank { "Eje" }, a.staStart, a.pts.map { fit.map(it) }, crs, a.eqs, a, file, fit)
+            else ProjectAxis.Axis(planId, plan, rev, a.name.ifBlank { "Eje" }, a.staStart, a.pts.map { fit.map(it) }, crs, a.eqs, a, file, fit,
+                warnings)
         }
 
-    /** Los ejes del plano LandXML [s] ([data]: lo leído de su archivo); vacío si no tiene plano de fondo o no va sobre el mapa. */
-    fun of(s: Sketch, data: List<LxAlignment>): List<ProjectAxis.Axis> {
+    /** Los ejes del plano LandXML [s] ([data]: lo leído de su archivo, [warnings] sus avisos); vacío si no tiene plano de fondo o no va sobre el mapa. */
+    fun of(s: Sketch, data: List<LxAlignment>, warnings: List<String> = emptyList()): List<ProjectAxis.Axis> {
         val b = s.base ?: return emptyList()
         if (!s.geo) return emptyList()
-        return of(data, s.id, s.title, s.issued?.rev ?: 0, b.file, b.fit, s.crs)
+        return of(data, s.id, s.title, s.issued?.rev ?: 0, b.file, b.fit, s.crs, warnings)
     }
 
     /**
      * Los ejes de los planos LandXML de [sketches]: los del proyecto ([belongs]), no en la papelera, sobre el mapa y con plano de
-     * fondo; [read] da los ejes del archivo de un plano (nulo si no es un LandXML o no se pudo leer: ese plano se salta). Un archivo
-     * que usan varios esquemas en el mismo sitio (un duplicado) da sus ejes una vez.
+     * fondo; [read] da los ejes del archivo de un plano (nulo si no es un LandXML o no se pudo leer: ese plano se salta) y [warn] los
+     * avisos de esa lectura. Un archivo que usan varios esquemas en el mismo sitio (un duplicado) da sus ejes una vez.
      */
-    fun collect(sketches: List<Sketch>, belongs: (Sketch) -> Boolean, read: (PlanBase) -> List<LxAlignment>?): List<ProjectAxis.Axis> {
+    fun collect(sketches: List<Sketch>, belongs: (Sketch) -> Boolean, warn: (PlanBase) -> List<String> = { emptyList() },
+                read: (PlanBase) -> List<LxAlignment>?): List<ProjectAxis.Axis> {
         val seen = HashSet<Pair<String, Fit>>()
         val out = ArrayList<ProjectAxis.Axis>()
         for (s in sketches) {
@@ -54,7 +58,7 @@ object LandAxes {
             if (s.deletedAt != 0L || !s.geo || !belongs(s)) continue
             if (!seen.add(b.file to b.fit)) continue
             val axes = runCatching { read(b) }.getOrNull() ?: continue
-            out += of(s, axes)
+            out += of(s, axes, runCatching { warn(b) }.getOrNull().orEmpty())
         }
         return out
     }
@@ -62,10 +66,12 @@ object LandAxes {
     /** En el teléfono: los ejes de los planos LandXML de [sketches] del proyecto (hacerlo fuera del hilo de la pantalla). */
     fun load(c: Context, sketches: List<Sketch>, belongs: (Sketch) -> Boolean): List<ProjectAxis.Axis> {
         val dir = PlanStore.dir(c)
-        return collect(sketches, belongs) { b -> PlanStore.file(dir, b.file)?.let { alignments(it) } }
+        return collect(sketches, belongs, { b -> PlanStore.file(dir, b.file)?.let { warnings(it) }.orEmpty() }) { b ->
+            PlanStore.file(dir, b.file)?.let { alignments(it) }
+        }
     }
 
-    private class Entry(val len: Long, val at: Long, val axes: List<LxAlignment>?)
+    private class Entry(val len: Long, val at: Long, val axes: List<LxAlignment>?, val warnings: List<String>)
 
     private val cache = object : LinkedHashMap<String, Entry>(KEEP, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > KEEP
@@ -81,10 +87,16 @@ object LandAxes {
         synchronized(cache) { cache[key]?.takeIf { it.len == len && it.at == at }?.let { return it.axes } }
         val got = runCatching {
             if (!f.isFile || !looks(f)) null
-            else f.inputStream().buffered(1 shl 16).use { LandXmlReader.read(it, limits, setOf(LandPart.ALIGNMENTS)).alignments }
+            else f.inputStream().buffered(1 shl 16).use { LandXmlReader.read(it, limits, setOf(LandPart.ALIGNMENTS)) }
         }.getOrNull()
-        synchronized(cache) { cache[key] = Entry(len, at, got) }
-        return got
+        synchronized(cache) { cache[key] = Entry(len, at, got?.alignments, got?.warnings.orEmpty()) }
+        return got?.alignments
+    }
+
+    /** Los avisos de la última lectura de [f] con [alignments] (topes, partes dañadas), sin leer nada; vacío si no se ha leído. */
+    fun warnings(f: File): List<String> {
+        val len = f.length(); val at = f.lastModified()
+        return synchronized(cache) { cache[f.path]?.takeIf { it.len == len && it.at == at }?.warnings }.orEmpty()
     }
 
     /** ¿El comienzo de [f] es de un LandXML (o de un .zip con uno)? */

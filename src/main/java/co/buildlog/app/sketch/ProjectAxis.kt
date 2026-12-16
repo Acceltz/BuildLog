@@ -29,11 +29,13 @@ object ProjectAxis {
     /**
      * Un eje: de qué plano y revisión, su nombre, su abscisa inicial [k0] (interna), sus puntos (con las curvas) en el sistema [crs].
      * De un plano LandXML (0.25.0): [eqs] sus ecuaciones de abscisa; [lx] el eje tal como viene en el archivo (con perfiles y
-     * secciones, en las coordenadas del archivo); [file] el archivo guardado del plano y [fit] cómo pasa al sistema [crs]. En los
-     * ejes de los esquemas van vacíos y todo da lo mismo que antes.
+     * secciones, en las coordenadas del archivo); [file] el archivo guardado del plano y [fit] cómo pasa al sistema [crs];
+     * [warnings] los avisos al leer el archivo (topes, partes dañadas: que una lista de ejes cortada no pase callada). En los ejes de
+     * los esquemas van vacíos y todo da lo mismo que antes.
      */
     data class Axis(val planId: String, val plan: String, val rev: Int, val name: String, val k0: Double, val pts: List<P>, val crs: Crs,
-                    val eqs: List<StaEq> = emptyList(), val lx: LxAlignment? = null, val file: String? = null, val fit: Fit? = null) {
+                    val eqs: List<StaEq> = emptyList(), val lx: LxAlignment? = null, val file: String? = null, val fit: Fit? = null,
+                    val warnings: List<String> = emptyList()) {
         /** El eje del LandXML y cómo pasa al sistema del esquema; nulo en los ejes de los esquemas. */
         private val land: Pair<LxAlignment, Fit>? get() = if (lx != null && fit != null) lx to fit else null
         /** Largo del eje (m): el del archivo en un LandXML (las abscisas son de ahí, aunque el plano se haya ubicado con otra escala). */

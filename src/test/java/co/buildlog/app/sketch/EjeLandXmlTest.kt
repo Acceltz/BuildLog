@@ -105,6 +105,27 @@ class EjeLandXmlTest {
         assertEquals(listOf(1000.0, 2050.0, 2100.0, 2180.0), ProjectAxis.ticks(a, 100.0))
     }
 
+    @Test fun dosEcuaciones_rotulosPuntoYAbscisa() {
+        // En la interna 1050 salta a K2+050 y en la 1120 (K2+120) salta a K3+000: tres tramos, de 1000 a 1050, de 2050 a 2120 y de
+        // 3000 a 3060.
+        val a = LandAxes.of(plano("d", 7), listOf(lx(listOf(StaEq(1050.0, 2050.0, 1050.0), StaEq(1120.0, 3000.0, 2120.0))))).single()
+        assertEquals(3060.0, a.kEnd, 1e-9)
+        // El fin de un tramo no se rotula (es el mismo sitio que el comienzo del siguiente); el del último sí.
+        assertEquals(listOf(1000.0, 2050.0, 3000.0, 3060.0), ProjectAxis.ticks(a, 100.0))
+        assertEquals(listOf(1000.0, 1020.0, 1040.0, 2050.0, 2060.0, 2080.0, 2100.0, 3000.0, 3020.0, 3040.0, 3060.0), ProjectAxis.ticks(a, 20.0))
+        // Cada rótulo cae donde dice.
+        for (k in ProjectAxis.ticks(a, 20.0)) {
+            val q = ProjectAxis.pointAt(a, k)!!
+            val g = Proj.inverse(crs, q.x, q.y)
+            assertEquals(k, ProjectAxis.station(listOf(a), g[0], g[1])!!.k, 1e-3)
+        }
+        assertEquals(e0 + 160, ProjectAxis.pointAt(a, 3030.0)!!.x, 1e-6) // interna 1150
+        assertEquals(e0 + 120, ProjectAxis.pointAt(a, 2110.0)!!.x, 1e-6) // interna 1110
+        assertNull(ProjectAxis.pointAt(a, 2500.0)) // entre K2+120 y K3+000 no hay eje
+        val p = ll(e0 + 160, n0 + 50)
+        assertEquals("K3+030", ProjectAxis.station(listOf(a), p[0], p[1])!!.label)
+    }
+
     @Test fun ecuacionHaciaAtras_laAbscisaRepetidaSaleUnaVez() {
         // En la interna 1100 vuelve a K1+050: de K1+050 a K1+100 salen dos veces; la primera es la que vale.
         val a = LandAxes.of(plano("b", 7), listOf(lx(listOf(StaEq(1100.0, 1050.0, 1100.0))))).single()
@@ -241,6 +262,60 @@ class EjeLandXmlTest {
         assertEquals(1, e.missing().size)
         // Lejos de todo: nada.
         assertNull(MeWhere.of(s, P(e0 + 100, n0 + 400), sinNada, emptyList()) { d })
+    }
+
+    @Test fun dondeEstas_fueraDeLaSuperficie() {
+        val s = plano("a", 7)
+        // 55 m al norte del eje (todavía a menos de 60 m): fuera de la superficie, que llega hasta N0 + 100.
+        val p = P(e0 + 100, n0 + 105)
+        val sinPerfil = lx(profiles = listOf(rasante))
+        val d = LandData(9377, null, "", listOf(sinPerfil), listOf(surface()), emptyList(), emptyList(), emptyList(), emptyList())
+        val w = MeWhere.of(s, p, LandAxes.of(s, d.alignments), emptyList()) { d }!!
+        assertNull(w.land!!.ground)
+        assertEquals("Terreno natural", w.surface)
+        assertEquals(listOf("Estás fuera de la superficie «Terreno natural»."), w.missing())
+        // Con un perfil de terreno que no llega a la K1+090.
+        val corto = LxProfile("Terreno natural", false, doubleArrayOf(1000.0, 1050.0), doubleArrayOf(2562.0, 2562.0), DoubleArray(2), DoubleArray(2))
+        val conPerfil = lx(profiles = listOf(rasante, corto))
+        val d2 = LandData(9377, null, "", listOf(conPerfil), listOf(surface()), emptyList(), emptyList(), emptyList(), emptyList())
+        val w2 = MeWhere.of(s, p, LandAxes.of(s, d2.alignments), emptyList()) { d2 }!!
+        assertEquals(listOf("Estás fuera de la superficie «Terreno natural» y el perfil de terreno no llega a esta abscisa."), w2.missing())
+        // Y si el perfil sí llega, el terreno sale del perfil en el eje y no falta nada.
+        val d3 = LandData(9377, null, "", listOf(lx(profiles = listOf(rasante, terreno))), listOf(surface()), emptyList(), emptyList(), emptyList(), emptyList())
+        val w3 = MeWhere.of(s, p, LandAxes.of(s, d3.alignments), emptyList()) { d3 }!!
+        assertEquals(2562.0, w3.land!!.ground!!, 1e-9)
+        assertTrue(w3.missing().isEmpty())
+    }
+
+    @Test fun losAvisosDeLaLecturaLleganALaHoja() {
+        // Un plano cuya lista de ejes se cortó por los topes: el aviso va con sus ejes y llega a «Dónde estás».
+        val aviso = "El archivo trae más ejes de los que se pueden mostrar: se leyeron los primeros."
+        val s = plano("a", 7)
+        val ejes = LandAxes.of(s, listOf(lx(profiles = listOf(rasante))), listOf(aviso))
+        assertEquals(listOf(aviso), ejes.single().warnings)
+        val aqui = Sketch("s", "Esquema", geo = true, epsg = crs.epsg)
+        // Sin los datos completos: los avisos del eje.
+        assertEquals(listOf(aviso), MeWhere.of(aqui, P(e0 + 100, n0 + 47), emptyList(), ejes) { null }!!.warnings)
+        // Con los datos completos: los de esa lectura.
+        val otro = "Una superficie venía dañada: se dejó por fuera."
+        val d = LandData(9377, null, "", listOf(lx()), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), warnings = listOf(otro))
+        assertEquals(listOf(otro), MeWhere.of(aqui, P(e0 + 100, n0 + 47), emptyList(), ejes) { d }!!.warnings)
+        // Al juntar los planos del proyecto.
+        val got = LandAxes.collect(listOf(s), { true }, { listOf(aviso) }) { listOf(lx()) }
+        assertEquals(listOf(aviso), got.single().warnings)
+        assertTrue(LandAxes.collect(listOf(s), { true }) { listOf(lx()) }.single().warnings.isEmpty())
+        // Un eje del esquema no trae avisos.
+        assertTrue(MeWhere.of(aqui.copy(els = listOf(El(1, Kind.AXIS, listOf(P(e0, n0), P(e0 + 500, n0)), name = "Eje A", k0 = 0.0))),
+            P(e0 + 338, n0 + 3.2), emptyList(), emptyList()) { null }!!.warnings.isEmpty())
+    }
+
+    @Test fun toleranciaDelToque() {
+        // 24 dp en metros del archivo: 24 · densidad / (píxeles por metro) / escala de la ubicación.
+        assertEquals(4.8, tapTol(2f, 10.0, 1.0), 1e-9)
+        assertEquals(2.4, tapTol(2f, 10.0, 2.0), 1e-9)
+        assertEquals(1e6, tapTol(3f, 1e-9, 1.0), 0.0) // muy alejado: con tope
+        for (bad in listOf(tapTol(2f, 0.0, 1.0), tapTol(2f, Double.NaN, 1.0), tapTol(2f, 10.0, 0.0), tapTol(2f, -10.0, 1.0),
+            tapTol(Float.NaN, 10.0, 1.0))) assertEquals(1.0, bad, 0.0)
     }
 
     @Test fun losEjesDelPlanoAbiertoVanAntesQueLosDelProyecto() {

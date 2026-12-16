@@ -300,7 +300,7 @@ fun SketchEditor(vm: MainVm, id: String) {
     // 0.25.0: los ejes del plano LandXML abierto (pasados por su ubicación) van antes que los del proyecto.
     val planLand = plan.drawing?.land
     val planAxes = remember(planLand, ed.sk.base?.file, ed.sk.base?.fit, ed.sk.crs, ed.sk.geo, ed.sk.title, ed.sk.issued) {
-        planLand?.let { co.buildlog.app.sketch.landxml.LandAxes.of(ed.sk, it.alignments) } ?: emptyList()
+        planLand?.let { co.buildlog.app.sketch.landxml.LandAxes.of(ed.sk, it.alignments, it.warnings) } ?: emptyList()
     }
     // «Dónde estás» (0.25.0): la etiqueta «Tú · K0+338 · 3,2 m izq. · corte 1,20 m» y la hoja que abre. Se calcula fuera del hilo de
     // la pantalla y solo cuando cambia la ubicación (o llegan los ejes o los datos de un plano).

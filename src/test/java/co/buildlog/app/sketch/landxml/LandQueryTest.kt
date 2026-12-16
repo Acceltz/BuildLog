@@ -171,9 +171,64 @@ class LandQueryTest {
             assertEquals(plano(x, y), LandQuery.surfaceZ(s, P(e0 + x, n0 + y))!!, 1e-7)
         }
         assertTrue("tardó ${(System.nanoTime() - t0) / 1_000_000} ms", System.nanoTime() - t0 < 3_000_000_000L)
-        // Cada triángulo en pocas celdas: memoria proporcional a los triángulos.
-        assertTrue("${tin.refs} referencias", tin.refs <= 4 * 20_000 + 1_000_000)
+        // La celda sale del tamaño de los triángulos (5 m): cada uno toca a lo sumo 2 × 2 celdas y cada celda tiene los de sus
+        // vecinas, nada más. Con celdas más chicas habría más referencias; con más grandes, celdas llenas.
+        assertTrue("${tin.refs} referencias", tin.refs <= 4 * 20_000)
+        assertTrue("${tin.most()} triángulos en una celda", tin.most() <= 8)
         assertNull(LandQuery.surfaceZ(s, P(e0 + 500.5, n0 + 10)))
+    }
+
+    @Test(timeout = 10_000) fun tinDeTriangulosLargosYDelgados_laRejillaSeAgranda() {
+        // Un abanico de 4.000 triángulos de 0,25 m de base y 1.000 m de alto, todos al mismo vértice de arriba. Con la rejilla del
+        // primer intento (4.000 / 2 = 2.000 celdas, unas 45 × 45) cada uno tocaría cientos de celdas: más referencias que el tope
+        // (4 por triángulo + 1.000.000), así que la celda se duplica hasta que caben.
+        val n = 4000
+        val xyz = DoubleArray(3 * (n + 2))
+        for (i in 0..n) { val x = i * 0.25; xyz[3 * i] = e0 + x; xyz[3 * i + 1] = n0; xyz[3 * i + 2] = plano(x, 0.0) }
+        val top = n + 1
+        xyz[3 * top] = e0 + 500; xyz[3 * top + 1] = n0 + 1000; xyz[3 * top + 2] = plano(500.0, 1000.0)
+        val tri = IntArray(3 * n)
+        for (i in 0 until n) { tri[3 * i] = i; tri[3 * i + 1] = i + 1; tri[3 * i + 2] = top }
+        val tin = LandQuery.buildTin(xyz, tri)
+        assertTrue("${tin.cells} celdas", tin.cells < 1000)
+        // Y sigue dando bien la cota: todos los vértices están en el plano inclinado.
+        val s = LxSurface("Terreno natural", "", xyz, tri)
+        val r = Random(3)
+        repeat(2000) {
+            val y = 1 + r.nextDouble() * 980
+            val lo = 500 * y / 1000; val hi = 1000 - lo
+            val x = lo + (hi - lo) * (0.01 + 0.98 * r.nextDouble())
+            assertEquals(plano(x, y), LandQuery.surfaceZ(s, P(e0 + x, n0 + y))!!, 1e-6)
+        }
+        assertNull(LandQuery.surfaceZ(s, P(e0 + 10, n0 + 900)))
+    }
+
+    @Test(timeout = 10_000) fun tinConCoordenadasEnormes_noSeCuelgaNiLanza() {
+        // Un triángulo bueno en Bogotá y basura de un archivo dañado.
+        val xyz = doubleArrayOf(
+            e0, n0, 2560.0, e0 + 10, n0, 2561.0, e0 + 10, n0 + 10, 2563.0, // 0-2: el bueno
+            -1e308, -1e308, 0.0, 1e308, 1e308, 0.0, 1e308, -1e308, 0.0, // 3-5: el área no es número (infinito − infinito)
+            -1e154, -1e154, 0.0, -1e154 + 1e140, -1e154, 0.0, -1e154, -1e154 + 1e140, 0.0, // 6-8: lejos, con área
+            1e154, 1e154, 0.0, 1e154 + 1e140, 1e154, 0.0, 1e154, 1e154 + 1e140, 0.0, // 9-11: lejos al otro lado (ancho × alto se desborda)
+            Double.POSITIVE_INFINITY, n0, 0.0, e0, Double.NaN, 0.0, // 12-13: infinito y NaN
+        )
+        // El bueno va 9 veces (montados), para que la rejilla pida varias celdas.
+        val tri = IntArray(27) { it % 3 } + intArrayOf(3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 12, 0, 13, 2)
+        val tin = LandQuery.buildTin(xyz, tri)
+        // Quedan los 11 con área de verdad. La caja (±1e154) es finita aunque ancho × alto se desborde: la rejilla tiene varias celdas.
+        // Con el de área NaN adentro, o con √(ancho × alto), la celda saldría infinita y todo iría a una sola.
+        assertTrue("${tin.cells} celdas", tin.cells > 1)
+        assertTrue("${tin.refs} referencias", tin.refs in 11..4 * 11)
+        val s = LxSurface("rota", "", xyz, tri)
+        assertEquals(2561.2, LandQuery.surfaceZ(s, P(e0 + 8, n0 + 2))!!, 1e-9)
+        assertNull(LandQuery.surfaceZ(s, P(1e308, 1e308)))
+        assertNull(LandQuery.surfaceZ(s, P(-1e308, 0.0)))
+        assertNull(LandQuery.surfaceZ(s, P(Double.POSITIVE_INFINITY, n0)))
+        assertNull(LandQuery.surfaceZ(s, P(e0 + 8, Double.NaN)))
+        // Solo basura: ninguno queda, y no lanza.
+        val basura = LandQuery.buildTin(xyz, intArrayOf(3, 4, 5, 0, 1, 12, 0, 13, 2))
+        assertEquals(0, basura.refs)
+        assertNull(basura.z(e0 + 8, n0 + 2))
     }
 
     @Test fun tinDanado_noSeCierraYUsaLoBueno() {
@@ -299,5 +354,20 @@ class LandQueryTest {
         assertEquals(listOf("Superficie" to "Terreno natural"), hit.rows)
         assertNull(LandQuery.tap(d, P(e0 + 60, n0 + 47), 1.0) { false })
         assertNull(LandQuery.tap(d, P(e0 - 60, n0 + 47), 1.0) { true })
+    }
+
+    @Test fun toque_conSuperficiesMontadas_primeroLaDelTerreno() {
+        // La de diseño va primero en el archivo, pero el toque da la del terreno (la misma de «Dónde estás»).
+        val diseno = grid("Diseño final", 200, 100, 5.0) { _, _ -> 2555.0 }
+        val tn = grid("Terreno natural", 200, 100, 5.0, plano)
+        val d = data(emptyList(), listOf(diseno, tn))
+        val hit = LandQuery.tap(d, P(e0 + 60, n0 + 47), 1.0) { true }!!
+        assertEquals("Cota del terreno: 2.562,95 m", hit.title)
+        assertEquals(listOf("Superficie" to "Terreno natural"), hit.rows)
+        // Si la del terreno no se ve, la otra.
+        val curvasDiseno = LandLayers.contours(d, 0)
+        val otra = LandQuery.tap(d, P(e0 + 60, n0 + 47), 1.0) { it == curvasDiseno }!!
+        assertEquals("Cota del terreno: 2.555,00 m", otra.title)
+        assertEquals(listOf("Superficie" to "Diseño final"), otra.rows)
     }
 }
