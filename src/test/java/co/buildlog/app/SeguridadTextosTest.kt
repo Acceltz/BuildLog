@@ -21,7 +21,9 @@ class SeguridadTextosTest {
             "Este teléfono solo sube: no puede leer ni borrar el Dropbox del equipo. ", "quien lo tenga puede subir archivos a la carpeta",
             "solo se puede leer con el código del equipo y su número de cédula", "podrá subir a la carpeta del equipo)",
             // Revisión final de la 0.25.0: la app sí lee los nombres de las carpetas de proyecto (como dice la política).
-            "no lee ni borra nada del Dropbox")
+            "no lee ni borra nada del Dropbox",
+            // Teléfono virtual 0.25.0: la tarjeta del equipo conectado decía que no puede leer nada.
+            "no puede leer ni borrar el Dropbox del equipo")
         val files = listOf("ui/Tours.kt", "ui/TeamUi.kt", "About.kt", "ui/SettingsUi.kt").associateWith { src(it) }
         for ((f, text) in files) for (p in promesas) assertFalse("$f todavía dice «$p»", text.contains(p))
     }
@@ -35,6 +37,7 @@ class SeguridadTextosTest {
     @Test fun laAyudaDelEquipoDiceLoMismoQueLaPolitica() {
         assertTrue(policy("Equipo de Dropbox").contains("lee los nombres de las carpetas de proyecto"))
         assertTrue(src("ui/TeamUi.kt").contains("lee los nombres de las carpetas de proyecto: no cambia ni borra nada del Dropbox del equipo"))
+        assertTrue(src("ui/TeamUi.kt").contains("aparte de los nombres de las carpetas de proyecto, no lee ni cambia nada del Dropbox del equipo"))
     }
 
     @Test fun laCopiaConElEquipoAvisaYElCodigoSeCopiaComoSensible() {

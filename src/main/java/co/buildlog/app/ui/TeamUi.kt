@@ -327,7 +327,7 @@ private fun StatusCard(t: TeamConfig, last: Triple<Long, String, Boolean>) {
             }
             Text(buildAnnotatedString {
                 append("Este teléfono "); withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("solo sube") }
-                append(": no puede leer ni borrar el Dropbox del equipo desde aquí.")
+                append(": aparte de los nombres de las carpetas de proyecto, no lee ni cambia nada del Dropbox del equipo.")
             }, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp)).padding(10.dp),
                 style = MaterialTheme.typography.bodySmall)
             if (failed) Text(last.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
