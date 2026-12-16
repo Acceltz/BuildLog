@@ -492,8 +492,8 @@ object SketchHelp {
                 "se gira, escala, refleja y copia como uno solo; «Descomponer» lo vuelve líneas y textos.",
         ),
         "Planos y ajustes" to listOf(
-            "plan" to "DWG y DXF: en el inicio, «Archivos» muestra los planos ya abiertos y tus carpetas; un archivo que ya abriste se marca " +
-                "para no repetirlo. Los planos muy grandes se dibujan por partes al acercar.",
+            "plan" to "DWG, DXF y LandXML (.xml o .zip de Civil 3D): en el inicio, «Archivos» muestra los planos ya abiertos y tus carpetas; " +
+                "un archivo que ya abriste se marca para no repetirlo. Los planos muy grandes se dibujan por partes al acercar.",
             "gear" to "Ajustes (⚙): por partes, cada una en su página: sistema de coordenadas, vista, ayudas, imanes y cursor, bloques y 3D, " +
                 "norma de vías, exportar y tutorial.",
         ),
