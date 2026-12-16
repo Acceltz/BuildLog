@@ -138,7 +138,7 @@ fun MapScreen(vm: MainVm, reportId: Long = 0L) {
     var axes by remember { mutableStateOf<List<ProjectAxis.Axis>>(emptyList()) }
     LaunchedEffect(axisGid, groups.size) {
         axes = emptyList()
-        if (axisGid != 0L) axes = withContext(Dispatchers.IO) { runCatching { ProjectAxis.load(ctx, axisGid, groups) }.getOrDefault(emptyList()) }
+        if (axisGid != 0L) axes = withContext(Dispatchers.IO) { runCatching { ProjectAxis.load(ctx, axisGid, groups, land = false) }.getOrDefault(emptyList()) }
     }
     // Los colores del mapa salen del tema (claro u oscuro).
     val scheme = MaterialTheme.colorScheme

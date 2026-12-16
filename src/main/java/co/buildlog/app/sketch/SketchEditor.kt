@@ -243,10 +243,34 @@ fun SketchEditor(vm: MainVm, id: String) {
     var reportAsk by remember { mutableStateOf<ReportAsk?>(null) }
     val measure = remember(id) { MeasureUi(ed, ui) }
     val doubleTap = remember(id) { PlanMode.DoubleTap() }
+    // 0.25.0: en un plano LandXML, un toque (fuera de «Pantalla completa») dice qué se tocó: pozo, tubo, punto o la cota del terreno.
+    var tapHit by remember { mutableStateOf<co.buildlog.app.sketch.landxml.LandPick.Hit?>(null) }
+    fun tapInfo(w: P) {
+        val d = plan.drawing ?: return
+        val land = d.land ?: return
+        val b = ed.sk.base ?: return
+        val tol = tapTol(ed.dp, ed.view.ppm, b.fit.scale)
+        val vis = d.layers.associate { it.name to it.visible }
+        scope.launch {
+            val hit = withContext(Dispatchers.Default) {
+                runCatching {
+                    val p = b.fit.inverse(w)
+                    // Con recorte, lo de afuera no se ve: no se toca.
+                    val clip = b.clip?.let { c -> co.buildlog.app.sketch.dxfin.PlanCut.outline(c).let { o -> List(o.size / 2) { P(o[2 * it], o[2 * it + 1]) } } }
+                    if (clip != null && !Geom.inside(p, clip)) null
+                    else co.buildlog.app.sketch.landxml.LandQuery.tap(land, p, tol) { n -> vis[n]?.let { b.visible(n, it) } ?: false }
+                }.getOrNull()
+            }
+            if (hit != null) tapHit = hit
+        }
+    }
     SideEffect {
         ed.viewOnly = view
         measure.views = opts.views
-        ed.tapped = { if (fullScreen && doubleTap.tap(System.currentTimeMillis())) fullScreen = false }
+        ed.tapped = { w ->
+            if (fullScreen) { if (doubleTap.tap(System.currentTimeMillis())) fullScreen = false }
+            else tapInfo(w)
+        }
     }
     ui.measure = { t -> fullScreen = false; searching = false; measure.start(t) }
     LaunchedEffect(id) {
@@ -257,7 +281,8 @@ fun SketchEditor(vm: MainVm, id: String) {
     LaunchedEffect(ui.cat) { ui.cat?.let { SketchPrefs.setLastCat(ctx, it.name) } }
     LaunchedEffect(measure.open) { if (!measure.open) mName = "" }
 
-    // Los ejes del proyecto (planos emitidos), para «Tú · K12+352» y «Dónde queda» de un plano sobre el mapa sin ejes propios.
+    // Los ejes del proyecto (planos emitidos y, desde la 0.25.0, planos LandXML), para «Tú · K12+352» y «Dónde queda» de un plano
+    // sobre el mapa sin ejes propios.
     val ownAxis = remember(ed.sk) { ed.sk.els.any { it.kind == Kind.AXIS } }
     var projAxes by remember { mutableStateOf<List<ProjectAxis.Axis>>(emptyList()) }
     val needAxes = ed.sk.geo && !ownAxis && (view || measure.open)
@@ -267,14 +292,56 @@ fun SketchEditor(vm: MainVm, id: String) {
         projAxes = withContext(Dispatchers.IO) {
             runCatching {
                 val groups = Db.open(ctx).dao().allGroups()
-                SketchLinks.groupOf(s0, groups)?.let { ProjectAxis.load(ctx, it, groups) } ?: emptyList()
+                // Los ejes del plano LandXML abierto salen de lo ya leído (planAxes): su archivo no se vuelve a leer.
+                SketchLinks.groupOf(s0, groups)?.let { ProjectAxis.load(ctx, it, groups, skip = s0.base?.file) } ?: emptyList()
             }.getOrDefault(emptyList())
         }
     }
-    val meLabel = remember(me, ed.sk, projAxes, view) {
+    // 0.25.0: los ejes del plano LandXML abierto (pasados por su ubicación) van antes que los del proyecto.
+    val planLand = plan.drawing?.land
+    val planAxes = remember(planLand, ed.sk.base?.file, ed.sk.base?.fit, ed.sk.crs, ed.sk.geo, ed.sk.title, ed.sk.issued) {
+        planLand?.let { co.buildlog.app.sketch.landxml.LandAxes.of(ed.sk, it.alignments) } ?: emptyList()
+    }
+    // «Dónde estás» (0.25.0): la etiqueta «Tú · K0+338 · 3,2 m izq. · corte 1,20 m» y la hoja que abre. Se calcula fuera del hilo de
+    // la pantalla y solo cuando cambia la ubicación (o llegan los ejes o los datos de un plano).
+    var whereOpen by rememberSaveable(id) { mutableStateOf(false) }
+    var meAt by remember { mutableStateOf<MeWhere?>(null) }
+    // Los datos (ejes y superficies) del plano LandXML de un eje del proyecto que no es el abierto: se leen al abrir la hoja.
+    var otherLand by remember { mutableStateOf<Pair<String, co.buildlog.app.sketch.landxml.LandData>?>(null) }
+    LaunchedEffect(me, view, ed.sk.els, ed.sk.geo, ed.sk.crs, ed.sk.title, projAxes, planAxes, planLand, otherLand) {
         val m = me
-        if (!view || m == null || !ed.sk.geo) null
-        else Proj.forward(ed.sk.crs, m.latitude, m.longitude).let { en -> PlanMode.meLabel(PlanMode.station(ed.sk, P(en[0], en[1]), projAxes)?.first) }
+        if (!view || m == null || !ed.sk.geo) { meAt = null; return@LaunchedEffect }
+        val s = ed.sk; val pa = planAxes; val prj = projAxes; val own = planLand; val file = s.base?.file; val other = otherLand
+        meAt = withContext(Dispatchers.Default) {
+            runCatching {
+                val en = Proj.forward(s.crs, m.latitude, m.longitude)
+                MeWhere.of(s, P(en[0], en[1]), pa, prj) { a ->
+                    when {
+                        a.file == null -> null
+                        own != null && a.file == file -> own
+                        other?.first == a.file -> other.second
+                        else -> co.buildlog.app.sketch.landxml.LandAxes.fullCached(a.file)
+                    }
+                }
+            }.getOrNull()
+        }
+    }
+    val meLabel = meAt?.label
+    var whereBusy by remember { mutableStateOf(false) }
+    var whereError by remember { mutableStateOf<String?>(null) }
+    val whereFile = meAt?.on?.file?.takeIf { meAt?.partial == true }
+    LaunchedEffect(whereOpen, whereFile) {
+        whereError = null
+        val f = whereFile
+        if (!whereOpen || f == null || otherLand?.first == f) return@LaunchedEffect
+        whereBusy = true
+        try {
+            val r = withContext(Dispatchers.IO) { runCatching { co.buildlog.app.sketch.landxml.LandAxes.full(ctx, f) { !isActive } } }
+            r.onSuccess { otherLand = f to it }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                whereError = if (e is co.buildlog.app.sketch.dxfin.DxfError) e.message else "No se pudieron leer las cotas de ese plano."
+            }
+        } finally { whereBusy = false }
     }
 
     // «Buscar» (fuera del hilo de la pantalla; a lo sumo 100 resultados).
@@ -304,7 +371,7 @@ fun SketchEditor(vm: MainVm, id: String) {
     /** Lo que se escribe de la medida de ahora (título, nota y abscisa); nulo sin medida. */
     fun measureShot(): Measure.Shot? {
         val r = measure.res ?: return null
-        return Measure.shot(mName, measure.tool, r, ed.sk.crs, ed.sk.geo, PlanMode.station(ed.sk, r.at, projAxes), ed.sk.title)
+        return Measure.shot(mName, measure.tool, r, ed.sk.crs, ed.sk.geo, PlanMode.station(ed.sk, r.at, projAxes, planAxes), ed.sk.title)
     }
 
     /** «Al informe» de Medir: la imagen de la vista con la medida entra al informe como una foto más, con su texto. */
@@ -426,7 +493,7 @@ fun SketchEditor(vm: MainVm, id: String) {
     // «Dónde queda» de la medida de ahora (coordenada y abscisa).
     val mRes = measure.res
     val mWhere = remember(mRes, ed.sk.crs, ed.sk.geo) { mRes?.takeIf { it.values.isNotEmpty() }?.let { Measure.where(it.at, ed.sk.crs, ed.sk.geo, Measure.whereLabel(measure.tool)) } }
-    val mFront = remember(mRes, ed.sk, projAxes) { mRes?.let { r -> PlanMode.station(ed.sk, r.at, projAxes)?.let { Measure.front(it.first, it.second) } } }
+    val mFront = remember(mRes, ed.sk, projAxes, planAxes) { mRes?.let { r -> PlanMode.station(ed.sk, r.at, projAxes, planAxes)?.let { Measure.front(it.first, it.second) } } }
     val card: @Composable (String?, Modifier) -> Unit = { header, modifier ->
         MeasureCard(measure, mName, { mName = it }, mWhere, mFront, measureBusy, header,
             onClose = { closeMeasure() }, onCopy = { copyMeasure() }, onReport = { sendMeasure() }, modifier = modifier)
@@ -502,7 +569,7 @@ fun SketchEditor(vm: MainVm, id: String) {
                 }
                 if (ui.sitePhotos && ed.showMap) site?.let { SitePhotosLayer(ed, vm, it) }
                 // «Tú · K12+352» al lado del punto azul (solo en «solo ver»; sin eje, solo el punto).
-                if (view && !fullScreen) MeChip(ed, me, meLabel)
+                if (view && !fullScreen) MeChip(ed, me, meLabel, onClick = { whereOpen = true })
                 val credit = ed.showMap && opts.bg == SketchPrefs.Bg.MAP
                 if (view) {
                     // ---------- «Solo ver» (diseño p23): el plano a pantalla completa y las barras que flotan encima ----------
@@ -738,6 +805,10 @@ fun SketchEditor(vm: MainVm, id: String) {
     else if (plan.layers) PlanLayersSheet(ed, plan)
     if (plan.system) PlanSystemDialog(ed, plan, me, onPoints = { twoPoints() })
     if (plan.clipAsk) PlanClipDialog(plan) { shape -> startClip(ed, plan, shape, scope) { vm.message = it } }
+    // 0.25.0: «Dónde estás» y lo tocado en un plano LandXML.
+    if (whereOpen && view) WhereSheet(meAt, whereBusy, meAt?.plan ?: "", whereError) { whereOpen = false }
+    LaunchedEffect(view) { if (!view) { tapHit = null; whereOpen = false } }
+    tapHit?.takeIf { view }?.let { h -> TapSheet(h) { tapHit = null } }
 }
 
 /** Botón chico de la barra de arriba (dibujo de 22 dp). */
