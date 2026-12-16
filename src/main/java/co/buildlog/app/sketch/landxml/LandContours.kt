@@ -15,63 +15,87 @@ import kotlin.math.sqrt
 
 /**
  * Una superficie lista para sacarle curvas: solo los triángulos sanos (índices dentro, tres vértices distintos con coordenadas
- * de verdad) y, de cada lado de cada triángulo, el lado del triángulo vecino que lo comparte ([twin]). Nula si no queda ningún
- * triángulo sano.
+ * de verdad) y, con [twins], de cada lado de cada triángulo el lado del triángulo vecino que lo comparte ([twin]); sin él (los
+ * colores no lo necesitan) ocupa mucho menos. Nula si no queda ningún triángulo sano.
+ *
+ * Memoria (revisión de la tarea 3): con [twins], 20 bytes por triángulo que quedan y 12 más mientras se arma, más 5 por
+ * vértice; sin él, 4 por triángulo y 1 por vértice. Quien la arma compara antes el número de triángulos con su tope.
  */
 internal class LandTin private constructor(
-    private val xyz: DoubleArray,
-    private val tri: IntArray,
+    internal val xyz: DoubleArray,
+    internal val tri: IntArray,
     /** Los triángulos sanos (su número en [tri]). */
     val ok: IntArray,
     val zmin: Double, val zmax: Double,
     val xmin: Double, val ymin: Double, val xmax: Double, val ymax: Double,
+    twins: Boolean,
 ) {
     /** Lado `3·t + j` (del vértice j al j+1 del triángulo t) → el mismo lado en el triángulo vecino, o −1 si es borde. */
-    private val twin = IntArray(tri.size / 3 * 3) { -1 }
+    private val twin = if (twins) IntArray(tri.size / 3 * 3) { -1 } else IntArray(0)
     /** Marca de la cota en curso por triángulo (así no se borra el arreglo en cada cota). */
-    private val mark = IntArray(tri.size / 3)
+    private val mark = if (twins) IntArray(tri.size / 3) else IntArray(0)
     private var stamp = 0
 
     val triangles get() = ok.size
+    /** Tiene el mapa de lados compartidos (sirve para las curvas). */
+    val hasTwins = twins
 
-    init { buildTwins() }
+    init { if (twins) buildTwins() }
 
     private fun z(v: Int) = xyz[3 * v + 2]
+
+    /** El vértice mayor del lado [e] (`3·t + j`). */
+    private fun hi(e: Int): Int { val t = e / 3; val j = e - 3 * t; return max(tri[e], tri[3 * t + (j + 1) % 3]) }
 
     /**
      * Los vecinos por lado compartido, sin un mapa de objetos: los lados se agrupan por su vértice menor (como un índice de
      * libro), y en cada grupo se ordenan por el vértice mayor; dos seguidos iguales son el mismo lado. Un lado de tres o más
-     * triángulos (malla rota) junta solo los dos primeros.
+     * triángulos (malla rota) junta solo los dos primeros. Los grupos chicos se ordenan en su sitio; uno grande (un vértice
+     * con miles de triángulos, malla armada) con un arreglo aparte del tamaño del grupo.
      */
     private fun buildTwins() {
         val np = xyz.size / 3
+        // off[v] = dónde empieza el grupo del vértice v; después de llenar, dónde termina (el comienzo del siguiente).
         val off = IntArray(np + 1)
         for (t in ok) for (j in 0 until 3) {
             val a = tri[3 * t + j]; val b = tri[3 * t + (j + 1) % 3]
             off[min(a, b) + 1]++
         }
         for (v in 0 until np) off[v + 1] += off[v]
-        val pos = off.copyOf(np)
-        val buf = LongArray(ok.size * 3)
+        val buf = IntArray(ok.size * 3)
         for (t in ok) for (j in 0 until 3) {
             val a = tri[3 * t + j]; val b = tri[3 * t + (j + 1) % 3]
-            buf[pos[min(a, b)]++] = (max(a, b).toLong() shl 32) or (3L * t + j)
+            buf[off[min(a, b)]++] = 3 * t + j
         }
+        var s = 0
         for (v in 0 until np) {
-            val s = off[v]; val e = off[v + 1]
-            if (e - s < 2) continue
-            java.util.Arrays.sort(buf, s, e)
-            var k = s
-            while (k + 1 < e) {
-                if (buf[k] ushr 32 == buf[k + 1] ushr 32) {
-                    val e1 = (buf[k] and 0xFFFFFFFFL).toInt(); val e2 = (buf[k + 1] and 0xFFFFFFFFL).toInt()
-                    twin[e1] = e2; twin[e2] = e1
-                    // Los demás triángulos del mismo lado (malla rota) quedan como borde.
-                    val hi = buf[k] ushr 32
-                    k += 2
-                    while (k < e && buf[k] ushr 32 == hi) k++
-                } else k++
+            val e = off[v]
+            if (e - s >= 2) {
+                if (e - s <= 16) {
+                    for (k in s + 1 until e) {
+                        val x = buf[k]; val h = hi(x)
+                        var q = k - 1
+                        while (q >= s && hi(buf[q]) > h) { buf[q + 1] = buf[q]; q-- }
+                        buf[q + 1] = x
+                    }
+                } else {
+                    val tmp = LongArray(e - s) { (hi(buf[s + it]).toLong() shl 32) or buf[s + it].toLong() }
+                    tmp.sort()
+                    for (k in tmp.indices) buf[s + k] = (tmp[k] and 0xFFFFFFFFL).toInt()
+                }
+                var k = s
+                while (k + 1 < e) {
+                    val h = hi(buf[k])
+                    if (h == hi(buf[k + 1])) {
+                        val e1 = buf[k]; val e2 = buf[k + 1]
+                        twin[e1] = e2; twin[e2] = e1
+                        // Los demás triángulos del mismo lado (malla rota) quedan como borde.
+                        k += 2
+                        while (k < e && hi(buf[k]) == h) k++
+                    } else k++
+                }
             }
+            s = e
         }
     }
 
@@ -83,6 +107,7 @@ internal class LandTin private constructor(
      * dos lados cortados, y una curva que pasa por un vértice no sale dos veces.
      */
     fun contours(level: Double, tol: Double, buf: DArr, out: (DArr) -> Boolean) {
+        check(hasTwins) { "Sin el mapa de lados no hay curvas" }
         stamp++
         // Primero las abiertas, desde un lado de borde (así salen enteras de punta a punta); luego las cerradas.
         for (pass in 0 until 2) for (t in ok) {
@@ -195,17 +220,6 @@ internal class LandTin private constructor(
     }
 
     /**
-     * Los triángulos sanos uno por uno, para los colores: a [out] sus tres vértices (x, y) y su cota media. [out] devuelve falso
-     * para parar.
-     */
-    fun eachTriangle(out: (x0: Double, y0: Double, x1: Double, y1: Double, x2: Double, y2: Double, z: Double) -> Boolean) {
-        for (t in ok) {
-            val a = tri[3 * t]; val b = tri[3 * t + 1]; val c = tri[3 * t + 2]
-            if (!out(xyz[3 * a], xyz[3 * a + 1], xyz[3 * b], xyz[3 * b + 1], xyz[3 * c], xyz[3 * c + 1], (z(a) + z(b) + z(c)) / 3)) return
-        }
-    }
-
-    /**
      * Una rejilla de [nx] × [ny] celdas de [cell] m desde ([xmin], [ymin]): de cada celda cuyo centro cae en un triángulo, la cota
      * en ese centro (NaN las demás). A lo sumo [maxVisits] revisiones de celdas (una malla armada con triángulos enormes montados
      * no congela: lo demás queda sin color).
@@ -248,7 +262,8 @@ internal class LandTin private constructor(
         /** Cotas más grandes que esto (m) también. */
         const val MAX_Z = 1e6
 
-        fun of(s: LxSurface): LandTin? {
+        /** La superficie [s] lista (con el mapa de lados si [twins]); nula si no tiene ningún triángulo sano. */
+        fun of(s: LxSurface, twins: Boolean = true): LandTin? {
             val xyz = s.xyz; val tri = s.tri
             val np = xyz.size / 3; val nt = tri.size / 3
             if (np < 3 || nt < 1) return null
@@ -273,7 +288,7 @@ internal class LandTin private constructor(
                 }
             }
             if (n == 0) return null
-            return LandTin(xyz, tri, ok.copyOf(n), z0, z1, x0, y0, x1, y1)
+            return LandTin(xyz, tri, if (n == nt) ok else ok.copyOf(n), z0, z1, x0, y0, x1, y1, twins)
         }
     }
 }

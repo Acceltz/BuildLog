@@ -148,6 +148,98 @@ class LandDrawingTest {
         assertEquals(listOf("Eje 2", "K1+012,35", "K1+062,35"), d2.textsOn(LandLayers.STATIONS).map { it.s })
     }
 
+    @Test fun eje_conEcuacionYAbscisaInicialDistintaDeCero() {
+        // Empieza en la interna 1.000; en la 1.120 la abscisa salta a 1.200.
+        val d = LandDrawing.build(data(alignments = listOf(axis("Eje 3", 250.0, listOf(StaEq(1120.0, 1200.0, 1120.0)), start = 1000.0))))
+        sane(d)
+        val t = d.textsOn(LandLayers.STATIONS)
+        assertEquals(listOf("Eje 3", "K1+000", "K1+120 = K1+200", "K1+330", "K1+100", "K1+300"), t.map { it.s })
+        assertEquals(e0 + 120, t.first { it.s.startsWith("K1+120") }.x, 1e-9)
+        assertEquals(e0 + 220, t.first { it.s == "K1+300" }.x, 1e-9)
+        assertEquals(5 + 6 + 3, d.polys(LandLayers.STATIONS).size)
+        // Una ecuación antes del comienzo también vale: la interna 1.000 se muestra como 2.000 + 500.
+        val d2 = LandDrawing.build(data(alignments = listOf(axis("Eje 4", 50.0, listOf(StaEq(500.0, 2000.0, 500.0)), start = 1000.0))))
+        assertEquals(listOf("Eje 4", "K2+500", "K2+550"), d2.textsOn(LandLayers.STATIONS).map { it.s })
+    }
+
+    @Test fun dosSuperficies_lasMaestrasDeLasDosAntesQueLasDemasCurvas() {
+        val a = grid(101, 2.0, "Terreno natural") { dx, dy -> 2575.0 + 20 * sin(dx / 40) * cos(dy / 30) }
+        val b = grid(101, 2.0, "Rasante") { dx, dy -> 2565.0 + 15 * cos(dx / 35) * sin(dy / 45) }
+        val src = data(surfaces = listOf(a, b))
+        val ca = LandLayers.contours(src, 0); val cb = LandLayers.contours(src, 1)
+        fun DxfDrawing.masters(name: String) = polys(name).filter { LineStyle.lw(lines.style(it)) > LineStyle.LW_DEFAULT }
+        val all = LandDrawing.build(src)
+        assertNull(all.info.limit)
+        val mA = all.masters(ca); val mB = all.masters(cb)
+        val mVerts = (mA + mB).sumOf { all.lines.size(it) }
+        assertTrue(all.polys(ca).sumOf { all.lines.size(it) } - mA.sumOf { all.lines.size(it) } > 500)
+        // Caben las maestras de las dos y casi nada más: antes, las demás curvas de la primera dejaban sin maestras a la segunda.
+        val lim = DxfLimits(maxVertices = mVerts + 50)
+        val d = LandDrawing.build(src, lim)
+        sane(d, lim)
+        assertEquals(mA.size, d.masters(ca).size)
+        assertEquals(mB.size, d.masters(cb).size)
+        assertTrue(d.polys(ca).size < all.polys(ca).size)
+        assertEquals("La superficie «Terreno natural» es muy grande para este teléfono: se ven solo las curvas de nivel de cada 5 m.", d.info.limit)
+        assertTrue(d.info.warnings.any { it.startsWith("La superficie «Rasante» es muy grande para este teléfono: se ven solo las curvas de nivel de cada") })
+        assertTrue(d.info.warnings.any { it == "La superficie «Rasante» es muy grande para este teléfono: no se dibujaron sus colores por cota." })
+    }
+
+    /** Los bytes que ha reservado este hilo (−1 si la máquina no lo sabe): por reflexión, porque las pruebas compilan con android.jar. */
+    private fun allocated(): Long = try {
+        val mx = Class.forName("java.lang.management.ManagementFactory").getMethod("getThreadMXBean").invoke(null)
+        val api = Class.forName("com.sun.management.ThreadMXBean")
+        if (!api.isInstance(mx)) -1L
+        else api.getMethod("getThreadAllocatedBytes", Long::class.javaPrimitiveType).invoke(mx, Thread.currentThread().id) as Long
+    } catch (e: Exception) { -1L }
+
+    @Test fun superficieSobreElTope_seSaltaConSuAviso_sinReservarMemoria() {
+        val lim = DxfLimits(maxVertices = 600_000)
+        val n = LandDrawing.maxTriangles(lim) + 1
+        assertEquals(600_001, n)
+        // Triángulos sanos (todos el mismo): sin el tope, su mapa de lados pediría unos 20 MB.
+        val tri = IntArray(3 * n) { it % 3 }
+        val big = LxSurface("Terreno grande", "", doubleArrayOf(e0, n0, 2550.0, e0 + 10, n0, 2551.0, e0, n0 + 10, 2552.0), tri)
+        val small = grid(11, 10.0) { dx, _ -> 2550.3 + 0.19 * dx }
+        val src = data(surfaces = listOf(big, small))
+        val before = allocated()
+        val seen = ArrayList<Int>()
+        val d = LandDrawing.build(src, lim) { i, _ -> seen += i }
+        val bytes = allocated()
+        // La grande no se arma en ninguna pasada, y en todo el dibujo se reserva poco (si la máquina lo sabe medir).
+        assertTrue(seen.isNotEmpty() && seen.all { it == 1 })
+        if (before >= 0 && bytes >= 0) assertTrue("reservó ${bytes - before} bytes", bytes - before < 16L shl 20)
+        sane(d, lim)
+        assertEquals(-1, d.layer(LandLayers.contours(src, 0)))
+        assertEquals(-1, d.layer(LandLayers.colors(src, 0)))
+        assertTrue(d.polys(LandLayers.contours(src, 1)).isNotEmpty())
+        assertEquals("La superficie «Terreno grande» es muy grande para este teléfono (${PlanMissing.fmt(n)} triángulos): no se dibujaron " +
+            "sus curvas de nivel ni sus colores por cota.", d.info.limit)
+    }
+
+    @Test fun sinMemoriaEnUnaSuperficie_seQuitaEntera_yLoDemasSigue() {
+        val a = grid(11, 10.0, "Terreno natural") { dx, _ -> 2550.3 + 0.19 * dx }
+        val b = grid(11, 10.0, "Rasante") { _, dy -> 2560.0 + 0.1 * dy }
+        val src = data(surfaces = listOf(a, b), alignments = listOf(axis("Eje 1", 100.0)))
+        // Se acaba la memoria con los colores de la primera, cuando sus curvas ya estaban dibujadas: se quitan también.
+        val d = LandDrawing.build(src, DxfLimits()) { i, phase -> if (i == 0 && phase == 2) throw OutOfMemoryError("prueba") }
+        sane(d)
+        assertEquals(-1, d.layer(LandLayers.contours(src, 0)))
+        assertEquals(-1, d.layer(LandLayers.colors(src, 0)))
+        assertTrue(d.texts.none { it.s == "2552,5" }) // ni las cotas de sus maestras
+        assertTrue(d.polys(LandLayers.contours(src, 1)).isNotEmpty())
+        assertEquals(200, d.polys(LandLayers.colors(src, 1)).size)
+        assertEquals(1, d.polys(LandLayers.AXES).size)
+        assertEquals(200 + d.polys(LandLayers.contours(src, 1)).size + 1 + d.polys(LandLayers.STATIONS).size, d.lines.count)
+        assertEquals("La superficie «Terreno natural» no cupo en la memoria del teléfono: no se dibujaron sus curvas de nivel ni sus " +
+            "colores por cota.", d.info.limit)
+        // Si se acaba en la primera pasada, igual.
+        val d2 = LandDrawing.build(src, DxfLimits()) { i, phase -> if (i == 1 && phase == 0) throw OutOfMemoryError("prueba") }
+        sane(d2)
+        assertEquals(-1, d2.layer(LandLayers.contours(src, 1)))
+        assertEquals(200, d2.polys(LandLayers.colors(src, 0)).size)
+    }
+
     @Test fun curvasDeUnPlanoInclinado_numeroYCotasExactas_unaPolilineaPorCota() {
         // Cota de 2.550,3 a 2.569,3 de oeste a este: intervalo 0,5 m, 38 curvas rectas de norte a sur.
         val surf = grid(11, 10.0) { dx, _ -> 2550.3 + 0.19 * dx }
@@ -372,21 +464,24 @@ class LandDrawingTest {
     }
 
     @Test fun loQueElLandXmlNoMuestra_conNombresSinJerga() {
-        val d = LandDrawing.build(data(alignments = listOf(axis("Eje 1", 100.0)), notShown = mapOf("Corredores" to 2, "GradeModel" to 1, "FooBar" to 3),
+        val shown = mapOf("Corredores" to 2, "GradeModel" to 1, "FooBar" to 3, "Alignments" to 4)
+        val d = LandDrawing.build(data(alignments = listOf(axis("Eje 1", 100.0)), notShown = shown,
             warnings = listOf("Se saltaron 2 partes dañadas del archivo.")))
-        assertEquals(mapOf("Corredores" to 2, "GradeModel" to 1, "FooBar" to 3), d.info.skipped)
+        assertEquals(shown, d.info.skipped)
         assertEquals("Se saltaron 2 partes dañadas del archivo.", d.info.warnings.first())
         val m = PlanMissing.of(d.info)
         assertEquals(listOf("Otros datos del archivo", "Corredores", "Explanaciones").sorted(), m.items.map { it.name }.sorted())
         assertEquals(2, m.item("Corredores")!!.count)
         assertNotNull(m.item("Corredores")!!.note)
         assertEquals(1, m.item("Explanaciones")!!.count)
-        assertEquals(3, m.item("Otros datos del archivo")!!.count)
+        // «Alignments» (un nombre del archivo, en inglés) no sale tal cual: va con lo demás.
+        assertNull(m.item("Alignments"))
+        assertEquals(7, m.item("Otros datos del archivo")!!.count)
         assertEquals("Otros datos del archivo", m.items.last().name)
-        assertEquals(6, m.total)
+        assertEquals(10, m.total)
         val t = PlanMissing.request(m, "/storage/emulated/0/Download/via-prueba.xml", pdfSheets = true)
         assertTrue(t.contains("«via-prueba.xml»"))
-        assertTrue(t.contains("- No se ven: corredores (2), explanaciones (1), otros datos del archivo (3)."))
+        assertTrue(t.contains("- No se ven: corredores (2), explanaciones (1), otros datos del archivo (7)."))
         assertTrue(t.contains("exporten al LandXML la superficie de los corredores"))
         assertFalse(t.contains("PDF de las hojas"))
         // Sin nada que falte, sin aviso.

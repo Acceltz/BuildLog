@@ -20,6 +20,7 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -35,7 +36,7 @@ import kotlin.math.sin
  */
 object LandDrawing {
     /** La versión que va en [DxfInfo.version] de un plano de LandXML (la usa «Lo que el plano no muestra»). */
-    const val VERSION = "LandXML"
+    const val VERSION = PlanMissing.LANDXML
 
     // Colores del dibujo (RGB del plano, no del tema de la app).
     private const val C_AXES = 0xFF0000
@@ -100,7 +101,13 @@ object LandDrawing {
     private val WHAT = arrayOf("eje" to "ejes", "marca de abscisa" to "marcas de abscisa", "tubo" to "tubos", "pozo" to "pozos",
         "punto" to "puntos", "parcela" to "parcelas", "línea de rasgo" to "líneas de rasgo", "texto" to "textos")
 
-    fun build(data: LandData, limits: DxfLimits = DxfLimits()): DxfDrawing {
+    fun build(data: LandData, limits: DxfLimits = DxfLimits()): DxfDrawing = build(data, limits, null)
+
+    /**
+     * Lo mismo; [hook] es solo para las pruebas: se llama antes de cada superficie en cada pasada (0 maestras, 1 las demás
+     * curvas, 2 colores) y puede tirar un [OutOfMemoryError] de mentira.
+     */
+    internal fun build(data: LandData, limits: DxfLimits, hook: ((surface: Int, phase: Int) -> Unit)?): DxfDrawing {
         val t0 = System.nanoTime()
         val names = ArrayList<String>(); val colors = ArrayList<Int>(); val offs = ArrayList<Boolean>()
         fun layer(n: String, rgb: Int, off: Boolean = false): Int { names += n; colors += rgb; offs += off; return names.size - 1 }
@@ -125,19 +132,65 @@ object LandDrawing {
         structs(data, o, lStructs)
         points(data, o, lPoints)
         lines(data, o, lParcels, lLines)
-        // Las superficies: curvas y luego colores.
+
+        // Las superficies (revisión de la tarea 3), de a una en memoria y con el orden de los topes entre todas: primero las
+        // maestras de todas, luego las demás curvas de todas y al final los colores. Con varias superficies, cada pasada vuelve
+        // a armar la de turno en vez de guardarlas todas a la vez.
+        val sf = Array(nS) { Surf(LandLayers.surface(data, it)) }
+        val maxTri = maxTriangles(limits)
+        for (i in 0 until nS) {
+            val s = data.surfaces[i]
+            // Antes de reservar nada: una superficie de más triángulos (o vértices) que el tope no se arma.
+            if (s.nTri > maxTri || s.nPts > maxTri) {
+                sf[i].skip = true
+                o.leftOut += s.nTri
+                sf[i].lost += "La superficie «${sf[i].name}» es muy grande para este teléfono (${PlanMissing.fmt(s.nTri)} triángulos): " +
+                    "no se dibujaron sus curvas de nivel ni sus colores por cota."
+            }
+        }
+        var cur: LandTin? = null; var curI = -1
+        var full = false
+        for (phase in 0 until 3) for (i in 0 until nS) {
+            val st = sf[i]
+            if (st.skip || st.failed) continue
+            try {
+                hook?.invoke(i, phase)
+                // Ya no caben curvas: las de esta superficie quedan por fuera sin armarla.
+                if (phase < 2 && full) { st.notDrawn(phase == 0); continue }
+                val twins = phase < 2
+                val have = cur
+                val tin = if (curI == i && have != null && (have.hasTwins || !twins)) have else {
+                    cur = null; curI = -1 // la anterior se suelta antes de armar la siguiente
+                    LandTin.of(data.surfaces[i], twins).also { cur = it; curI = i }
+                }
+                if (tin == null) { st.skip = true; continue } // ningún triángulo sano
+                if (phase < 2) full = contourPass(st, tin, phase == 0, o, lCurves[i])
+                else colorsOf(st, tin, o, lColors[i])
+            } catch (e: OutOfMemoryError) {
+                // Último recurso: esa superficie (sus curvas y sus colores) se quita; lo demás sigue.
+                cur = null; curI = -1
+                st.failed = true
+            }
+        }
+        cur = null
         val msgs = ArrayList<String>()
         var curves = 0
-        val tins = arrayOfNulls<LandTin>(nS)
-        for (i in 0 until nS) {
-            val tin = LandTin.of(data.surfaces[i]) ?: continue
-            tins[i] = tin
-            curves += contours(LandLayers.surface(data, i), tin, o, lCurves[i])
-        }
-        for (i in 0 until nS) {
-            val tin = tins[i] ?: continue
-            colorsOf(LandLayers.surface(data, i), tin, o, lColors[i], msgs)
-            tins[i] = null
+        for ((i, st) in sf.withIndex()) {
+            if (st.failed) {
+                o.per[lCurves[i]] = 0; o.per[lColors[i]] = 0
+                o.lost += "La superficie «${st.name}» no cupo en la memoria del teléfono: no se dibujaron sus curvas de nivel ni sus colores por cota."
+                continue
+            }
+            o.lost += st.lost
+            if (st.left) {
+                o.leftOut += st.levelsLeft
+                o.lost += if (st.mastersOk && !st.step.isNaN()) "La superficie «${st.name}» es muy grande para este teléfono: se ven solo las curvas de " +
+                    "nivel de cada ${LandContours.label(st.step * LandContours.MASTER_EVERY, st.step)} m."
+                else "La superficie «${st.name}» es muy grande para este teléfono: no se dibujaron todas sus curvas de nivel."
+            }
+            st.colorLost?.let { o.lost += it }
+            msgs += st.notes
+            curves += st.curves
         }
 
         // Los avisos de los topes: lo de la obra que no cupo, primero. El primero de lo que quedó por fuera va en [DxfInfo.limit]
@@ -149,16 +202,15 @@ object LandDrawing {
         val limitMsg = lost.firstOrNull()
         val warnings = data.warnings + lost.drop(1) + msgs
 
-        // Solo las capas que tienen algo.
+        // Solo las capas que tienen algo (las de una superficie que no cupo en la memoria se sacan del todo).
         val map = IntArray(names.size) { -1 }
         val layers = ArrayList<DxfLayer>()
         for (i in names.indices) if (o.per[i] > 0) {
             map[i] = layers.size
             layers += DxfLayer(names[i], colors[i], offs[i], false).also { it.count = o.per[i] }
         }
-        for (k in 0 until o.lay.n) o.lay.a[k] = map[o.lay.a[k]]
-        for (k in 0 until o.play.n) o.play.a[k] = map[o.play.a[k]]
-        val texts = o.texts.map { DxfText(it.x, it.y, it.h, it.rot, it.s, map[it.layer], it.rgb, it.ha, it.va) }
+        o.compact(map)
+        val texts = o.texts.filter { map[it.layer] >= 0 }.map { DxfText(it.x, it.y, it.h, it.rot, it.s, map[it.layer], it.rgb, it.ha, it.va) }
         o.start.add(o.xy.n / 2)
         val polys = Polys(o.xy.a, o.start.a, o.lay.a, o.rgb.a, o.lay.n, o.sty.a)
         val pts = Pts(o.pxy.a, o.play.a, o.prgb.a, o.play.n)
@@ -179,6 +231,36 @@ object LandDrawing {
         val info = DxfInfo(VERSION, "UTF-8", 6, null, null, counts, data.notShown.filterValues { it > 0 }, 0, 0, o.leftOut, limitMsg,
             data.truncated, warnings, readMs = (System.nanoTime() - t0) / 1_000_000)
         return DxfDrawing(layers, polys, pts, texts, info, LandGeo.of(data.epsg), land = data)
+    }
+
+    /**
+     * Tope de triángulos (y de vértices) de una superficie, del mismo orden que el de vértices del plano: más que eso no se arma
+     * (sus curvas piden unos 32 bytes por triángulo mientras se arman). Es un tope de memoria, no de dibujo: con topes de dibujo
+     * más chicos que los de fábrica (las pruebas) no baja de [MIN_TRI_CEILING], unos 16 MB.
+     */
+    internal fun maxTriangles(limits: DxfLimits) = max(limits.maxVertices, MIN_TRI_CEILING)
+    internal const val MIN_TRI_CEILING = 500_000
+
+    /** Cómo va cada superficie en las pasadas de [build]. */
+    private class Surf(val name: String) {
+        /** No se arma: pasa del tope o no tiene triángulos sanos. */
+        var skip = false
+        /** No cupo en la memoria: se quita entera. */
+        var failed = false
+        /** El intervalo de sus curvas (NaN hasta armarla). */
+        var step = Double.NaN
+        var mastersOk = true
+        /** Quedaron curvas por fuera ([levelsLeft] cotas, o más si no se alcanzó a armar). */
+        var left = false
+        var levelsLeft = 0
+        var curves = 0
+        val lost = ArrayList<String>()
+        var colorLost: String? = null
+        val notes = ArrayList<String>()
+
+        fun leftLevel(master: Boolean) { left = true; levelsLeft++; if (master) mastersOk = false }
+        /** Las curvas de una pasada (las maestras con [masters]) no se alcanzaron a buscar. */
+        fun notDrawn(masters: Boolean) { left = true; levelsLeft++; if (masters) mastersOk = false }
     }
 
     /** El radio con que se dibuja (y se toca) un pozo: la mitad de su ancho, o de [STRUCT_SIZE] si no lo trae o es raro. */
@@ -369,33 +451,28 @@ object LandDrawing {
     }
 
     /**
-     * Las curvas de nivel de una superficie en la capa [l]: con el intervalo automático, primero las maestras (cada quinta, más
-     * gruesas y con su cota) y luego las demás, hasta donde quepan. Devuelve cuántas polilíneas salieron.
+     * Las curvas de nivel de una pasada de una superficie en la capa [l], con el intervalo automático: las maestras ([masters]:
+     * cada quinta, más gruesas y con su cota) o las demás, hasta donde quepan. Verdadero si una ya no cupo (no se buscan más
+     * curvas en ninguna superficie).
      */
-    private fun contours(name: String, tin: LandTin, o: Out, l: Int): Int {
-        val step = LandContours.interval(tin.zmin, tin.zmax)
-        val ks = LandContours.ks(tin.zmin, tin.zmax, step)
+    private fun contourPass(st: Surf, tin: LandTin, masters: Boolean, o: Out, l: Int): Boolean {
+        if (st.step.isNaN()) st.step = LandContours.interval(tin.zmin, tin.zmax)
+        val step = st.step
         val buf = DArr(4096)
-        var full = false; var mastersOk = true; var out = 0; var levelsLeft = 0
-        for (pass in 0 until 2) for (k in ks) {
+        var full = false
+        for (k in LandContours.ks(tin.zmin, tin.zmax, step)) {
             val master = Math.floorMod(k, LandContours.MASTER_EVERY) == 0L
-            if (master != (pass == 0)) continue
-            if (full) { levelsLeft++; if (master) mastersOk = false; continue }
+            if (master != masters) continue
+            if (full) { st.leftLevel(master); continue }
             val z = LandContours.level(k, step)
             val label = LandContours.label(z, step)
             tin.contours(z, CONTOUR_TOL, buf) { b ->
                 if (!o.line(b.a, 0, b.n / 2, l, C_CONTOURS, if (master) THICK else THIN)) { full = true; false }
-                else { out++; if (master) contourLabels(b, label, o, l); true }
+                else { st.curves++; if (master) contourLabels(b, label, o, l); true }
             }
-            if (full) { levelsLeft++; if (master) mastersOk = false }
+            if (full) st.leftLevel(master)
         }
-        if (full) {
-            o.leftOut += levelsLeft
-            o.lost += if (mastersOk) "La superficie «$name» es muy grande para este teléfono: se ven solo las curvas de nivel de cada " +
-                "${LandContours.label(step * LandContours.MASTER_EVERY, step)} m."
-            else "La superficie «$name» es muy grande para este teléfono: no se dibujaron todas sus curvas de nivel."
-        }
-        return out
+        return full
     }
 
     /** Los rótulos de cota de una curva maestra (la polilínea en [b]), en la dirección de la curva y sin quedar de cabeza. */
@@ -425,20 +502,30 @@ object LandDrawing {
      * media; si son más de los que caben ([MAX_COLOR_FILLS] o lo que quede de los topes), una rejilla de cuadros con la cota de
      * su centro (solo los que caen en la superficie), los vecinos del mismo color de una fila juntos, y un aviso.
      */
-    private fun colorsOf(name: String, tin: LandTin, o: Out, l: Int, msgs: MutableList<String>) {
+    private fun colorsOf(st: Surf, tin: LandTin, o: Out, l: Int) {
         val room = min(MAX_COLOR_FILLS.toLong(), min(o.entRoom, o.vertRoom / 5)).toInt()
         // Con muy poco lugar, una rejilla de unos pocos cuadros no le sirve a nadie: mejor sin colores y con el aviso.
         if (room <= 0 || (tin.triangles > room && room < MIN_COLOR_CELLS)) {
             o.leftOut += tin.triangles
-            o.lost += "La superficie «$name» es muy grande para este teléfono: no se dibujaron sus colores por cota."
+            st.colorLost = "La superficie «${st.name}» es muy grande para este teléfono: no se dibujaron sus colores por cota."
             return
         }
         val z0 = tin.zmin; val z1 = tin.zmax
         val r = DoubleArray(10)
+        // Si algo no cabe (no debería: [room] sale de lo que queda), se dice.
+        fun short(n: Int) {
+            o.leftOut += n
+            st.colorLost = "La superficie «${st.name}» es muy grande para este teléfono: no se dibujaron todos sus colores por cota."
+        }
         if (tin.triangles <= room) {
-            tin.eachTriangle { x0, y0, x1, y1, x2, y2, z ->
-                r[0] = x0; r[1] = y0; r[2] = x1; r[3] = y1; r[4] = x2; r[5] = y2; r[6] = x0; r[7] = y0
-                o.line(r, 0, 4, l, LandContours.color(z, z0, z1), FILLED)
+            val ok = tin.ok; val tri = tin.tri; val xyz = tin.xyz
+            for (q in ok.indices) {
+                val t = ok[q]
+                val a = tri[3 * t]; val b = tri[3 * t + 1]; val c = tri[3 * t + 2]
+                r[0] = xyz[3 * a]; r[1] = xyz[3 * a + 1]; r[2] = xyz[3 * b]; r[3] = xyz[3 * b + 1]; r[4] = xyz[3 * c]; r[5] = xyz[3 * c + 1]
+                r[6] = r[0]; r[7] = r[1]
+                val z = (xyz[3 * a + 2] + xyz[3 * b + 2] + xyz[3 * c + 2]) / 3
+                if (!o.line(r, 0, 4, l, LandContours.color(z, z0, z1), FILLED)) { short(ok.size - q); return }
             }
             return
         }
@@ -457,11 +544,11 @@ object LandDrawing {
                 val xa = tin.xmin + i * cell; val xb = tin.xmin + j * cell
                 val ya = tin.ymin + k * cell; val yb = ya + cell
                 r[0] = xa; r[1] = ya; r[2] = xb; r[3] = ya; r[4] = xb; r[5] = yb; r[6] = xa; r[7] = yb; r[8] = xa; r[9] = ya
-                if (!o.line(r, 0, 5, l, c, FILLED)) return
+                if (!o.line(r, 0, 5, l, c, FILLED)) { short(1); return }
                 i = j
             }
         }
-        msgs += "La superficie «$name» tiene muchos triángulos: sus colores por cota se dibujan en cuadros de ${Geom.num(cell, 1)} m."
+        st.notes += "La superficie «${st.name}» tiene muchos triángulos: sus colores por cota se dibujan en cuadros de ${Geom.num(cell, 1)} m."
     }
 
     /** Lo que va saliendo, en arreglos que crecen, con los topes: cada cosa se agrega solo si cabe. */
@@ -485,13 +572,18 @@ object LandDrawing {
 
         fun miss(what: Int, n: Int = 1) { left[what] += n; leftOut += n }
 
-        /** La polilínea de [n] vértices de [src] desde el número [from] (x, y, x, y…). Falso si no cabe. */
+        /**
+         * La polilínea de [n] vértices de [src] desde el número [from] (x, y, x, y…). Falso si no cabe. Primero se hace lugar en
+         * todos los arreglos y después se escribe: si la memoria se acaba, no queda nada a medias.
+         */
         fun line(src: DoubleArray, from: Int, n: Int, l: Int, c: Int, st: Int): Boolean {
             if (n < 2) return true
             if (!fits(n)) return false
-            start.add(xy.n / 2)
-            for (k in 0 until 2 * n) xy.add(src[from + k])
-            lay.add(l); rgb.add(c); sty.add(st); per[l]++
+            xy.room(2 * n); start.room(2); lay.room(1); rgb.room(1); sty.room(1)
+            start.a[start.n++] = xy.n / 2
+            System.arraycopy(src, from, xy.a, xy.n, 2 * n); xy.n += 2 * n
+            lay.a[lay.n++] = l; rgb.a[rgb.n++] = c; sty.a[sty.n++] = st
+            per[l]++
             return true
         }
 
@@ -503,7 +595,9 @@ object LandDrawing {
 
         fun point(x: Double, y: Double, l: Int, c: Int): Boolean {
             if (!fits(1)) return false
-            pxy.add(x); pxy.add(y); play.add(l); prgb.add(c); per[l]++
+            pxy.room(2); play.room(1); prgb.room(1)
+            pxy.a[pxy.n++] = x; pxy.a[pxy.n++] = y; play.a[play.n++] = l; prgb.a[prgb.n++] = c
+            per[l]++
             return true
         }
 
@@ -516,8 +610,36 @@ object LandDrawing {
             per[l]++
             return true
         }
+
+        /**
+         * Las capas pasan a su número final ([map]); las polilíneas y los puntos de las capas que no quedan (−1: una superficie que
+         * no cupo en la memoria) se sacan, corriendo lo demás en el mismo arreglo.
+         */
+        fun compact(map: IntArray) {
+            var w = 0; var wv = 0
+            for (k in 0 until lay.n) {
+                val m = map[lay.a[k]]
+                val s = start.a[k]; val e = if (k + 1 < lay.n) start.a[k + 1] else xy.n / 2
+                if (m < 0) continue
+                if (wv != s) System.arraycopy(xy.a, 2 * s, xy.a, 2 * wv, 2 * (e - s))
+                start.a[w] = wv; lay.a[w] = m; rgb.a[w] = rgb.a[k]; sty.a[w] = sty.a[k]
+                wv += e - s; w++
+            }
+            lay.n = w; start.n = w; rgb.n = w; sty.n = w; xy.n = 2 * wv
+            var p = 0
+            for (k in 0 until play.n) {
+                val m = map[play.a[k]]
+                if (m < 0) continue
+                pxy.a[2 * p] = pxy.a[2 * k]; pxy.a[2 * p + 1] = pxy.a[2 * k + 1]; play.a[p] = m; prgb.a[p] = prgb.a[k]; p++
+            }
+            play.n = p; pxy.n = 2 * p; prgb.n = p
+        }
     }
 }
+
+/** Hace lugar para [k] números más (sin escribirlos). */
+private fun DArr.room(k: Int) { if (n + k > a.size) a = a.copyOf(maxOf(n + k, n + (n shr 1) + 16)) }
+private fun IArr.room(k: Int) { if (n + k > a.size) a = a.copyOf(maxOf(n + k, n + (n shr 1) + 16)) }
 
 /**
  * Dónde está un LandXML en la Tierra: sus coordenadas ya son las del sistema [epsg], así que se arma un GEODATA «de identidad»

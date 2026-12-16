@@ -43,6 +43,8 @@ object PlanMissing {
         "MALLA" to "Mallas 3D", "MESH" to "Mallas 3D", "RAY" to "Líneas sin fin", "XLINE" to "Líneas sin fin",
     )
 
+    /** La versión ([DxfInfo.version]) de un plano que viene de un LandXML (0.25.0). */
+    const val LANDXML = "LandXML"
     /** Lo de un LandXML que no se reconoce (0.25.0). */
     const val LAND_OTHERS = "Otros datos del archivo"
     const val CORRIDORS = "Corredores"
@@ -50,7 +52,8 @@ object PlanMissing {
 
     /**
      * Lo que un LandXML trae y la app no muestra (0.25.0), por el nombre que le da el lector (el del archivo o ya en español), sin
-     * mayúsculas ni espacios.
+     * mayúsculas ni espacios. Solo estos: cualquier otro nombre va en [LAND_OTHERS] (revisión de la tarea 3: «Alignments» o «Pipes»
+     * no deben salir tal cual).
      */
     private val LAND_NAMES = mapOf(
         "corridors" to CORRIDORS, "corridor" to CORRIDORS, "corredores" to CORRIDORS, "corredor" to CORRIDORS,
@@ -67,7 +70,7 @@ object PlanMissing {
     )
 
     fun of(info: DxfInfo): Summary {
-        if (info.version == co.buildlog.app.sketch.landxml.LandDrawing.VERSION) return land(info)
+        if (info.version == LANDXML) return land(info)
         val grouped = LinkedHashMap<String, Int>()
         var civil = 0; var others = 0
         for ((k, n) in info.skipped.entries.sortedByDescending { it.value }) {
@@ -92,8 +95,8 @@ object PlanMissing {
     }
 
     /**
-     * Lo de un LandXML: cada clase con su nombre para el residente; lo que el lector ya nombró en español («Corredores») queda
-     * igual, y lo que no se reconoce va junto en [LAND_OTHERS] (nada de nombres del archivo como «GradeModel»).
+     * Lo de un LandXML: cada clase conocida con su nombre para el residente ([LAND_NAMES]) y todo lo demás junto en [LAND_OTHERS]
+     * (nada de nombres del archivo como «GradeModel» o «Alignments»).
      */
     private fun land(info: DxfInfo): Summary {
         val grouped = LinkedHashMap<String, Int>()
@@ -102,7 +105,6 @@ object PlanMissing {
             if (n <= 0) continue
             val key = k.trim()
             val name = LAND_NAMES[key.lowercase().replace(" ", "")]
-                ?: key.takeIf { it.length in 2..40 && it[0].isUpperCase() && it.drop(1).all { c -> c.isLowerCase() || c == ' ' } }
             if (name == null) others += n else grouped[name] = (grouped[name] ?: 0) + n
         }
         val items = ArrayList<Item>()
