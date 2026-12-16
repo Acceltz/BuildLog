@@ -132,7 +132,9 @@ object BlockImport {
         if (ls.vertices in 1..Inserts.MAX_VERTICES && d.texts.size <= 2000) {
             val b = d.box()
             val bx = b?.x0 ?: 0.0; val by = b?.y0 ?: 0.0
-            val lines = (0 until ls.count).map { i ->
+            // Sin los tramos del patrón de los sombreados ni las tapas de fondo (revisión final 0.24.0, como «Traer bloques»).
+            val skip = co.buildlog.app.sketch.dxfin.LineStyle.PATTERN or co.buildlog.app.sketch.dxfin.LineStyle.WIPEOUT
+            val lines = (0 until ls.count).filter { ls.style(it) and skip == 0 }.map { i ->
                 val s = ls.start[i]; val e = ls.start[i + 1]
                 DoubleArray(2 * (e - s)) { k -> if (k % 2 == 0) ls.xy[2 * s + k] - bx else ls.xy[2 * s + k] - by }
             }

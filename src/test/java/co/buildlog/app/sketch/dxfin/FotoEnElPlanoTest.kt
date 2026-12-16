@@ -107,6 +107,12 @@ class FotoEnElPlanoTest {
         val (n, d) = draw(f)
         assertEquals(0, n)
         assertTrue(d.isEmpty)
+        // Como lo escribe AutoCAD en los planos reales: con la clase entre paréntesis (revisión final 0.24.0; antes salía de texto).
+        for (name in listOf("AcDbMLeader (ACDB_MLEADER_CLASS)", "AcDbWipeout (WIPEOUT)")) {
+            val (k, dk) = draw(Foto().polyline(0.0, 0.0, 1.0, 0.0, 1.0, 1.0).text(0.1, 0.1, 0.2, name).bytes())
+            assertEquals(name, 0, k)
+            assertTrue(name, dk.texts.none { it.s.startsWith("AcDb") })
+        }
         // Una nota de verdad sí.
         val (n2, d2) = draw(Foto().polyline(0.0, 0.0, 1.0, 1.0).text(1.0, 1.0, 0.2, "Pozo 3").bytes())
         assertEquals(2, n2)

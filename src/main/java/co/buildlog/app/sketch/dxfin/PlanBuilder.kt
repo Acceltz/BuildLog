@@ -815,6 +815,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         /** Inserciones de referencias externas que se recuerdan para pegarles otro plano (0.24.0). */
         const val MAX_XREF_USES = 500
         /** El nombre técnico de una clase de AutoCAD o Civil 3D: el texto de una foto que es solo un marcador. */
-        private val CLASS_NAME = Regex("^(AcDb|AcAd|Acad|AecDb|AeccDb|Aecc)[A-Za-z0-9_]+$")
+        // Con el nombre de la clase entre paréntesis, como lo escribe AutoCAD: «AcDbMLeader (ACDB_MLEADER_CLASS)» (revisión final 0.24.0).
+        private val CLASS_NAME = Regex("^(AcDb|AcAd|Acad|AecDb|AeccDb|Aecc)[A-Za-z0-9_]+( *\\([A-Za-z0-9_ ]+\\))?$")
     }
 }

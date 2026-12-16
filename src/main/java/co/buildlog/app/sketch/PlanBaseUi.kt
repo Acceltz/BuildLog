@@ -327,7 +327,7 @@ fun PlanOverlay(ed: Ed, st: PlanState, dark: Boolean) {
             for (i in tw.x.indices) {
                 val t = tw.t[i]
                 if (t.layer !in visible.indices || !visible[t.layer]) continue
-                if (pl != null && pl.textHidden(i)) continue
+                if (pl != null && pl.textHidden(i, visible)) continue
                 val px = (tw.h[i] * ppm).toFloat()
                 if (px < 6f || px > 400f) continue
                 val p = P(tw.x[i], tw.y[i])
