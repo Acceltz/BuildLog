@@ -65,6 +65,23 @@ class FotoEnElPlanoTest {
         assertFalse(LineStyle.has(d.lines.style(1), LineStyle.WIPEOUT))
     }
 
+    /**
+     * Revisión final: el 7 de AutoCAD (C3 000007, la punta de la flecha de una nota) relleno es un relleno que se ve, no una tapa;
+     * solo el blanco de color verdadero (C2 FFFFFF) lo es. Tampoco el 7 por número de color (comando 14).
+     */
+    @Test fun relleno7DeAutocad_esRellenoNormal_yElBlancoVerdaderoEsTapa() {
+        val f = Foto().rl(20, 1).rl(22, 0xC3000007.toInt()).polygon(0.0, 0.0, 1.0, 0.0, 0.5, 1.0)
+            .rl(22, 0xC2FFFFFF.toInt()).polygon(2.0, 0.0, 6.0, 0.0, 6.0, 2.0)
+            .rl(14, 7).polygon(7.0, 0.0, 8.0, 0.0, 7.5, 1.0)
+            .rl(22, 0xC2FFFFFF.toInt()).rl(22, 0xC3000007.toInt()).polygon(9.0, 0.0, 10.0, 0.0, 9.5, 1.0).bytes()
+        val d = draw(f).second
+        assertEquals(4, d.lines.count)
+        val tapa = (0 until 4).map { LineStyle.has(d.lines.style(it), LineStyle.WIPEOUT) }
+        assertEquals(listOf(false, true, false, false), tapa)
+        assertTrue((0 until 4).all { LineStyle.has(d.lines.style(it), LineStyle.FILL) })
+        assertEquals(0xFFFFFF, d.lines.rgb[0])
+    }
+
     @Test fun porBloque_dentroDeLaFoto_esLoDelObjeto() {
         // El objeto es rojo, con grosor 0,50 mm; la foto pide «por bloque» en color y grosor.
         val f = Foto().rl(22, 0xC1000000.toInt()).rl(23, -2).polyline(0.0, 0.0, 1.0, 0.0).bytes()

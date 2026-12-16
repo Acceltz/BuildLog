@@ -179,11 +179,14 @@ class DxfLector024Test {
         with(pat[1]) { assertEquals(135.0, angle, 0.0); assertEquals(1.0, bx, 0.0); assertEquals(2.0, by, 0.0); assertEquals(3.0, ox, 0.0); assertEquals(4.0, oy, 0.0) }
         assertArrayEquals(doubleArrayOf(0.5, -0.25), pat[1].dashes, 0.0)
         // Lo dibujado: las líneas del patrón, tramos sueltos dentro del cuadrado, a 45° (continuas) y a 135° (trazos de 0,5); ni
-        // relleno ni borde.
+        // relleno ni borde (el borde va primero, sin dibujarse: es lo que queda si el patrón no cabe; revisión final).
         assertTrue(d.lines.count > 2)
+        assertTrue(has(d, 0, LineStyle.PATTERN) && has(d, 0, LineStyle.NOLINE))
+        assertEquals(listOf(P(0.0, 0.0), P(10.0, 0.0), P(10.0, 10.0), P(0.0, 10.0), P(0.0, 0.0)), d.lines.pts(0))
         val dirs = HashSet<Long>()
-        for (i in 0 until d.lines.count) {
+        for (i in 1 until d.lines.count) {
             assertFalse(has(d, i, LineStyle.FILL))
+            assertTrue("tramo de patrón", has(d, i, LineStyle.PATTERN) && !has(d, i, LineStyle.NOLINE))
             val p = d.lines.pts(i)
             assertEquals("un tramo suelto: $p", 2, p.size)
             for (q in p) assertTrue("dentro del cuadrado: $q", q.x in -1e-9..10 + 1e-9 && q.y in -1e-9..10 + 1e-9)

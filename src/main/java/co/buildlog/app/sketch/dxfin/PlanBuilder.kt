@@ -358,7 +358,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         val m = maxOf(x1 - x0, y1 - y0, 1.0) * 0.1
         x0 -= m; y0 -= m; x1 += m; y1 += m
         for (r in rays) {
-            if (out.layer.n + out.play.n + texts.size + 1 > lim.maxEntities) { setLimit("El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."); return }
+            if (entities() + 1 > lim.maxEntities && !makeRoom(1, 2)) { setLimit("El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."); return }
             // Liang-Barsky: el tramo de la recta dentro del recuadro.
             var lo = if (r.both) -Double.MAX_VALUE else 0.0; var hi = Double.MAX_VALUE
             fun cut(p: Double, q: Double): Boolean {
@@ -385,34 +385,72 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
      */
     fun proxy(bag: Bag, data: ByteArray, off: Int, len: Int, xf: Xf, lay: Int, col: Int, st: Int, lts: Double,
               layerOrder: IntArray?, ltOrder: IntArray?, wipeout: Boolean): Int {
-        // Lo de la foto va primero aparte, en su orden: una foto que es solo un marcador (un recuadro y el nombre técnico de la
-        // clase de AutoCAD, que AutoCAD guarda cuando el objeto no supo dibujarse) no se pone, y el lector dibuja el objeto a su manera.
+        // Lo primero de la foto va aparte, en su orden: una foto que es solo un marcador (un recuadro y el nombre técnico de la
+        // clase de AutoCAD, que AutoCAD guarda cuando el objeto no supo dibujarse) no se pone, y el lector dibuja el objeto a su
+        // manera. Lo demás va directo a [bag] (revisión final: una superficie de Civil 3D con un millón de triángulos, guardada
+        // entera antes de los topes, no cabía en la memoria) y la lectura de la foto para cuando ya no cabe nada más.
         val ops = ArrayList<Any>()
         var marker = false
+        var streaming = false
+        var n = 0
+        var limit: String? = null
+        fun put(o: Any) {
+            when (o) {
+                is ProxyPoly -> {
+                    if (bag === scratch) limit = roomInScratch(1, o.xy.size / 2, 0)
+                    if (limit != null) throw ProxyStop
+                    tmp.clear()
+                    for (v in o.xy) tmp.add(v)
+                    val before = bag.layer.n
+                    addPoly(bag, xf, o.l, o.c, o.st, lts)
+                    if (bag.layer.n > before) n++ else if (full) throw ProxyStop // sin lugar en los bloques (ya avisado)
+                }
+                is ProxyText -> {
+                    if (bag === scratch) limit = roomInScratch(1, 0, 1)
+                    if (limit != null) throw ProxyStop
+                    val before = bag.texts.size
+                    this@PlanBuilder.text(bag, xf, o.x, o.y, o.h, o.rot, o.s, o.ha, o.va, o.l, o.c)
+                    if (bag.texts.size > before) n++ else if (full) throw ProxyStop
+                }
+            }
+        }
         val sink = object : ProxySink {
             var l = lay; var c = col; var lt = LineStyle.lt(st); var lw = LineStyle.lw(st)
+            /** El color de ahora es el blanco de un color verdadero (C2 FFFFFF), no el 7 de AutoCAD ni «por bloque». */
+            var white = false
+            fun op(o: Any) {
+                if (streaming) { put(o); return }
+                ops += o
+                if (ops.size >= MARKER_OPS) { streaming = true; for (b in ops) put(b); ops.clear() }
+            }
             override fun poly(xy: DoubleArray, count: Int, closed: Boolean, fill: Boolean) {
                 if (count < 2 || 2 * count > xy.size) return
                 val shut = (closed || fill || wipeout) && (xy[0] != xy[2 * count - 2] || xy[1] != xy[2 * count - 1])
                 val pts = DoubleArray(2 * count + if (shut) 2 else 0)
                 for (k in 0 until 2 * count) pts[k] = fin(xy[k])
                 if (shut) { pts[2 * count] = pts[0]; pts[2 * count + 1] = pts[1] }
-                // Un relleno blanco (el fondo de las celdas de una tabla, la máscara detrás del texto de una nota) es una tapa de
-                // fondo: con el color de la pantalla el blanco se vuelve casi negro sobre el mapa y taparía los textos.
+                // Un relleno blanco de color verdadero (el fondo de las celdas de una tabla, la máscara detrás del texto de una nota)
+                // es una tapa de fondo: con el color de la pantalla el blanco se vuelve casi negro sobre el mapa y taparía los textos.
+                // El 7 de AutoCAD no: la punta de la flecha de una nota es un relleno así (revisión final).
                 val flags = when {
-                    wipeout || fill && c == 0xFFFFFF -> LineStyle.FILL or LineStyle.WIPEOUT or LineStyle.NOLINE
+                    wipeout || fill && white -> LineStyle.FILL or LineStyle.WIPEOUT or LineStyle.NOLINE
                     fill -> LineStyle.FILL or LineStyle.NOLINE
                     else -> 0
                 }
-                ops += ProxyPoly(pts, l, c, LineStyle.of(lt, lw, flags))
+                op(ProxyPoly(pts, l, c, LineStyle.of(lt, lw, flags)))
             }
             override fun text(x: Double, y: Double, h: Double, rot: Double, s: String, ha: Int, va: Int) {
                 if (s.isBlank() || !(h > 0) || !h.isFinite()) return
-                if (CLASS_NAME.matches(s.trim())) marker = true
-                ops += ProxyText(x, y, h, rot, s.take(2000), ha.coerceIn(0, 2), va.coerceIn(0, 3), l, c)
+                if (CLASS_NAME.matches(s.trim())) {
+                    // Al principio: la foto es un marcador y no se pone. Más adelante, en una foto de verdad, solo ese texto no va.
+                    if (!streaming) { marker = true; throw ProxyStop }
+                    return
+                }
+                op(ProxyText(x, y, h, rot, s.take(2000), ha.coerceIn(0, 2), va.coerceIn(0, 3), l, c))
             }
             // «Por bloque» dentro de la foto es lo del objeto mismo, no lo del bloque que lo contiene.
-            override fun color(c: Int) { this.c = if (c == BYBLOCK) col else c }
+            override fun color(c: Int) { this.c = if (c == BYBLOCK) col else c; white = false }
+            override fun trueColor(rgb: Int) { c = rgb; white = rgb == 0xFFFFFF }
             // Una capa que el lector no pudo leer (−1) o un número fuera de la tabla: la de la entidad.
             override fun layer(index: Int) { l = layerOrder?.getOrNull(index)?.takeIf { it in layers.indices } ?: lay }
             override fun linetype(index: Int) {
@@ -424,29 +462,48 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             }
             override fun lineweight(lw: Int) { this.lw = if (lw == LW_BYBLOCK) LineStyle.lw(st) else lw }
         }
-        ProxyGraphics.decode(data, off, len, tol, sink)
+        try {
+            ProxyGraphics.decode(data, off, len, tol, sink)
+            // Una foto corta: entera aparte, ya se sabe que no es un marcador.
+            if (!marker) for (o in ops) put(o)
+        } catch (e: ProxyStop) {}
         if (marker) return 0
-        var n = 0
-        for (o in ops) when (o) {
-            is ProxyPoly -> {
-                tmp.clear()
-                for (v in o.xy) tmp.add(v)
-                val before = bag.layer.n
-                addPoly(bag, xf, o.l, o.c, o.st, lts)
-                if (bag.layer.n > before) n++
-            }
-            is ProxyText -> { this@PlanBuilder.text(bag, xf, o.x, o.y, o.h, o.rot, o.s, o.ha, o.va, o.l, o.c); n++ }
+        limit?.let { msg ->
+            // Lo que alcanzó a entrar se dibuja, y el plano dice que llegó al tope.
+            flush()
+            setLimit(msg)
+            leftOut++
         }
         return n
     }
 
+    /**
+     * Si en el espacio modelo caben [e] entidades, [v] vértices y [t] textos más (además de lo que ya tiene [scratch]): nulo; si no,
+     * el aviso del tope. Antes de decir que no, se quitan los patrones de sombreado ([dropPatterns]).
+     */
+    private fun roomInScratch(e: Int, v: Int, t: Int): String? {
+        val se = scratch.layer.n + scratch.play.n + scratch.texts.size + e
+        val sv = scratch.xy.n / 2 + v
+        if (texts.size + scratch.texts.size + t > lim.maxTexts) return "El plano tiene más de ${fmt(lim.maxTexts)} textos: se muestran los primeros."
+        if (entities() + se > lim.maxEntities && !makeRoom(se, sv)) return "El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."
+        if (out.xy.n / 2 + sv > lim.maxVertices && !makeRoom(se, sv)) return "El plano tiene más de ${fmt(lim.maxVertices)} vértices: se muestra la primera parte."
+        return null
+    }
+
     private class ProxyPoly(val xy: DoubleArray, val l: Int, val c: Int, val st: Int)
     private class ProxyText(val x: Double, val y: Double, val h: Double, val rot: Double, val s: String, val ha: Int, val va: Int, val l: Int, val c: Int)
+    /** Para cortar la lectura de una foto (sin la pila). */
+    private object ProxyStop : RuntimeException() { override fun fillInStackTrace() = this }
 
     /**
      * Un sombreado (0.24.0): sus bordes [loops] (x, y… de cada uno, en las coordenadas del sombreado; se pasan por [xf]) con
      * relleno sólido ([solid]) o con las líneas de su patrón [pattern]. Si el patrón no se puede dibujar (sin patrón, o demasiadas
      * líneas) quedan los bordes, como antes de la 0.24.0. [st] y [lts]: el estilo sin resolver de la entidad y su escala.
+     *
+     * Revisión final: con patrón, primero van los bordes sin dibujarse ([LineStyle.PATTERN] y [LineStyle.NOLINE]; los demás con
+     * [LineStyle.JOIN]) y después los tramos ([LineStyle.PATTERN]). Al desarmar ([expand]) los tramos solo entran si caben en lo que
+     * queda (contando cada vez que se dibuja el bloque) y sin pasar de [patternShare]; si no, se ven los bordes. Y si después hace
+     * falta su lugar para líneas del plano, se quitan todos ([dropPatterns]): un patrón nunca deja por fuera lo que se veía en la 0.23.
      */
     fun hatchInto(bag: Bag, loops: List<DoubleArray>, solid: Boolean, pattern: List<PatLine>, xf: Xf, lay: Int, col: Int, st: Int, lts: Double) {
         val plain = st and LineStyle.FLAGS.inv()
@@ -460,25 +517,77 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             for ((k, lp) in loops.withIndex()) loop(lp, LineStyle.FILL or LineStyle.NOLINE or (if (k > 0) LineStyle.JOIN else 0))
             return
         }
-        if (pattern.isNotEmpty() && hatchBudget > 0) {
+        if (pattern.isNotEmpty() && hatchBudget > 0 && !patternsOff) {
             val segs = DArr()
             val cap = minOf(MAX_HATCH_SEGMENTS, hatchBudget)
             val got = HatchFill.lines(loops, pattern, cap) { x0, y0, x1, y1 -> segs.add(x0); segs.add(y0); segs.add(x1); segs.add(y1) }
             if (got >= 0 && segs.n / 4 <= cap) {
                 hatchBudget -= segs.n / 4
-                val lineSt = LineStyle.of(0, LineStyle.lw(st))
+                for ((k, lp) in loops.withIndex()) loop(lp, LineStyle.PATTERN or LineStyle.NOLINE or (if (k > 0) LineStyle.JOIN else 0))
+                if (full) return
+                val lineSt = LineStyle.of(0, LineStyle.lw(st), LineStyle.PATTERN)
                 for (k in 0 until segs.n / 4) {
                     tmp.clear()
                     for (j in 0 until 4) tmp.add(fin(segs.a[4 * k + j]))
-                    addPoly(bag, xf, lay, col, lineSt, 1.0)
+                    // Sin contar en el tope de los bloques: los tramos tienen el suyo ([hatchBudget]) y no quitan lugar a las líneas.
+                    bag.poly(tmp, xf, lay, col, lineSt, 1.0)
                 }
                 return
             }
         }
         for (lp in loops) loop(lp, 0)
     }
-    /** Tramos de patrones de sombreado que aún caben en el plano (todos los sombreados juntos). */
+    /** Tramos de patrones de sombreado que aún se pueden guardar (todos los sombreados juntos, también los de los bloques). */
     private var hatchBudget = lim.maxVertices / 5
+    /** Tramos de patrón que hay en el dibujo; a lo sumo [patternShare]. */
+    private var patOut = 0
+    /** Lo más del dibujo que pueden ocupar los tramos de patrón (entidades). */
+    private val patternShare = lim.maxEntities / 3
+    /** Ya se quitaron los patrones (hizo falta su lugar): los sombreados que siguen van con sus bordes. */
+    private var patternsOff = false
+
+    private fun entities() = out.layer.n + out.play.n + texts.size
+
+    /**
+     * Sin lugar para [e] entidades y [v] vértices más: si hay tramos de patrón en el dibujo se quitan ([dropPatterns]) y se dice si
+     * ahora sí caben. Falso: no había patrones o aun así no cabe.
+     */
+    private fun makeRoom(e: Int, v: Int): Boolean {
+        if (patOut == 0) return false
+        dropPatterns()
+        return entities() + e <= lim.maxEntities && out.xy.n / 2 + v <= lim.maxVertices
+    }
+
+    /**
+     * Quita del dibujo los tramos de los patrones de sombreado y deja a la vista los bordes de esos sombreados (como antes de la
+     * 0.24.0); los que vengan después ya no traen patrón. Los textos siguen sabiendo cuántas polilíneas van antes de ellos.
+     */
+    private fun dropPatterns() {
+        patternsOff = true
+        patOut = 0
+        val n = out.layer.n
+        val before = IntArray(n + 1)
+        var w = 0; var wv = 0; var s = 0
+        for (i in 0 until n) {
+            before[i] = w
+            val e = out.start.a[i + 1]
+            val st = out.style.a[i]
+            if (LineStyle.has(st, LineStyle.PATTERN) && !LineStyle.has(st, LineStyle.NOLINE)) { layers[out.layer.a[i]].count--; s = e; continue }
+            if (wv != s) System.arraycopy(out.xy.a, 2 * s, out.xy.a, 2 * wv, 2 * (e - s))
+            wv += e - s
+            out.layer.a[w] = out.layer.a[i]; out.color.a[w] = out.color.a[i]
+            out.style.a[w] = if (LineStyle.has(st, LineStyle.PATTERN)) st and LineStyle.FLAGS.inv() else st
+            w++
+            out.start.a[w] = wv
+            s = e
+        }
+        before[n] = w
+        out.layer.n = w; out.color.n = w; out.style.n = w; out.start.n = w + 1; out.xy.n = 2 * wv
+        for (k in texts.indices) {
+            val t = texts[k]
+            if (t.order in 0..n && before[t.order] != t.order) texts[k] = DxfText(t.x, t.y, t.h, t.rot, t.s, t.layer, t.rgb, t.ha, t.va, before[t.order])
+        }
+    }
 
     // ---------- desarmar y guardar ----------
     fun setLimit(msg: String) { if (limitMsg == null) limitMsg = msg; full = true; hitNow = true }
@@ -505,10 +614,10 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         // Lo que agranda el bloque: los trazos de los tipos de línea crecen con él.
         val xfScale = sqrt(abs(xf.a * xf.d - xf.b * xf.c)).takeIf { it.isFinite() && it > 0 } ?: 1.0
         // Polilíneas.
-        for (i in 0 until bag.layer.n) {
+        fun poly(i: Int): Boolean {
             val s = bag.start.a[i]; val e = bag.start.a[i + 1]
-            if (out.layer.n + out.play.n + texts.size + 1 > lim.maxEntities) { setLimit("El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."); return }
-            if (out.xy.n / 2 + (e - s) > lim.maxVertices) { setLimit("El plano tiene más de ${fmt(lim.maxVertices)} vértices: se muestra la primera parte."); return }
+            if (entities() + 1 > lim.maxEntities && !makeRoom(1, 0)) { setLimit("El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."); return false }
+            if (out.xy.n / 2 + (e - s) > lim.maxVertices && !makeRoom(1, e - s)) { setLimit("El plano tiene más de ${fmt(lim.maxVertices)} vértices: se muestra la primera parte."); return false }
             val lay = if (bag.layer.a[i] == 0 && pLayer >= 0) pLayer else bag.layer.a[i]
             val col = resolve(bag.color.a[i], lay, pColor)
             for (k in s until e) {
@@ -518,10 +627,31 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             out.start.add(out.xy.n / 2); out.layer.add(lay); out.color.add(col)
             out.style.add(resolveStyle(bag.style.a[i], bag.lts.a[i], lay, pLt, pLts, pLw, xfScale))
             layers[lay].count++
+            return true
+        }
+        val pn = bag.layer.n
+        val edge = LineStyle.PATTERN or LineStyle.NOLINE
+        val more = edge or LineStyle.JOIN
+        var p = 0
+        while (p < pn) {
+            val raw = bag.style.a[p]
+            if ((raw and LineStyle.PATTERN) == 0) { if (!poly(p)) return; p++; continue }
+            // Un sombreado con patrón: sus bordes (que no se ven mientras se vea el patrón) y luego los tramos de su patrón.
+            var j = p
+            if ((raw and edge) == edge) { j++; while (j < pn && (bag.style.a[j] and more) == more) j++ }
+            var k = j; var v = 0
+            while (k < pn && (bag.style.a[k] and edge) == LineStyle.PATTERN) { v += bag.start.a[k + 1] - bag.start.a[k]; k++ }
+            for (q in p until j) if (!poly(q)) return
+            // Los tramos, solo si caben en lo que queda y en su parte: nunca llegan al tope (si no, quedan los bordes a la vista).
+            val m = k - j
+            val show = !patternsOff && patOut + m <= patternShare && entities() + m <= lim.maxEntities && out.xy.n / 2 + v <= lim.maxVertices
+            if (show) { for (q in j until k) poly(q); patOut += m }
+            else for (q in out.layer.n - (j - p) until out.layer.n) out.style.a[q] = out.style.a[q] and LineStyle.FLAGS.inv()
+            p = k
         }
         // Puntos.
         for (i in 0 until bag.play.n) {
-            if (out.layer.n + out.play.n + texts.size + 1 > lim.maxEntities) { setLimit("El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."); return }
+            if (entities() + 1 > lim.maxEntities && !makeRoom(1, 0)) { setLimit("El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."); return }
             val lay = if (bag.play.a[i] == 0 && pLayer >= 0) pLayer else bag.play.a[i]
             val x = bag.pxy.a[2 * i]; val y = bag.pxy.a[2 * i + 1]
             out.point(xf.x(x, y), xf.y(x, y), lay, resolve(bag.pcol.a[i], lay, pColor))
@@ -530,7 +660,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         // Textos.
         for (t in bag.texts) {
             if (texts.size + 1 > lim.maxTexts) { setLimit("El plano tiene más de ${fmt(lim.maxTexts)} textos: se muestran los primeros."); return }
-            if (out.layer.n + out.play.n + texts.size + 1 > lim.maxEntities) { setLimit("El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."); return }
+            if (entities() + 1 > lim.maxEntities && !makeRoom(1, 0)) { setLimit("El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."); return }
             val lay = if (t.layer == 0 && pLayer >= 0) pLayer else t.layer
             val r = Math.toRadians(t.rot)
             val dx = xf.a * cos(r) + xf.b * sin(r); val dy = xf.c * cos(r) + xf.d * sin(r)
@@ -636,6 +766,10 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
 
     private fun flat(bag: Bag, xf: Xf, depth: Int, lines: MutableList<DoubleArray>, tx: MutableList<DxfText>, budget: IntArray) {
         for (i in 0 until bag.layer.n) {
+            // Ni los tramos de los patrones (se comían el tope y el bloque quedaba a medias) ni las tapas de fondo (salían como
+            // rectángulos). Los bordes de los sombreados y de los rellenos sí, como antes de la 0.24.0 (revisión final).
+            val st = bag.style.a[i]
+            if (LineStyle.has(st, LineStyle.WIPEOUT) || LineStyle.has(st, LineStyle.PATTERN) && !LineStyle.has(st, LineStyle.NOLINE)) continue
             val s = bag.start.a[i]; val e = bag.start.a[i + 1]
             if (budget[0] < e - s) return
             budget[0] -= e - s
@@ -676,6 +810,8 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         const val MAX_RAYS = 10_000
         /** Tramos del patrón de un solo sombreado; con más, solo sus bordes. */
         const val MAX_HATCH_SEGMENTS = 20_000
+        /** Lo primero de una foto guardada que se guarda aparte para saber si es solo un marcador; lo demás va directo al plano. */
+        const val MARKER_OPS = 64
         /** Inserciones de referencias externas que se recuerdan para pegarles otro plano (0.24.0). */
         const val MAX_XREF_USES = 500
         /** El nombre técnico de una clase de AutoCAD o Civil 3D: el texto de una foto que es solo un marcador. */
