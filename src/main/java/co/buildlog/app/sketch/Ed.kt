@@ -981,6 +981,21 @@ class Ed(first: Sketch) {
     fun fitLocal() { localPort.fit(Shapes.box(Shapes.all(sk))) }
 
     /**
+     * El mapa se va (al soltarse [SketchMapLayer]): la vista vuelve a ser la del editor, ajustada a lo dibujado. Al salir del editor
+     * Compose suelta el mapa antes que el resto, y la tarjeta de Planos salía con esa vista (lejos del plano recibido: vacía, emulador
+     * 0.25.0); por eso se recuerda la que había ([seen]).
+     */
+    fun mapGone() {
+        val v = view
+        port = localPort; fitLocal()
+        mapLeft = v
+    }
+    /** La vista del mapa que se fue ([mapGone]); se olvida en cuanto se mueve la vista sin mapa. */
+    private var mapLeft: View2D? = null
+    /** Lo que se veía en la pantalla: la vista de ahora o, recién ido el mapa, la que tenía (la tarjeta de Planos al salir). */
+    val seen: View2D get() = if (port === localPort) mapLeft ?: view else view
+
+    /**
      * Sin mapa, la vista es una cámara sobre el dibujo (etapa 7): su centro [c] (m) queda en el medio de la pantalla, a [s] px por metro,
      * con el giro y la inclinación de [bearing] y [pitch]. Sin girar ni inclinar es la vista de siempre (norte arriba).
      */
@@ -989,6 +1004,7 @@ class Ed(first: Sketch) {
         var s = 10.0
         fun mid() = max(size.width, 1) / 2f to max(size.height, 1) / 2f
         fun apply() {
+            mapLeft = null
             val (cx, cy) = mid()
             view = View2D.camera(c, s, bearing, pitch, cx.toDouble(), cy.toDouble(), 1.5 * max(size.height, 1))
         }

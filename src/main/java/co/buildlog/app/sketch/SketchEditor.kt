@@ -191,7 +191,8 @@ fun SketchEditor(vm: MainVm, id: String) {
         onDispose {
             val b = ed.sk.base; val l = plan.lines; val v = visNow
             if (b != null && l != null && v != null) {
-                val prims = ed.prims(); val view = ed.view; val w = ed.size.width.toFloat(); val h = ed.size.height.toFloat(); val dp = ed.dp
+                // [Ed.seen]: el mapa ya se fue (Compose lo suelta primero) y dejó la vista sin mapa, lejos del plano.
+                val prims = ed.prims(); val view = ed.seen; val w = ed.size.width.toFloat(); val h = ed.size.height.toFloat(); val dp = ed.dp
                 val app = ctx.applicationContext
                 vm.viewModelScope.launch(Dispatchers.Default) {
                     PlanCards.renderView(l, b.fit, v, prims, view, w, h, dp)?.let { PlanCards.saveThumb(app, id, it) }

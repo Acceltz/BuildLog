@@ -157,8 +157,7 @@ fun SketchMapLayer(ed: Ed, online: Boolean, onOffline: () -> Unit, bg: SketchPre
             if (at == Lifecycle.Event.ON_RESUME || at == Lifecycle.Event.ON_START || at == Lifecycle.Event.ON_PAUSE) mapView.onStop()
             mapView.onDestroy()
             // Sin mapa, la vista vuelve a ser la del editor.
-            ed.port = ed.localPort
-            ed.fitLocal()
+            ed.mapGone()
         }
     }
     AndroidView({ mapView }, Modifier.fillMaxSize())
