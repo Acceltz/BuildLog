@@ -86,10 +86,11 @@ class Ed(first: Sketch) {
     var pitch by mutableStateOf(0.0)
     /**
      * «Solo ver» (0.23): un dedo solo mueve la vista y un toque no escoge nada (ni se arrastra lo dibujado); con [picker] (Medir) el
-     * toque entrega el punto. [tapped]: un toque en el plano sin [picker] (dos seguidos salen de «Pantalla completa»).
+     * toque entrega el punto. [tapped]: un toque en el plano sin [picker], con el punto tocado en el sistema del esquema (dos
+     * seguidos salen de «Pantalla completa»; uno, en un plano LandXML, dice qué se tocó: 0.25.0).
      */
     var viewOnly by mutableStateOf(false)
-    var tapped: (() -> Unit)? = null
+    var tapped: ((P) -> Unit)? = null
 
     // ---------- etapa 7: escoger varios, comandos, capas y ayudas ----------
     /** «Escoger varios»: cada toque agrega o quita; los comandos de «Editar» toman [picked] (o, si está vacío, [sel]). */
@@ -924,7 +925,7 @@ class Ed(first: Sketch) {
                 val pk = picker
                 when {
                     pk != null -> pk(if (pickSnap) snapP(w) else w)
-                    viewOnly -> tapped?.invoke()
+                    viewOnly -> tapped?.invoke(w)
                     many -> hit(w)?.let { e -> picked = if (e.id in picked) picked - e.id else picked + e.id }
                     else -> sel = hit(w)?.id
                 }

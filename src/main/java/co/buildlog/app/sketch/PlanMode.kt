@@ -86,19 +86,42 @@ object PlanMode {
         return if (scale == null) at else "$at · 1:${thousands(scale)}"
     }
 
-    /** «Tú · K12+352»: la abscisa [k] (redondeada al metro) donde está quien mira; nula sin abscisa (solo se ve el punto). */
-    fun meLabel(k: Double?): String? = k?.takeIf { it.isFinite() }?.let { "Tú · " + Geom.abscisa(it.roundToLong().toDouble()) }
+    /**
+     * «Tú · K12+352 · 3,2 m izq. · corte 1,20 m»: donde está quien mira. [k] la abscisa (redondeada al metro); [off] la distancia al
+     * eje (m, positiva a la izquierda; redondeada a 0,1 m: «en el eje» si da 0); [cut] el corte (positivo: el terreno queda arriba
+     * de la rasante) o el relleno (negativo), redondeado a 0,01 m («en rasante» si da 0). Lo que no se sabe (nulo) no sale; nula
+     * sin abscisa (solo se ve el punto).
+     */
+    fun meLabel(k: Double?, off: Double? = null, cut: Double? = null): String? {
+        val kk = k?.takeIf { it.isFinite() } ?: return null
+        val parts = mutableListOf("Tú", Geom.abscisa(kk.roundToLong().toDouble()))
+        off?.takeIf { it.isFinite() }?.let { o ->
+            val d = abs(o * 10).roundToLong() / 10.0
+            parts += if (d < 0.05) "en el eje" else "${Geom.num(d, 1)} m ${if (o > 0) "izq." else "der."}"
+        }
+        cut?.takeIf { it.isFinite() }?.let { c ->
+            val d = abs(c * 100).roundToLong() / 100.0
+            parts += when { d < 0.005 -> "en rasante"; c > 0 -> "corte ${Geom.num(d, 2)} m"; else -> "relleno ${Geom.num(d, 2)} m" }
+        }
+        return parts.joinToString(" · ")
+    }
 
     /**
      * La abscisa y la distancia al eje (m; positiva a la izquierda) de [p] (en el sistema de [s]): primero los ejes del propio plano;
-     * si no tiene (o el punto queda lejos de ellos) y va sobre el mapa, los ejes del proyecto ([project], de [ProjectAxis]). Solo si
-     * cae entre el comienzo y el final de un eje y a menos de [ProjectAxis.MAX_OFF] m. Nula si no hay.
+     * si no tiene (o el punto queda lejos de ellos) y va sobre el mapa, los ejes del plano LandXML abierto ([plan], 0.25.0) y si no
+     * los del proyecto ([project], de [ProjectAxis]). Solo si cae entre el comienzo y el final de un eje y a menos de
+     * [ProjectAxis.MAX_OFF] m. Nula si no hay. La abscisa es la que se muestra (con las ecuaciones de abscisa del eje).
      */
-    fun station(s: Sketch, p: P, project: List<ProjectAxis.Axis>): Pair<Double, Double>? {
+    fun station(s: Sketch, p: P, project: List<ProjectAxis.Axis>, plan: List<ProjectAxis.Axis> = emptyList()): Pair<Double, Double>? {
         s.chainage(p)?.second?.takeIf { it.within && abs(it.off) <= ProjectAxis.MAX_OFF }?.let { return it.k to it.off }
-        if (!s.geo || project.isEmpty()) return null
+        return onAxes(s, p, plan, project)?.let { it.k to it.off }
+    }
+
+    /** Lo de [station] sin los ejes propios del plano: sobre los de [plan] y, si no, los de [project], con el eje; nula sin mapa. */
+    fun onAxes(s: Sketch, p: P, plan: List<ProjectAxis.Axis>, project: List<ProjectAxis.Axis>): ProjectAxis.Station? {
+        if (!s.geo || (plan.isEmpty() && project.isEmpty())) return null
         val ll = Proj.inverse(s.crs, p.x, p.y)
-        return ProjectAxis.station(project, ll[0], ll[1])?.let { it.k to it.off }
+        return ProjectAxis.station(plan, ll[0], ll[1]) ?: ProjectAxis.station(project, ll[0], ll[1])
     }
 
     /** Dos toques seguidos (menos de [window] ms entre uno y otro) en el plano: salir de «Pantalla completa». */

@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import co.buildlog.app.Limits
@@ -149,9 +150,12 @@ fun FloatChip(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** «Tú · K12+352» al lado del punto azul de la ubicación (sobre el mapa); nada si no hay ubicación o abscisa ([label] nulo). */
+/**
+ * «Tú · K12+352 · 3,2 m izq.» al lado del punto azul de la ubicación (sobre el mapa); nada si no hay ubicación o abscisa ([label]
+ * nulo). Con [onClick] (0.25.0) se toca y abre «Dónde estás»: el área que se toca es de 48 dp de alto aunque la etiqueta sea chica.
+ */
 @Composable
-fun MeChip(ed: Ed, me: Location?, label: String?) {
+fun MeChip(ed: Ed, me: Location?, label: String?, onClick: (() -> Unit)? = null) {
     if (me == null || label == null || !ed.showMap) return
     val v = ed.view
     val en = remember(me, ed.sk.crs) { Proj.forward(ed.sk.crs, me.latitude, me.longitude) }
@@ -160,11 +164,22 @@ fun MeChip(ed: Ed, me: Location?, label: String?) {
     val x = v.sx(p); val y = v.sy(p)
     val d = LocalDensity.current
     val gap = with(d) { 14.dp.toPx() }
-    var h by remember { mutableIntStateOf(0) }
-    Surface(Modifier.offset { IntOffset((x + gap).roundToInt(), (y - gap - h).roundToInt()) }.onSizeChanged { h = it.height },
-        shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
-        Text(label, Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+    // [box]: lo que ocupa en pantalla (con onClick, el área de 48 dp para el dedo); [chip]: la pastilla que se ve, centrada en [box].
+    // La esquina de abajo a la izquierda de la pastilla queda a [gap] del punto, como antes de tener el toque.
+    var box by remember { mutableStateOf(IntSize.Zero) }
+    var chip by remember { mutableStateOf(IntSize.Zero) }
+    val at = Modifier.offset {
+        IntOffset((x + gap - (box.width - chip.width) / 2f).roundToInt(), (y - gap - (box.height + chip.height) / 2f).roundToInt())
+    }.onSizeChanged { box = it }
+    val shape = RoundedCornerShape(10.dp)
+    val text: @Composable () -> Unit = {
+        Text(label, Modifier.onSizeChanged { chip = it }.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold)
     }
+    if (onClick == null) Surface(at, shape = shape, color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) { text() }
+    // Surface con onClick ya da el área de 48 dp para el dedo (con guantes) y TalkBack lo lee como botón.
+    else Surface(onClick, at.semantics { contentDescription = "$label. Ver dónde estás" }, shape = shape, color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary) { text() }
 }
 
 /**
