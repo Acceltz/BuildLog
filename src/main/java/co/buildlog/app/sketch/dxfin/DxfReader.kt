@@ -64,6 +64,16 @@ object Aci {
         val k = 0.35 / maxOf(lum, 0.02)
         return (minOf(255, (r * k).toInt()) shl 16) or (minOf(255, (g * k).toInt()) shl 8) or minOf(255, (b * k).toInt())
     }
+
+    /**
+     * El color de un relleno o de un patrón de sombreado (0.24.0, revisión final) sobre el fondo claro ([dark] falso) o el negro: los
+     * claros siguen claros y los oscuros oscuros, como en el plano impreso (con [onMap] un relleno gris claro salía casi negro). Solo
+     * el blanco sobre el fondo claro (el 7 de AutoCAD) o el negro sobre el negro toman el color de las líneas, para que se vean.
+     */
+    fun fill(rgb: Int, dark: Boolean): Int {
+        val c = rgb and 0xFFFFFF
+        return if (dark) { if (c == 0) onDark(c) else c } else { if (c == 0xFFFFFF) onMap(c) else c }
+    }
 }
 
 /**

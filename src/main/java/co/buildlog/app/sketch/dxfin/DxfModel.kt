@@ -97,6 +97,11 @@ object LineStyle {
     const val WIPEOUT = 1 shl 26
     /** No se dibuja su borde (el borde de un sombreado o de una tapa). */
     const val NOLINE = 1 shl 27
+    /**
+     * Tramo del patrón de un sombreado (0.24.0, revisión final): se pinta con el color de los rellenos, el imán no lo toma y no va a
+     * «Traer bloques». Con [NOLINE] es el borde de un sombreado con patrón, que no se ve mientras se ve su patrón.
+     */
+    const val PATTERN = 1 shl 28
     const val FLAGS = -0x1000000 // 0xFF000000
     /** Grosor por defecto: 0,25 mm (el LWDEFAULT de AutoCAD). */
     const val LW_DEFAULT = 25

@@ -14,6 +14,11 @@ internal interface ProxySink {
     fun text(x: Double, y: Double, h: Double, rot: Double, s: String, ha: Int, va: Int)
     /** Color: RGB (≥ 0), [BYLAYER] o [BYBLOCK]. */
     fun color(c: Int)
+    /**
+     * Color verdadero (RGB) del comando 22 con el método C2 (0.24.0, revisión final): un relleno blanco así es una tapa de fondo; el
+     * blanco del 7 de AutoCAD (C3, comando 14) no, porque es la punta de una flecha. Si no se distingue, es [color].
+     */
+    fun trueColor(rgb: Int) = color(rgb)
     /** Número de capa de la foto (el orden de la tabla de capas del archivo). */
     fun layer(index: Int)
     /** Número de tipo de línea de la foto (el orden de la tabla de tipos de línea del archivo). */
@@ -254,7 +259,7 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
         when ((v ushr 24) and 0xFF) {
             0xC0 -> if (emit) sink.color(BYLAYER)
             0xC1 -> if (emit) sink.color(BYBLOCK)
-            0xC2 -> if (emit) sink.color(v and 0xFFFFFF)
+            0xC2 -> if (emit) sink.trueColor(v and 0xFFFFFF)
             0xC3 -> aci(v and 0xFFFF)
             0xC5 -> if (emit) sink.color(Aci.rgb(7))
         }
