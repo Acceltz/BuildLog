@@ -37,4 +37,19 @@ class PlanoPegadoTest {
         val back = PlanBaseJson.read(JSONObject(PlanBaseJson.write(b).toString()))!!
         assertEquals(mapOf("TOPO" to PlanBaseJson.NO_XREF, "RED" to "y2"), back.xrefs)
     }
+
+    /**
+     * Revisión final de la 0.25.0: un plano sin referencias externas (un LandXML) cancelado mientras se armaba su dibujo no sigue
+     * a «Ubicando el plano…» ni se pone de fondo: withXrefs mira «Cancelar» antes de salir.
+     */
+    @Test fun cancelarSinReferencias_noDevuelveElPlano() {
+        val d = co.buildlog.app.sketch.landxml.LandDrawing.build(co.buildlog.app.sketch.landxml.LandData(9377, null, "", listOf(
+            co.buildlog.app.sketch.landxml.LxAlignment("Eje 1", "", 0.0, listOf(P(4_880_000.0, 2_070_000.0), P(4_880_100.0, 2_070_000.0)),
+                emptyList(), emptyList(), emptyList())), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()))
+        val c = android.content.ContextWrapper(null)
+        val lim = co.buildlog.app.sketch.dxfin.DxfLimits()
+        try { withXrefs(c, d, "self", "", emptyMap(), lim) { true }; fail("Se esperaba la cancelación") }
+        catch (e: kotlinx.coroutines.CancellationException) { assertEquals("Lectura cancelada", e.message) }
+        assertSame(d, withXrefs(c, d, "self", "", emptyMap(), lim) { false }.first)
+    }
 }

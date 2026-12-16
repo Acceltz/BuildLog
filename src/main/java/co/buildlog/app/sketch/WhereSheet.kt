@@ -98,6 +98,15 @@ class MeWhere(val k: Double, val off: Double, val axis: String, val plan: String
             return if (d < 0.05) "Sobre el eje" else "${Geom.num(d, 1)} m a la ${if (off > 0) "izquierda" else "derecha"}"
         }
 
+        /**
+         * «Sección en la K0+340»: la abscisa de la sección del archivo tal cual; la de una cortada donde estás, redondeada al metro como
+         * la fila «Abscisa» (revisión final de la 0.25.0: salía «K0+338» arriba y «K0+338,47» aquí).
+         */
+        fun sectionTitle(sec: LandQuery.Section, lx: LxAlignment): String {
+            val k = lx.shown(sec.sta)
+            return "Sección en la " + Geom.abscisa(if (sec.fromFile || !k.isFinite()) k else k.roundToLong().toDouble())
+        }
+
         /** «2.571,35 m»: una cota con puntos de miles y dos decimales. */
         fun elev(z: Double): String = Coords.meters(z) + " m"
     }
@@ -165,7 +174,7 @@ fun WhereSheet(w: MeWhere?, reading: Boolean, readingPlan: String, error: String
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val sec = l?.section
                 if (sec != null && lx != null) {
-                    Text("Sección en la ${Geom.abscisa(lx.shown(sec.sta))}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+                    Text(MeWhere.sectionTitle(sec, lx), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
                     Text(if (sec.fromFile) "La del LandXML" + (sec.name.takeIf { it.isNotBlank() }?.let { " («$it»)" } ?: "")
                         else "Cortada de la superficie «${sec.surface ?: ""}» (el LandXML no trae secciones cerca)",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

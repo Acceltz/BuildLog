@@ -114,13 +114,15 @@ object ProjectAxis {
     /**
      * Los ejes del proyecto [groupId], leídos de los planos del teléfono (hacerlo fuera del hilo de la pantalla): los de los planos
      * emitidos y, con [land], después, los de los planos LandXML del proyecto, emitidos o no ([LandAxes]; el mapa no los usa).
-     * [skip]: el archivo de un plano que no se lee (el del plano abierto, cuyos ejes ya están en memoria).
+     * [skip]: el archivo de un plano que no se lee (el del plano abierto, cuyos ejes ya están en memoria). [cancelled] corta la
+     * lectura de los LandXML (`{ !isActive }`: quien la pidió ya no la necesita).
      */
-    fun load(c: Context, groupId: Long, groups: List<GroupE>, land: Boolean = true, skip: String? = null): List<Axis> {
+    fun load(c: Context, groupId: Long, groups: List<GroupE>, land: Boolean = true, skip: String? = null,
+             cancelled: () -> Boolean = { false }): List<Axis> {
         val all = SketchStore.list(c)
         val belongs = { s: Sketch -> SketchLinks.belongs(s, groupId, groups) }
         val issued = axes(all, groupId, belongs = belongs, issuedOf = { s -> s.issued?.rev?.let { SketchStore.revision(c, s.id, it) } })
-        return if (land) issued + LandAxes.load(c, all.filter { skip == null || it.base?.file != skip }, belongs) else issued
+        return if (land) issued + LandAxes.load(c, all.filter { skip == null || it.base?.file != skip }, belongs, cancelled) else issued
     }
 
     /**

@@ -64,6 +64,12 @@ class PlanoSoloVerTest {
         assertEquals("DXF 2013", PlanMode.fileKind("Planta.DXF", "AC1027"))
         assertEquals("DXF R12", PlanMode.fileKind("viejo.dxf", "AC1009"))
         assertEquals("Plano", PlanMode.fileKind("sin-extension", "raro"))
+        // Revisión final de la 0.25.0: un LandXML (.xml o .zip, o leído como LandXML) dice «LandXML», como la tarjeta de Planos.
+        assertEquals("Recibido · LandXML · solo ver", PlanMode.viewState(Sketch("x", "X", base = fondo.copy(name = "via-de-prueba.xml")), "LandXML"))
+        assertEquals("Recibido · LandXML · solo ver", PlanMode.viewState(Sketch("x", "X", base = fondo.copy(name = "via-de-prueba.zip")), null))
+        assertEquals("LandXML", PlanMode.fileKind("via-de-prueba.XML", null))
+        assertEquals("LandXML", PlanMode.fileKind("sin-extension", "LandXML"))
+        assertEquals(PlanCards.kind("via-de-prueba.zip"), PlanMode.fileKind("via-de-prueba.zip", "LandXML"))
         val e = emitido(Sketch("b", "B", els = listOf(linea)))
         assertEquals("Emitido Rev 1 · solo ver", PlanMode.viewState(e, null))
         assertEquals("Borrador · solo ver", PlanMode.viewState(Sketch("b", "B", els = listOf(linea)), null))

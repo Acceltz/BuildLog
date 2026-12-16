@@ -37,9 +37,12 @@ class DxfSniffTest {
     }
 
     @Test fun otraCosa_noEsDxf() {
-        assertEquals(DxfReader.NOT_DXF, sniff("%PDF-1.7\n"))
-        assertEquals(DxfReader.NOT_DXF, DxfReader.sniff(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())))
-        assertEquals(DxfReader.NOT_DXF, sniff("SECTION\n0\n"))
+        // Revisión final de la 0.25.0: el aviso nombra los tres tipos que la app abre, no solo el DXF.
+        val no = co.buildlog.app.sketch.landxml.LandXmlReader.NOT_LAND
+        assertTrue(no, no.contains("DWG, DXF o LandXML"))
+        assertEquals(no, sniff("%PDF-1.7\n"))
+        assertEquals(no, DxfReader.sniff(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())))
+        assertEquals(no, sniff("SECTION\n0\n"))
     }
 
     @Test fun vacio_loDice() {

@@ -36,8 +36,12 @@ object PlanMode {
     fun openCat(s: Sketch, last: String?): Cat =
         if (isNewEmpty(s)) Cat.BLOCKS else Cat.entries.firstOrNull { it.name == last } ?: Cat.BLOCKS
 
-    /** «DWG 2018», «DXF 2013»: el tipo del archivo recibido (por su extensión) y el año de AutoCAD de su versión ([version]: «AC1032»). */
+    /**
+     * «DWG 2018», «DXF 2013»: el tipo del archivo recibido (por su extensión) y el año de AutoCAD de su versión ([version]: «AC1032»);
+     * «LandXML» para un .xml o un .zip, o si lo leído es un LandXML (como la tarjeta de Planos, [PlanCards.kind]).
+     */
     fun fileKind(name: String, version: String?): String {
+        if (PlanCards.needsLook(name) || version == co.buildlog.app.sketch.dxfin.PlanMissing.LANDXML) return co.buildlog.app.sketch.dxfin.PlanMissing.LANDXML
         val kind = when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) { "dwg" -> "DWG"; "dxf" -> "DXF"; else -> "Plano" }
         val year = when (version?.trim()?.uppercase(Locale.ROOT)) {
             "AC1009" -> "R12"; "AC1012" -> "R13"; "AC1014" -> "R14"; "AC1015" -> "2000"; "AC1018" -> "2004"; "AC1021" -> "2007"

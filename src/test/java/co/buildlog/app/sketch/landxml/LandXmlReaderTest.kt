@@ -110,7 +110,7 @@ class LandXmlReaderTest {
         assertEquals(LandXmlReader.DOCTYPE, DxfReader.sniff(bytes("<?xml version=\"1.0\"?><!DOCTYPE LandXML><LandXML/>")))
         // Lo de DXF sigue igual.
         assertNull(DxfReader.sniff(bytes("0\nSECTION\n")))
-        assertEquals(DxfReader.NOT_DXF, DxfReader.sniff(bytes("%PDF-1.7\n")))
+        assertEquals(LandXmlReader.NOT_LAND, DxfReader.sniff(bytes("%PDF-1.7\n")))
         // DxfReader.read lo pasa al lector de LandXML y arma el dibujo con los datos.
         val d = DxfReader.read(ByteArrayInputStream(zip("via.xml" to bytes(lx(align("Eje 1", "<Line><Start>0 0</Start><End>0 100</End></Line>"))))))
         assertNotNull(d.land)
@@ -443,6 +443,28 @@ class LandXmlReaderTest {
     }
 
     // ---------- .zip ----------
+
+    /**
+     * Revisión final de la 0.25.0: en el teléfono el tope de tamaño es de 8 GB (para copiar archivos), pero lo descomprimido de un
+     * .zip tiene su propio tope, del orden del plano que el teléfono puede dibujar: un .zip armado para inflarse se rechaza pronto.
+     */
+    @Test fun zip_loDescomprimidoTieneSuTope_conLosTopesDelTelefono() {
+        assertEquals(500L shl 20, LandXmlReader.zipBytes(DxfLimits.forDevice(null, heap = 256L shl 20))) // 2 GB: 500 MB
+        assertEquals(2000L shl 20, LandXmlReader.zipBytes(DxfLimits.forDevice(null, heap = 1L shl 30)))
+        assertEquals(200L shl 20, LandXmlReader.zipBytes(DxfLimits())) // los de fábrica: lo de antes
+        // Con un tope de tamaño de 8 GB y pocos vértices: 64 MB. 80 MB de ceros antes del LandXML ya no se inflan enteros.
+        val big = DxfLimits(maxBytes = 8L shl 30, maxVertices = 1000)
+        assertEquals(64L shl 20, LandXmlReader.zipBytes(big))
+        val bo = ByteArrayOutputStream()
+        ZipOutputStream(bo).use { z ->
+            z.putNextEntry(ZipEntry("bomba.bin")); val mb = ByteArray(1 shl 20); repeat(80) { z.write(mb) }; z.closeEntry()
+            z.putNextEntry(ZipEntry("via.xml")); z.write(bytes(lx(align("Eje 1", "<Line><Start>0 0</Start><End>0 100</End></Line>")))); z.closeEntry()
+        }
+        val e = error { LandXmlReader.read(ByteArrayInputStream(bo.toByteArray()), big) }
+        assertTrue(e, e.contains("pasa de 64 MB"))
+        // Un .xml suelto no cambia: su tamaño ya lo topó la copia.
+        assertEquals(1, LandXmlReader.read(ByteArrayInputStream(bytes(lx(align("Eje 1", "<Line><Start>0 0</Start><End>0 100</End></Line>")))), big).alignments.size)
+    }
 
     @Test fun zip_bien_sinXml_bomba_yMuchasPartes() {
         val doc = bytes(lx(align("Eje 1", "<Line><Start>0 0</Start><End>0 100</End></Line>")))

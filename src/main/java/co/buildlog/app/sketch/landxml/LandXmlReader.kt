@@ -83,10 +83,28 @@ object LandXmlReader {
         val k = readFull(buf, sig)
         buf.reset()
         if (k == 0) throw DxfError(DxfReader.EMPTY)
+        if (LandXmlHead.isZip(sig, k)) {
+            // Lo descomprimido tiene su propio tope (revisión final de la 0.25.0): el de tamaño del teléfono (8 GB, para copiar
+            // archivos) dejaba inflar un .zip armado a propósito durante minutos.
+            val zl = limits.copy(maxBytes = zipBytes(limits))
+            return zip(buf, LandXmlBytes(zl.maxBytes), zl, parts, cancelled)
+        }
         val bytes = LandXmlBytes(limits.maxBytes)
-        if (LandXmlHead.isZip(sig, k)) return zip(buf, bytes, limits, parts, cancelled)
         return xml(LandXmlGuard(buf, bytes), limits, parts, cancelled, inZip = false)!!
     }
+
+    /** Lo descomprimido de un .zip, a lo sumo: [ZIP_MB_PER_MILLION] MB por cada millón de vértices del tope de dibujo, no menos de [ZIP_MIN_BYTES]. */
+    const val ZIP_MB_PER_MILLION = 200L
+    const val ZIP_MIN_BYTES = 64L shl 20
+
+    /**
+     * El tope de lo descomprimido de un .zip con [limits] (revisión final de la 0.25.0): del orden del plano que el teléfono puede
+     * dibujar (un LandXML ocupa unos 100 bytes por triángulo con sus puntos; se deja el doble para lo demás), y nunca más que el tope
+     * de tamaño. Con los topes de un teléfono de 2 GB (2,5 millones de vértices) son 500 MB, hasta 2.000 MB con mucha memoria; con
+     * los de fábrica, los mismos 200 MB de antes.
+     */
+    fun zipBytes(limits: DxfLimits): Long =
+        minOf(limits.maxBytes, maxOf(ZIP_MIN_BYTES, limits.maxVertices.toLong() * (ZIP_MB_PER_MILLION shl 20) / 1_000_000))
 
     /** Megas del tope de tamaño, para los avisos. */
     internal fun mb(limits: DxfLimits) = PlanMissing.fmt((limits.maxBytes / (1024 * 1024)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())

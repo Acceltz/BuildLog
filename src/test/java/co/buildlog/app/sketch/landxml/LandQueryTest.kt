@@ -370,4 +370,21 @@ class LandQueryTest {
         assertEquals("Cota del terreno: 2.555,00 m", otra.title)
         assertEquals(listOf("Superficie" to "Diseño final"), otra.rows)
     }
+
+    /**
+     * Revisión final de la 0.25.0: el índice de una superficie que no cupo en la memoria se recuerda vacío (sin cota del terreno) y no
+     * se vuelve a armar en cada ubicación del GPS.
+     */
+    @Test fun indiceSinMemoria_seRecuerdaVacio_yNoSeVuelveAArmar() {
+        val s = grid("Terreno natural", 20, 20, 5.0) { _, _ -> 2560.0 }
+        var builds = 0
+        val t = LandQuery.tin(s) { _, _ -> builds++; throw OutOfMemoryError("prueba") }
+        assertNull(t.z(e0 + 12.0, n0 + 12.0))
+        val again = LandQuery.tin(s) { x, tri -> builds++; LandQuery.buildTin(x, tri) }
+        assertSame(t, again)
+        assertEquals(1, builds)
+        assertNull(LandQuery.surfaceZ(s, P(e0 + 12.0, n0 + 12.0)))
+        // Otra superficie sana sí da su cota.
+        assertEquals(2560.0, LandQuery.surfaceZ(grid("Otra", 20, 20, 5.0) { _, _ -> 2560.0 }, P(e0 + 12.0, n0 + 12.0))!!, 1e-9)
+    }
 }

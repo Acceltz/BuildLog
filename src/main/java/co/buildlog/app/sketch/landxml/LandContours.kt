@@ -7,6 +7,13 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import kotlin.coroutines.cancellation.CancellationException
+
+/** Cada cuántos triángulos se mira si el usuario tocó «Cancelar» (una potencia de 2). */
+internal const val CHECK_EVERY = 1 shl 16
+
+/** Corta con [CancellationException] si [cancelled] da verdadero (el usuario tocó «Cancelar»). */
+internal fun stopIf(cancelled: () -> Boolean) { if (cancelled()) throw CancellationException("Lectura cancelada") }
 
 /*
  * Curvas de nivel y colores por cota de una superficie TIN de un LandXML (0.25.0), calculados en el teléfono. Todo en arreglos de
@@ -29,6 +36,7 @@ internal class LandTin private constructor(
     val zmin: Double, val zmax: Double,
     val xmin: Double, val ymin: Double, val xmax: Double, val ymax: Double,
     twins: Boolean,
+    private val cancelled: () -> Boolean = { false },
 ) {
     /** Lado `3·t + j` (del vértice j al j+1 del triángulo t) → el mismo lado en el triángulo vecino, o −1 si es borde. */
     private val twin = if (twins) IntArray(tri.size / 3 * 3) { -1 } else IntArray(0)
@@ -62,13 +70,16 @@ internal class LandTin private constructor(
             off[min(a, b) + 1]++
         }
         for (v in 0 until np) off[v + 1] += off[v]
+        stopIf(cancelled)
         val buf = IntArray(ok.size * 3)
         for (t in ok) for (j in 0 until 3) {
             val a = tri[3 * t + j]; val b = tri[3 * t + (j + 1) % 3]
             buf[off[min(a, b)]++] = 3 * t + j
         }
+        stopIf(cancelled)
         var s = 0
         for (v in 0 until np) {
+            if (v and (CHECK_EVERY - 1) == 0) stopIf(cancelled)
             val e = off[v]
             if (e - s >= 2) {
                 if (e - s <= 16) {
@@ -106,11 +117,13 @@ internal class LandTin private constructor(
      * Un vértice justo en la cota cuenta como si estuviera un poquito arriba (corrimiento mínimo): así cada triángulo tiene cero o
      * dos lados cortados, y una curva que pasa por un vértice no sale dos veces.
      */
-    fun contours(level: Double, tol: Double, buf: DArr, out: (DArr) -> Boolean) {
+    fun contours(level: Double, tol: Double, buf: DArr, cancelled: () -> Boolean = { false }, out: (DArr) -> Boolean) {
         check(hasTwins) { "Sin el mapa de lados no hay curvas" }
         stamp++
         // Primero las abiertas, desde un lado de borde (así salen enteras de punta a punta); luego las cerradas.
-        for (pass in 0 until 2) for (t in ok) {
+        for (pass in 0 until 2) for (q in ok.indices) {
+            if (q and (CHECK_EVERY - 1) == 0) stopIf(cancelled)
+            val t = ok[q]
             if (mark[t] == stamp) continue
             val c = cut(t, level)
             if (c == 0) continue
@@ -224,10 +237,12 @@ internal class LandTin private constructor(
      * en ese centro (NaN las demás). A lo sumo [maxVisits] revisiones de celdas (una malla armada con triángulos enormes montados
      * no congela: lo demás queda sin color).
      */
-    fun grid(cell: Double, nx: Int, ny: Int, maxVisits: Long = 40_000_000L): FloatArray {
+    fun grid(cell: Double, nx: Int, ny: Int, maxVisits: Long = 40_000_000L, cancelled: () -> Boolean = { false }): FloatArray {
         val g = FloatArray(nx * ny) { Float.NaN }
         var visits = 0L
-        for (t in ok) {
+        for (q in ok.indices) {
+            if (q and (CHECK_EVERY - 1) == 0) stopIf(cancelled)
+            val t = ok[q]
             val a = tri[3 * t]; val b = tri[3 * t + 1]; val c = tri[3 * t + 2]
             val x0 = xyz[3 * a]; val y0 = xyz[3 * a + 1]; val x1 = xyz[3 * b]; val y1 = xyz[3 * b + 1]; val x2 = xyz[3 * c]; val y2 = xyz[3 * c + 1]
             val d = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
@@ -263,7 +278,7 @@ internal class LandTin private constructor(
         const val MAX_Z = 1e6
 
         /** La superficie [s] lista (con el mapa de lados si [twins]); nula si no tiene ningún triángulo sano. */
-        fun of(s: LxSurface, twins: Boolean = true): LandTin? {
+        fun of(s: LxSurface, twins: Boolean = true, cancelled: () -> Boolean = { false }): LandTin? {
             val xyz = s.xyz; val tri = s.tri
             val np = xyz.size / 3; val nt = tri.size / 3
             if (np < 3 || nt < 1) return null
@@ -276,6 +291,7 @@ internal class LandTin private constructor(
             var z0 = Double.MAX_VALUE; var z1 = -Double.MAX_VALUE
             var x0 = Double.MAX_VALUE; var y0 = Double.MAX_VALUE; var x1 = -Double.MAX_VALUE; var y1 = -Double.MAX_VALUE
             for (t in 0 until nt) {
+                if (t and (CHECK_EVERY - 1) == 0) stopIf(cancelled)
                 val a = tri[3 * t]; val b = tri[3 * t + 1]; val c = tri[3 * t + 2]
                 if (a !in 0 until np || b !in 0 until np || c !in 0 until np || a == b || b == c || a == c) continue
                 if (!good[a] || !good[b] || !good[c]) continue
@@ -288,7 +304,7 @@ internal class LandTin private constructor(
                 }
             }
             if (n == 0) return null
-            return LandTin(xyz, tri, if (n == nt) ok else ok.copyOf(n), z0, z1, x0, y0, x1, y1, twins)
+            return LandTin(xyz, tri, if (n == nt) ok else ok.copyOf(n), z0, z1, x0, y0, x1, y1, twins, cancelled)
         }
     }
 }

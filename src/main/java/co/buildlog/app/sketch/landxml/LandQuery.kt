@@ -143,8 +143,17 @@ object LandQuery {
 
     private val tins = WeakHashMap<LxSurface, Tin>()
 
-    /** El índice de [s]: se arma una vez y queda guardado mientras la superficie exista. */
-    fun tin(s: LxSurface): Tin = synchronized(tins) { tins.getOrPut(s) { buildTin(s.xyz, s.tri) } }
+    /**
+     * El índice de [s]: se arma una vez y queda guardado mientras la superficie exista. Si no cupo en la memoria, se recuerda uno
+     * vacío (sin cota del terreno: la etiqueta y la hoja la omiten) y no se vuelve a intentar en cada ubicación del GPS (revisión
+     * final de la 0.25.0). [make] es para las pruebas.
+     */
+    fun tin(s: LxSurface, make: (DoubleArray, IntArray) -> Tin = ::buildTin): Tin = synchronized(tins) {
+        tins[s] ?: (try { make(s.xyz, s.tri) } catch (e: OutOfMemoryError) { NO_TIN }).also { tins[s] = it }
+    }
+
+    /** El índice de una superficie que no cupo en la memoria: no responde ninguna cota. */
+    private val NO_TIN = Tin(DoubleArray(0), IntArray(0), 0.0, 0.0, 1.0, 0, 0, IntArray(1), IntArray(0))
 
     /** La cota de la superficie [s] en [p]; nula fuera de ella. */
     fun surfaceZ(s: LxSurface, p: P): Double? = tin(s).z(p.x, p.y)

@@ -27,8 +27,14 @@ object LandPick {
         return null
     }
 
-    /** Una cota o un largo como los escribe la app (coma decimal, sin puntos de miles): «2551,20 m». Nulo si no es un número de verdad. */
+    /** Un largo o una profundidad (coma decimal): «3,30 m». Nulo si no es un número de verdad. */
     private fun m(v: Double?): String? = v?.takeIf { it.isFinite() }?.let { Geom.num(it) + " m" }
+
+    /**
+     * Una cota como todas las de la vista del plano (con puntos de miles, como «Dónde estás» y la cota del terreno): «2.551,20 m».
+     * Nula si no es un número de verdad (revisión final de la 0.25.0: aquí salía «2551,20 m»).
+     */
+    private fun elev(v: Double?): String? = v?.takeIf { it.isFinite() }?.let { Coords.meters(it) + " m" }
 
     private fun MutableList<Pair<String, String>>.row(k: String, v: String?) { if (!v.isNullOrBlank()) add(k to v) }
 
@@ -42,8 +48,8 @@ object LandPick {
         }
         val s = best ?: return null
         val rows = ArrayList<Pair<String, String>>()
-        rows.row("Cota de tapa", m(s.rim))
-        rows.row("Cota de fondo", m(s.sump))
+        rows.row("Cota de tapa", elev(s.rim))
+        rows.row("Cota de fondo", elev(s.sump))
         val low = s.inverts.values.filter { it.isFinite() }.minOrNull()
         val bottom = low ?: s.sump?.takeIf { it.isFinite() }
         val rim = s.rim?.takeIf { it.isFinite() }
@@ -54,7 +60,7 @@ object LandPick {
         fun dir(name: String): Int { val q = byName[name] ?: return 2; return if (q.to == s.name) 0 else if (q.from == s.name) 1 else 2 }
         for ((name, z) in inv.sortedBy { dir(it.key) }) {
             val label = when (dir(name)) { 0 -> "Llega $name"; 1 -> "Sale $name"; else -> "Tubo $name" }
-            rows.row(label.trim(), m(z)?.let { "batea $it" })
+            rows.row(label.trim(), elev(z)?.let { "batea $it" })
         }
         rows.row("Tamaño", s.size?.takeIf { it.isFinite() && it > 0 }?.let { m(it) })
         rows.row("Red", s.network.trim())
@@ -77,7 +83,7 @@ object LandPick {
         // La batea de cada punta: la del tubo o, si no la trae, la que dice su pozo.
         val invA = q.invA?.takeIf { it.isFinite() } ?: q.from?.let { structs[it]?.inverts?.get(q.name) }?.takeIf { it.isFinite() }
         val invB = q.invB?.takeIf { it.isFinite() } ?: q.to?.let { structs[it]?.inverts?.get(q.name) }?.takeIf { it.isFinite() }
-        fun end(z: Double?, where: String?) = m(z)?.let { if (where.isNullOrBlank()) it else "$it en $where" }
+        fun end(z: Double?, where: String?) = elev(z)?.let { if (where.isNullOrBlank()) it else "$it en $where" }
         rows.row("Batea al comienzo", end(invA, q.from))
         rows.row("Batea al final", end(invB, q.to))
         val len = hypot(q.b.x - q.a.x, q.b.y - q.a.y)
@@ -99,7 +105,7 @@ object LandPick {
         val rows = ArrayList<Pair<String, String>>()
         rows.row("Código", q.code.trim())
         rows.row("Descripción", q.desc.trim())
-        rows.row("Cota", m(q.z))
+        rows.row("Cota", elev(q.z))
         rows.row("Este", Coords.meters(q.at.x))
         rows.row("Norte", Coords.meters(q.at.y))
         return Hit(title("Punto", q.name), rows, q.at)

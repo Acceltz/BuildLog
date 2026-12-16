@@ -6,6 +6,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
 import co.buildlog.app.GroupE
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -51,6 +52,9 @@ object AbscisaGps {
 fun rememberProjectAxes(groupId: Long, groups: List<GroupE>): State<List<ProjectAxis.Axis>?> {
     val ctx = LocalContext.current.applicationContext
     return produceState<List<ProjectAxis.Axis>?>(null, groupId) {
-        value = if (groupId == 0L) emptyList() else withContext(Dispatchers.IO) { runCatching { ProjectAxis.load(ctx, groupId, groups) }.getOrDefault(emptyList()) }
+        value = if (groupId == 0L) emptyList() else withContext(Dispatchers.IO) {
+            // Salir de la pantalla corta la lectura de los LandXML (revisión final de la 0.25.0).
+            runCatching { ProjectAxis.load(ctx, groupId, groups, cancelled = { !isActive }) }.getOrDefault(emptyList())
+        }
     }
 }

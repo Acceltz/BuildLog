@@ -1,6 +1,7 @@
 package co.buildlog.app.sketch.landxml
 
 import co.buildlog.app.sketch.P
+import co.buildlog.app.sketch.dxfin.DArr
 import co.buildlog.app.sketch.dxfin.DxfDrawing
 import co.buildlog.app.sketch.dxfin.DxfLimits
 import co.buildlog.app.sketch.dxfin.DxfText
@@ -13,6 +14,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -323,6 +325,29 @@ class LandDrawingTest {
         assertEquals(LandContours.RAMP.first(), d.lines.rgb[west])
         assertEquals(LandContours.RAMP.last(), d.lines.rgb[east])
         assertTrue(d.info.warnings.isEmpty())
+    }
+
+    /**
+     * Revisión final de la 0.25.0: «Cancelar» corta también el armado del dibujo (superficie, curvas y colores), no solo la
+     * lectura: no sale un dibujo que el usuario canceló.
+     */
+    @Test fun cancelar_cortaElArmadoDelDibujo() {
+        val surf = grid(201, 1.0) { dx, dy -> 2560.0 + 0.05 * dx + 0.02 * dy } // 80.000 triángulos
+        val d = data(alignments = listOf(axis("Eje 1", 100.0)), surfaces = listOf(surf))
+        fun cancels(block: () -> Unit) = try { block(); false } catch (e: CancellationException) { true }
+        assertTrue(cancels { LandDrawing.build(d, DxfLimits(), cancelled = { true }) })
+        // A mitad: después de unas cuantas consultas (armando la superficie o ya en sus curvas).
+        for (after in listOf(1, 2, 5, 20)) {
+            var n = 0
+            assertTrue("cancelado tras $after", cancels { LandDrawing.build(d, DxfLimits(), cancelled = { ++n > after }) })
+        }
+        // Cada parte larga lo mira por su cuenta.
+        assertTrue(cancels { LandTin.of(surf, true) { true } })
+        val tin = LandTin.of(surf, true)!!
+        assertTrue(cancels { tin.contours(2561.0, 0.01, DArr(16), { true }) { true } })
+        assertTrue(cancels { tin.grid(1.0, 200, 200, cancelled = { true }) })
+        // Sin cancelar, el mismo dibujo sale entero.
+        assertTrue(LandDrawing.build(d, DxfLimits(), cancelled = { false }).lines.count > 0)
     }
 
     @Test fun superficieDe400milTriangulos_conLosTopesDeFabrica_enMenosDe3Segundos() {

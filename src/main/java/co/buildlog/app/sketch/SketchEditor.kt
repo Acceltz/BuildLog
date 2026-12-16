@@ -293,14 +293,21 @@ fun SketchEditor(vm: MainVm, id: String) {
             runCatching {
                 val groups = Db.open(ctx).dao().allGroups()
                 // Los ejes del plano LandXML abierto salen de lo ya leído (planAxes): su archivo no se vuelve a leer.
-                SketchLinks.groupOf(s0, groups)?.let { ProjectAxis.load(ctx, it, groups, skip = s0.base?.file) } ?: emptyList()
+                // Si el efecto vuelve a empezar (entrar o salir de «solo ver» o de Medir) o se sale del editor, la lectura se corta.
+                SketchLinks.groupOf(s0, groups)?.let { ProjectAxis.load(ctx, it, groups, skip = s0.base?.file, cancelled = { !isActive }) } ?: emptyList()
             }.getOrDefault(emptyList())
         }
     }
-    // 0.25.0: los ejes del plano LandXML abierto (pasados por su ubicación) van antes que los del proyecto.
+    // 0.25.0: los ejes del plano LandXML abierto (pasados por su ubicación) van antes que los del proyecto. Se arman fuera del hilo
+    // de la pantalla (un punto por vértice: con un eje de millones de vértices trababa la pantalla; revisión final de la 0.25.0).
     val planLand = plan.drawing?.land
-    val planAxes = remember(planLand, ed.sk.base?.file, ed.sk.base?.fit, ed.sk.crs, ed.sk.geo, ed.sk.title, ed.sk.issued) {
-        planLand?.let { co.buildlog.app.sketch.landxml.LandAxes.of(ed.sk, it.alignments, it.warnings) } ?: emptyList()
+    var planAxes by remember { mutableStateOf<List<ProjectAxis.Axis>>(emptyList()) }
+    LaunchedEffect(planLand, ed.sk.base?.file, ed.sk.base?.fit, ed.sk.base?.how, ed.sk.base?.epsg, ed.sk.crs, ed.sk.geo, ed.sk.title, ed.sk.issued) {
+        val l = planLand; val s = ed.sk
+        if (l == null) { planAxes = emptyList(); return@LaunchedEffect }
+        planAxes = withContext(Dispatchers.Default) {
+            runCatching { co.buildlog.app.sketch.landxml.LandAxes.of(s, l.alignments, l.warnings) }.getOrDefault(emptyList())
+        }
     }
     // «Dónde estás» (0.25.0): la etiqueta «Tú · K0+338 · 3,2 m izq. · corte 1,20 m» y la hoja que abre. Se calcula fuera del hilo de
     // la pantalla y solo cuando cambia la ubicación (o llegan los ejes o los datos de un plano).
@@ -308,6 +315,8 @@ fun SketchEditor(vm: MainVm, id: String) {
     var meAt by remember { mutableStateOf<MeWhere?>(null) }
     // Los datos (ejes y superficies) del plano LandXML de un eje del proyecto que no es el abierto: se leen al abrir la hoja.
     var otherLand by remember { mutableStateOf<Pair<String, co.buildlog.app.sketch.landxml.LandData>?>(null) }
+    // Al salir del editor se sueltan (no quedan en memoria con el plano siguiente; revisión final de la 0.25.0).
+    DisposableEffect(Unit) { onDispose { co.buildlog.app.sketch.landxml.LandAxes.forget() } }
     LaunchedEffect(me, view, ed.sk.els, ed.sk.geo, ed.sk.crs, ed.sk.title, projAxes, planAxes, planLand, otherLand) {
         val m = me
         if (!view || m == null || !ed.sk.geo) { meAt = null; return@LaunchedEffect }
@@ -335,8 +344,11 @@ fun SketchEditor(vm: MainVm, id: String) {
         val f = whereFile
         if (!whereOpen || f == null || otherLand?.first == f) return@LaunchedEffect
         whereBusy = true
+        // A lo sumo los de un plano: los del anterior se sueltan antes de leer el nuevo.
+        otherLand = null
+        val open = plan.drawing
         try {
-            val r = withContext(Dispatchers.IO) { runCatching { co.buildlog.app.sketch.landxml.LandAxes.full(ctx, f) { !isActive } } }
+            val r = withContext(Dispatchers.IO) { runCatching { co.buildlog.app.sketch.landxml.LandAxes.full(ctx, f, open) { !isActive } } }
             r.onSuccess { otherLand = f to it }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 whereError = if (e is co.buildlog.app.sketch.dxfin.DxfError) e.message else "No se pudieron leer las cotas de ese plano."
@@ -493,7 +505,14 @@ fun SketchEditor(vm: MainVm, id: String) {
     // «Dónde queda» de la medida de ahora (coordenada y abscisa).
     val mRes = measure.res
     val mWhere = remember(mRes, ed.sk.crs, ed.sk.geo) { mRes?.takeIf { it.values.isNotEmpty() }?.let { Measure.where(it.at, ed.sk.crs, ed.sk.geo, Measure.whereLabel(measure.tool)) } }
-    val mFront = remember(mRes, ed.sk, projAxes, planAxes) { mRes?.let { r -> PlanMode.station(ed.sk, r.at, projAxes, planAxes)?.let { Measure.front(it.first, it.second) } } }
+    // Recorre los vértices de los ejes: fuera del hilo de la pantalla (revisión final de la 0.25.0).
+    var mFront by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(mRes, ed.sk, projAxes, planAxes) {
+        val r = mRes; val s = ed.sk; val prj = projAxes; val pa = planAxes
+        mFront = if (r == null) null else withContext(Dispatchers.Default) {
+            runCatching { PlanMode.station(s, r.at, prj, pa)?.let { Measure.front(it.first, it.second) } }.getOrNull()
+        }
+    }
     val card: @Composable (String?, Modifier) -> Unit = { header, modifier ->
         MeasureCard(measure, mName, { mName = it }, mWhere, mFront, measureBusy, header,
             onClose = { closeMeasure() }, onCopy = { copyMeasure() }, onReport = { sendMeasure() }, modifier = modifier)

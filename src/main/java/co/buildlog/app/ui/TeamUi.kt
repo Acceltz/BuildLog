@@ -92,7 +92,7 @@ private fun helpText(t: TeamConfig?): String {
     return "Con un equipo, cada ingeniero sube sus informes en PDF a una carpeta del Dropbox del administrador, solo con un código. " +
         "Los ingenieros no necesitan cuenta de Dropbox.\n\nEn la carpeta de Dropbox de cada proyecto vinculado se suben: los informes a " +
         "Informes › $me, los planos emitidos (PDF, DXF y LandXML) a Planos › $me y los videos de la cámara a Videos › $me. Cada cambio " +
-        "sube un archivo nuevo; nada se reemplaza ni se borra.\n\nLa app solo sube: no lee ni borra nada del Dropbox del equipo. Pero el código, " +
+        "sube un archivo nuevo; nada se reemplaza ni se borra.\n\nLa app solo sube archivos y lee los nombres de las carpetas de proyecto: no cambia ni borra nada del Dropbox del equipo. Pero el código, " +
         "usado por fuera de la app, sí permitiría borrar o reemplazar archivos de la carpeta del equipo (Dropbox guarda lo borrado al " +
         "menos 30 días): no lo compartas fuera del equipo. " +
         "Si se corta la señal, lo que falta sube solo cuando vuelva, y un video a medias sigue donde iba."

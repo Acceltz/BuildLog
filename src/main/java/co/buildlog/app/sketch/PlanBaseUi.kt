@@ -46,7 +46,11 @@ object PlanCache {
     @Synchronized fun get(id: String): DxfDrawing? = if (this.id == id) d else null
     /** Los planos que se le pegaron al dibujo guardado con [id] (0.24.0). */
     @Synchronized fun pasted(id: String): List<Pasted> = if (this.id == id) pasted else emptyList()
-    @Synchronized fun put(id: String, d: DxfDrawing, pasted: List<Pasted> = emptyList()) { this.id = id; this.d = d; this.pasted = pasted }
+    fun put(id: String, d: DxfDrawing, pasted: List<Pasted> = emptyList()) {
+        synchronized(this) { this.id = id; this.d = d; this.pasted = pasted }
+        // Si «Dónde estás» tenía leído este mismo plano, esa copia se suelta: ya está aquí (fuera del candado: LandAxes también mira aquí).
+        co.buildlog.app.sketch.landxml.LandAxes.forget(id)
+    }
 }
 
 /** Los textos del plano en el sistema del esquema (se dibujan encima del mapa: el fondo sin internet puede no traer letras). */
@@ -200,6 +204,8 @@ internal fun sameName(all: List<Sketch>, self: String, project: String): Map<Str
 fun withXrefs(c: Context, d: DxfDrawing, self: String, project: String, xrefs: Map<String, String>, lim: DxfLimits,
               cancelled: () -> Boolean): Pair<DxfDrawing, List<Pasted>> {
     val keys = PlanXref.keys(d)
+    // Antes de salir sin nada que pegar: un plano cancelado mientras se armaba su dibujo no se pone (revisión final de la 0.25.0).
+    if (cancelled()) throw CancellationException("Lectura cancelada")
     if (keys.isEmpty()) return d to emptyList()
     val dir = PlanStore.dir(c)
     val byName by lazy { sameName(SketchStore.all(c), self, project) }

@@ -67,6 +67,10 @@ object PlanMissing {
         "watersheds" to "Cuencas", "watershed" to "Cuencas", "cuencas" to "Cuencas",
         "breaklines" to "Líneas de quiebre", "breakline" to "Líneas de quiebre",
         "volumes" to "Volúmenes", "surfacevolumes" to "Volúmenes", "volúmenes" to "Volúmenes",
+        // Los nombres que pone el lector (LandXmlParse), ya en español (revisión final de la 0.25.0: caían en «Otros datos»).
+        "topografía" to "Levantamientos topográficos", "modelosderasante" to "Explanaciones", "monumentos" to "Mojones",
+        "superficiessintriángulos" to "Superficies sin triángulos", "superficiesdecuadrícula" to "Superficies de cuadrícula",
+        "superficiesdeotrotipo" to "Superficies de otro tipo",
     )
 
     fun of(info: DxfInfo): Summary {

@@ -5,12 +5,16 @@ import co.buildlog.app.sketch.Crs
 import co.buildlog.app.sketch.PlanCache
 import co.buildlog.app.sketch.ProjectAxis
 import co.buildlog.app.sketch.Sketch
+import co.buildlog.app.sketch.dxfin.DxfDrawing
 import co.buildlog.app.sketch.dxfin.DxfError
 import co.buildlog.app.sketch.dxfin.DxfLimits
 import co.buildlog.app.sketch.dxfin.Fit
+import co.buildlog.app.sketch.dxfin.How
 import co.buildlog.app.sketch.dxfin.PlanBase
 import co.buildlog.app.sketch.dxfin.PlanStore
 import java.io.File
+import java.io.IOException
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Los ejes de los planos LandXML del proyecto (0.25.0), emitidos o no: sirven de ejes del proyecto ([ProjectAxis]) para «Usar K…»
@@ -37,16 +41,29 @@ object LandAxes {
                 warnings)
         }
 
-    /** Los ejes del plano LandXML [s] ([data]: lo leído de su archivo, [warnings] sus avisos); vacío si no tiene plano de fondo o no va sobre el mapa. */
+    /**
+     * ¿El plano de fondo de [s] está ubicado sobre el mapa? No si el esquema no va sobre el mapa, ni si el plano quedó «Sin ubicar»
+     * (sin sistema y sin los dos puntos: se puso donde estaba quien lo abrió, así que sus abscisas no dicen nada del sitio;
+     * revisión final de la 0.25.0).
+     */
+    fun located(s: Sketch): Boolean {
+        val b = s.base ?: return false
+        return s.geo && !(b.how == How.MANUAL && b.epsg == 0)
+    }
+
+    /**
+     * Los ejes del plano LandXML [s] ([data]: lo leído de su archivo, [warnings] sus avisos); vacío si no tiene plano de fondo o no
+     * está ubicado sobre el mapa ([located]).
+     */
     fun of(s: Sketch, data: List<LxAlignment>, warnings: List<String> = emptyList()): List<ProjectAxis.Axis> {
         val b = s.base ?: return emptyList()
-        if (!s.geo) return emptyList()
+        if (!located(s)) return emptyList()
         return of(data, s.id, s.title, s.issued?.rev ?: 0, b.file, b.fit, s.crs, warnings)
     }
 
     /**
-     * Los ejes de los planos LandXML de [sketches]: los del proyecto ([belongs]), no en la papelera, sobre el mapa y con plano de
-     * fondo; [read] da los ejes del archivo de un plano (nulo si no es un LandXML o no se pudo leer: ese plano se salta) y [warn] los
+     * Los ejes de los planos LandXML de [sketches]: los del proyecto ([belongs]), no en la papelera, con plano de fondo ubicado sobre
+     * el mapa ([located]); [read] da los ejes del archivo de un plano (nulo si no es un LandXML o no se pudo leer: ese plano se salta) y [warn] los
      * avisos de esa lectura. Un archivo que usan varios esquemas en el mismo sitio (un duplicado) da sus ejes una vez.
      */
     fun collect(sketches: List<Sketch>, belongs: (Sketch) -> Boolean, warn: (PlanBase) -> List<String> = { emptyList() },
@@ -55,20 +72,25 @@ object LandAxes {
         val out = ArrayList<ProjectAxis.Axis>()
         for (s in sketches) {
             val b = s.base ?: continue
-            if (s.deletedAt != 0L || !s.geo || !belongs(s)) continue
+            if (s.deletedAt != 0L || !located(s) || !belongs(s)) continue
             if (!seen.add(b.file to b.fit)) continue
-            val axes = runCatching { read(b) }.getOrNull() ?: continue
+            val axes = runCatching { read(b) }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: continue
             out += of(s, axes, runCatching { warn(b) }.getOrNull().orEmpty())
         }
         return out
     }
 
-    /** En el teléfono: los ejes de los planos LandXML de [sketches] del proyecto (hacerlo fuera del hilo de la pantalla). */
-    fun load(c: Context, sketches: List<Sketch>, belongs: (Sketch) -> Boolean): List<ProjectAxis.Axis> {
+    /**
+     * En el teléfono: los ejes de los planos LandXML de [sketches] del proyecto (hacerlo fuera del hilo de la pantalla). [cancelled]
+     * corta la lectura (quien la pidió ya no la necesita: `{ !isActive }`); lo que se cortó no se recuerda.
+     */
+    fun load(c: Context, sketches: List<Sketch>, belongs: (Sketch) -> Boolean, cancelled: () -> Boolean = { false }): List<ProjectAxis.Axis> {
         val dir = PlanStore.dir(c)
-        return collect(sketches, belongs, { b -> PlanStore.file(dir, b.file)?.let { warnings(it) }.orEmpty() }) { b ->
-            PlanStore.file(dir, b.file)?.let { alignments(it) }
+        val out = collect(sketches, belongs, { b -> PlanStore.file(dir, b.file)?.let { warnings(it) }.orEmpty() }) { b ->
+            PlanStore.file(dir, b.file)?.let { alignments(it, cancelled = cancelled) }
         }
+        if (cancelled()) throw CancellationException("Lectura cancelada")
+        return out
     }
 
     private class Entry(val len: Long, val at: Long, val axes: List<LxAlignment>?, val warnings: List<String>)
@@ -76,21 +98,32 @@ object LandAxes {
     private val cache = object : LinkedHashMap<String, Entry>(KEEP, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > KEEP
     }
+    /** Un candado por archivo: dos pedidos del mismo archivo a la vez lo leen una sola vez (el segundo espera y usa la caché). */
+    private val locks = HashMap<String, Any>()
 
     /**
      * Los ejes del archivo [f] (nulo si no es un LandXML o no se pudo leer: nunca lanza). Se recuerda por ruta, tamaño y fecha: el
-     * mismo archivo no se vuelve a leer mientras no cambie; uno que no es LandXML tampoco se vuelve a mirar.
+     * mismo archivo no se vuelve a leer mientras no cambie; uno que no es LandXML (o dañado) tampoco se vuelve a mirar. Lo pasajero
+     * no se recuerda (revisión final de la 0.25.0): una lectura cortada ([cancelled]), sin memoria o con un error del disco da nulo
+     * esta vez y se vuelve a intentar la próxima. Dos pedidos del mismo archivo a la vez lo leen una sola vez.
      */
-    fun alignments(f: File, limits: DxfLimits = DxfLimits.forDevice(null)): List<LxAlignment>? {
+    fun alignments(f: File, limits: DxfLimits = DxfLimits.forDevice(null), cancelled: () -> Boolean = { false }): List<LxAlignment>? {
         val key = f.path
-        val len = f.length(); val at = f.lastModified()
-        synchronized(cache) { cache[key]?.takeIf { it.len == len && it.at == at }?.let { return it.axes } }
-        val got = runCatching {
-            if (!f.isFile || !looks(f)) null
-            else f.inputStream().buffered(1 shl 16).use { LandXmlReader.read(it, limits, setOf(LandPart.ALIGNMENTS)) }
-        }.getOrNull()
-        synchronized(cache) { cache[key] = Entry(len, at, got?.alignments, got?.warnings.orEmpty()) }
-        return got?.alignments
+        val lock = synchronized(cache) { locks.getOrPut(key) { Any() } }
+        synchronized(lock) {
+            val len = f.length(); val at = f.lastModified()
+            synchronized(cache) { cache[key]?.takeIf { it.len == len && it.at == at }?.let { return it.axes } }
+            if (cancelled()) return null
+            val got = try {
+                if (!f.isFile || !looks(f)) null
+                else f.inputStream().buffered(1 shl 16).use { LandXmlReader.read(it, limits, setOf(LandPart.ALIGNMENTS), cancelled = cancelled) }
+            } catch (e: CancellationException) { return null
+            } catch (e: OutOfMemoryError) { return null
+            } catch (e: IOException) { return null
+            } catch (e: Exception) { null } // no es un LandXML o está dañado: eso no cambia hasta que cambie el archivo
+            synchronized(cache) { cache[key] = Entry(len, at, got?.alignments, got?.warnings.orEmpty()) }
+            return got?.alignments
+        }
     }
 
     /** Los avisos de la última lectura de [f] con [alignments] (topes, partes dañadas), sin leer nada; vacío si no se ha leído. */
@@ -109,22 +142,57 @@ object LandAxes {
 
     // ---------- los datos completos de un plano (para la hoja «Dónde estás») ----------
 
+    /** Lo que se le dice al usuario cuando con el plano abierto ya no cabe otro (revisión final de la 0.25.0). */
+    const val NO_ROOM = "Con el plano abierto ya no caben en la memoria del teléfono las cotas de ese otro plano. Ábrelo a él para verlas."
+
+    /** Los datos de otro plano leídos con [full]: a lo sumo uno, y se sueltan al salir del editor ([forget]). */
     private var last: Pair<String, LandData>? = null
 
-    /** Lo que ya se leyó del plano [file] con [full] (o el plano abierto hace poco), sin leer nada; nulo si no está. */
-    @Synchronized fun fullCached(file: String): LandData? =
-        last?.takeIf { it.first == file }?.second ?: runCatching { PlanCache.get(file)?.land }.getOrNull()
+    /**
+     * Lo que ya está en memoria del plano [file], sin leer nada: si es el plano abierto, sus datos ([PlanCache]; entonces la copia
+     * leída con [full], si había, se suelta); si no, lo leído con [full]. Nulo si no está.
+     */
+    fun fullCached(file: String): LandData? {
+        val open = runCatching { PlanCache.get(file)?.land }.getOrNull()
+        if (open != null) { forget(file); return open }
+        return synchronized(this) { last?.takeIf { it.first == file }?.second }
+    }
+
+    /** Suelta los datos de otro plano leídos con [full]: los del archivo [file] o, sin él, los que haya. */
+    @Synchronized fun forget(file: String? = null) { if (file == null || last?.first == file) last = null }
+
+    /** El archivo cuyos datos se tienen de [full] (para las pruebas). */
+    internal val held: String? @Synchronized get() = last?.first
 
     /**
-     * Ejes y superficies del plano [file] (lo que «Dónde estás» necesita de un plano LandXML que no es el abierto), con caché de uno.
-     * Hacerlo fuera del hilo de la pantalla. Lanza [DxfError] con el mensaje para el usuario si no se puede leer.
+     * Los topes para leer otro plano junto al plano [open] que ya está en memoria: lo que queda de [lim] después de sus líneas, sus
+     * puntos, sus textos y sus superficies (dos planos grandes no caben a la vez en un teléfono de 2 GB, como con las referencias
+     * externas). Nulo si ya no queda nada.
      */
-    fun full(c: Context, file: String, cancelled: () -> Boolean = { false }): LandData {
+    internal fun room(lim: DxfLimits, open: DxfDrawing?): DxfLimits? {
+        if (open == null) return lim
+        val surf = open.land?.surfaces?.sumOf { it.nPts.toLong() + it.nTri } ?: 0L
+        val room = lim.maxVertices.toLong() - open.lines.vertices - open.points.count - surf
+        val roomEnt = lim.maxEntities.toLong() - open.lines.count - open.points.count - open.texts.size
+        if (room <= 0 || roomEnt <= 0) return null
+        return lim.copy(maxVertices = room.toInt(), maxEntities = roomEnt.toInt())
+    }
+
+    /**
+     * Ejes y superficies del plano [file] (lo que «Dónde estás» necesita de un plano LandXML que no es el abierto), leídos con lo
+     * que queda de los topes del teléfono después del plano abierto [open]; se guarda a lo sumo uno (el anterior se suelta antes de
+     * leer). Hacerlo fuera del hilo de la pantalla. Lanza [DxfError] con el mensaje para el usuario si no se puede leer o no cabe.
+     */
+    fun full(c: Context, file: String, open: DxfDrawing?, cancelled: () -> Boolean = { false }): LandData =
+        full(file, PlanStore.file(PlanStore.dir(c), file), open, DxfLimits.forDevice(null), cancelled)
+
+    internal fun full(file: String, f: File?, open: DxfDrawing?, lim: DxfLimits, cancelled: () -> Boolean = { false }): LandData {
         fullCached(file)?.let { return it }
-        val f = PlanStore.file(PlanStore.dir(c), file)?.takeIf { it.isFile }
-            ?: throw DxfError("El archivo de ese plano no está en este teléfono.")
-        val data = f.inputStream().buffered(1 shl 16).use {
-            LandXmlReader.read(it, DxfLimits.forDevice(null), setOf(LandPart.ALIGNMENTS, LandPart.SURFACES), cancelled = cancelled)
+        forget()
+        val room = room(lim, open) ?: throw DxfError(NO_ROOM)
+        val src = f?.takeIf { it.isFile } ?: throw DxfError("El archivo de ese plano no está en este teléfono.")
+        val data = src.inputStream().buffered(1 shl 16).use {
+            LandXmlReader.read(it, room, setOf(LandPart.ALIGNMENTS, LandPart.SURFACES), cancelled = cancelled)
         }
         synchronized(this) { last = file to data }
         return data

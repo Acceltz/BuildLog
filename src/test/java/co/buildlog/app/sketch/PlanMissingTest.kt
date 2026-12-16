@@ -149,4 +149,32 @@ class PlanMissingTest {
         assertEquals(20 + 2 + 1, m.total)
         assertTrue(PlanMissing.request(m, "via.dxf", pdfSheets = false).contains("- Y faltan otros 2 planos pegados."))
     }
+
+    /**
+     * Revisión final de la 0.25.0: lo que el lector de LandXML deja por fuera (con sus nombres en español) sale con su nombre en la
+     * hoja y en el pedido, no en «Otros datos del archivo». Del archivo de verdad: lector → dibujo → hoja.
+     */
+    @Test fun loQueElLandXmlNoMuestra_saleConSuNombre() {
+        val xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<LandXML xmlns=\"http://www.landxml.org/schema/LandXML-1.2\" version=\"1.2\">\n" +
+            "<Units><Metric linearUnit=\"meter\" areaUnit=\"squareMeter\" volumeUnit=\"cubicMeter\"/></Units>\n" +
+            "<Alignments><Alignment name=\"Eje 1\" staStart=\"0\"><CoordGeom><Line><Start>2070000 4880000</Start><End>2070000 4880100</End></Line>" +
+            "</CoordGeom></Alignment></Alignments>\n" +
+            "<Surfaces><Surface name=\"Malla\"><Definition surfType=\"grid\"/></Surface><Surface name=\"Otra\"><Definition surfType=\"grade\"/></Surface>" +
+            "<Surface name=\"Solo puntos\"/></Surfaces>\n" +
+            "<Survey/><GradeModel/><Monuments><Monument name=\"M-1\"/><Monument name=\"M-2\"/><Monument name=\"M-3\"/></Monuments>" +
+            "<Roadways><Roadway name=\"Corredor 1\"/></Roadways>\n</LandXML>\n"
+        val data = co.buildlog.app.sketch.landxml.LandXmlReader.read(java.io.ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
+        val m = PlanMissing.of(co.buildlog.app.sketch.landxml.LandDrawing.build(data).info)
+        assertNull(m.item(PlanMissing.LAND_OTHERS))
+        assertEquals(1, m.item("Levantamientos topográficos")!!.count)
+        assertEquals(1, m.item("Explanaciones")!!.count)
+        assertEquals(3, m.item("Mojones")!!.count)
+        assertEquals(1, m.item("Superficies de cuadrícula")!!.count)
+        assertEquals(1, m.item("Superficies de otro tipo")!!.count)
+        assertEquals(1, m.item("Superficies sin triángulos")!!.count)
+        assertEquals(1, m.item(PlanMissing.CORRIDORS)!!.count)
+        val pedido = PlanMissing.request(m, "via-de-prueba.xml", pdfSheets = false)
+        assertFalse(pedido, pedido.contains(PlanMissing.LAND_OTHERS.lowercase()))
+        assertTrue(pedido, pedido.contains("mojones (3)") && pedido.contains("superficies de cuadrícula (1)"))
+    }
 }

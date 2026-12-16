@@ -101,13 +101,20 @@ object LandDrawing {
     private val WHAT = arrayOf("eje" to "ejes", "marca de abscisa" to "marcas de abscisa", "tubo" to "tubos", "pozo" to "pozos",
         "punto" to "puntos", "parcela" to "parcelas", "línea de rasgo" to "líneas de rasgo", "texto" to "textos")
 
-    fun build(data: LandData, limits: DxfLimits = DxfLimits()): DxfDrawing = build(data, limits, null)
+    /**
+     * El dibujo de [data] con los topes [limits]. [cancelled] (revisión final de la 0.25.0: «Cancelar» no paraba aquí) se consulta
+     * en cada superficie y cada cota, y cada [CHECK_EVERY] triángulos al armar la superficie, sacarle curvas o colores: si da
+     * verdadero, se corta con [CancellationException].
+     */
+    fun build(data: LandData, limits: DxfLimits = DxfLimits(), cancelled: () -> Boolean = { false }): DxfDrawing = make(data, limits, null, cancelled)
 
     /**
      * Lo mismo; [hook] es solo para las pruebas: se llama antes de cada superficie en cada pasada (0 maestras, 1 las demás
      * curvas, 2 colores) y puede tirar un [OutOfMemoryError] de mentira.
      */
-    internal fun build(data: LandData, limits: DxfLimits, hook: ((surface: Int, phase: Int) -> Unit)?): DxfDrawing {
+    internal fun build(data: LandData, limits: DxfLimits, hook: ((surface: Int, phase: Int) -> Unit)?): DxfDrawing = make(data, limits, hook) { false }
+
+    private fun make(data: LandData, limits: DxfLimits, hook: ((surface: Int, phase: Int) -> Unit)?, cancelled: () -> Boolean): DxfDrawing {
         val t0 = System.nanoTime()
         val names = ArrayList<String>(); val colors = ArrayList<Int>(); val offs = ArrayList<Boolean>()
         fun layer(n: String, rgb: Int, off: Boolean = false): Int { names += n; colors += rgb; offs += off; return names.size - 1 }
@@ -151,6 +158,7 @@ object LandDrawing {
         var cur: LandTin? = null; var curI = -1
         var full = false
         for (phase in 0 until 3) for (i in 0 until nS) {
+            stopIf(cancelled)
             val st = sf[i]
             if (st.skip || st.failed) continue
             try {
@@ -161,11 +169,11 @@ object LandDrawing {
                 val have = cur
                 val tin = if (curI == i && have != null && (have.hasTwins || !twins)) have else {
                     cur = null; curI = -1 // la anterior se suelta antes de armar la siguiente
-                    LandTin.of(data.surfaces[i], twins).also { cur = it; curI = i }
+                    LandTin.of(data.surfaces[i], twins, cancelled).also { cur = it; curI = i }
                 }
                 if (tin == null) { st.skip = true; continue } // ningún triángulo sano
-                if (phase < 2) full = contourPass(st, tin, phase == 0, o, lCurves[i])
-                else colorsOf(st, tin, o, lColors[i])
+                if (phase < 2) full = contourPass(st, tin, phase == 0, o, lCurves[i], cancelled)
+                else colorsOf(st, tin, o, lColors[i], cancelled)
             } catch (e: OutOfMemoryError) {
                 // Último recurso: esa superficie (sus curvas y sus colores) se quita; lo demás sigue.
                 cur = null; curI = -1
@@ -455,7 +463,7 @@ object LandDrawing {
      * cada quinta, más gruesas y con su cota) o las demás, hasta donde quepan. Verdadero si una ya no cupo (no se buscan más
      * curvas en ninguna superficie).
      */
-    private fun contourPass(st: Surf, tin: LandTin, masters: Boolean, o: Out, l: Int): Boolean {
+    private fun contourPass(st: Surf, tin: LandTin, masters: Boolean, o: Out, l: Int, cancelled: () -> Boolean): Boolean {
         if (st.step.isNaN()) st.step = LandContours.interval(tin.zmin, tin.zmax)
         val step = st.step
         val buf = DArr(4096)
@@ -464,9 +472,10 @@ object LandDrawing {
             val master = Math.floorMod(k, LandContours.MASTER_EVERY) == 0L
             if (master != masters) continue
             if (full) { st.leftLevel(master); continue }
+            stopIf(cancelled)
             val z = LandContours.level(k, step)
             val label = LandContours.label(z, step)
-            tin.contours(z, CONTOUR_TOL, buf) { b ->
+            tin.contours(z, CONTOUR_TOL, buf, cancelled) { b ->
                 if (!o.line(b.a, 0, b.n / 2, l, C_CONTOURS, if (master) THICK else THIN)) { full = true; false }
                 else { st.curves++; if (master) contourLabels(b, label, o, l); true }
             }
@@ -502,7 +511,7 @@ object LandDrawing {
      * media; si son más de los que caben ([MAX_COLOR_FILLS] o lo que quede de los topes), una rejilla de cuadros con la cota de
      * su centro (solo los que caen en la superficie), los vecinos del mismo color de una fila juntos, y un aviso.
      */
-    private fun colorsOf(st: Surf, tin: LandTin, o: Out, l: Int) {
+    private fun colorsOf(st: Surf, tin: LandTin, o: Out, l: Int, cancelled: () -> Boolean) {
         val room = min(MAX_COLOR_FILLS.toLong(), min(o.entRoom, o.vertRoom / 5)).toInt()
         // Con muy poco lugar, una rejilla de unos pocos cuadros no le sirve a nadie: mejor sin colores y con el aviso.
         if (room <= 0 || (tin.triangles > room && room < MIN_COLOR_CELLS)) {
@@ -520,6 +529,7 @@ object LandDrawing {
         if (tin.triangles <= room) {
             val ok = tin.ok; val tri = tin.tri; val xyz = tin.xyz
             for (q in ok.indices) {
+                if (q and (CHECK_EVERY - 1) == 0) stopIf(cancelled)
                 val t = ok[q]
                 val a = tri[3 * t]; val b = tri[3 * t + 1]; val c = tri[3 * t + 2]
                 r[0] = xyz[3 * a]; r[1] = xyz[3 * a + 1]; r[2] = xyz[3 * b]; r[3] = xyz[3 * b + 1]; r[4] = xyz[3 * c]; r[5] = xyz[3 * c + 1]
@@ -532,7 +542,7 @@ object LandDrawing {
         val w = tin.xmax - tin.xmin; val h = tin.ymax - tin.ymin
         val cell = LandContours.cell(w, h, room) ?: return
         val nx = ceil(w / cell).toInt().coerceAtLeast(1); val ny = ceil(h / cell).toInt().coerceAtLeast(1)
-        val g = tin.grid(cell, nx, ny)
+        val g = tin.grid(cell, nx, ny, cancelled = cancelled)
         for (k in 0 until ny) {
             var i = 0
             while (i < nx) {

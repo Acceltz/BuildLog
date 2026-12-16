@@ -1,10 +1,15 @@
 package co.buildlog.app.sketch
 
+import co.buildlog.app.sketch.dxfin.DxfError
+import co.buildlog.app.sketch.dxfin.DxfLimits
 import co.buildlog.app.sketch.dxfin.Fit
 import co.buildlog.app.sketch.dxfin.How
 import co.buildlog.app.sketch.dxfin.PlanBase
 import co.buildlog.app.sketch.landxml.LandAxes
 import co.buildlog.app.sketch.landxml.LandData
+import co.buildlog.app.sketch.landxml.LandDrawing
+import co.buildlog.app.sketch.landxml.LandQuery
+import co.buildlog.app.sketch.landxml.LandXmlReader
 import co.buildlog.app.sketch.landxml.LxAlignment
 import co.buildlog.app.sketch.landxml.LxProfile
 import co.buildlog.app.sketch.landxml.LxSurface
@@ -328,5 +333,133 @@ class EjeLandXmlTest {
         assertEquals(8.0, off, 1e-6)
         assertNotNull(PlanMode.station(s, P(e0 + 100, n0 + 58), listOf(cerca)))
         assertEquals(100.0, PlanMode.station(s, P(e0 + 100, n0 + 58), listOf(cerca))!!.first, 1e-6)
+    }
+
+    // ---------- Revisión final de la 0.25.0 ----------
+
+    @Test fun planoSinUbicar_noDaEjes_niSeLeeSuArchivo() {
+        // Sin sistema y sin los dos puntos («Sin ubicar»): quedó donde estaba quien lo abrió, su abscisa no dice nada del sitio.
+        val u = plano("u", 7).let { it.copy(base = it.base!!.copy(how = How.MANUAL, epsg = 0)) }
+        assertFalse(LandAxes.located(u))
+        assertTrue(LandAxes.of(u, listOf(lx())).isEmpty())
+        val leidos = ArrayList<String>()
+        assertTrue(LandAxes.collect(listOf(u), { true }) { b -> leidos += b.file; listOf(lx()) }.isEmpty())
+        assertTrue(leidos.isEmpty())
+        // Sin ejes no hay «Tú · K…» con ese plano.
+        val p = P(e0 + 100, n0 + 45)
+        assertNull(MeWhere.of(u.copy(els = emptyList()), p, LandAxes.of(u, listOf(lx())), emptyList()) { null })
+        // Con el sistema escogido a mano, o ubicado con dos puntos, sí.
+        val m = plano("m", 7).let { it.copy(base = it.base!!.copy(how = How.MANUAL)) }
+        assertTrue(LandAxes.located(m)); assertEquals(1, LandAxes.of(m, listOf(lx())).size)
+        val dos = plano("d", 7).let { it.copy(base = it.base!!.copy(how = How.POINTS)) }
+        assertEquals(1, LandAxes.of(dos, listOf(lx())).size)
+    }
+
+    private val head = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<LandXML xmlns=\"http://www.landxml.org/schema/LandXML-1.2\" version=\"1.2\">\n" +
+        "<Units><Metric linearUnit=\"meter\" areaUnit=\"squareMeter\" volumeUnit=\"cubicMeter\"/></Units>\n"
+    private val eje = "<Alignments><Alignment name=\"Eje 1\" staStart=\"1000\"><CoordGeom><Line><Start>${n0 + 50} ${e0 + 10}</Start>" +
+        "<End>${n0 + 50} ${e0 + 190}</End></Line></CoordGeom></Alignment></Alignments>\n"
+    private val terrenoXml = "<Surfaces><Surface name=\"Terreno natural\"><Definition surfType=\"TIN\"><Pnts>" +
+        "<P id=\"1\">$n0 $e0 2560</P><P id=\"2\">$n0 ${e0 + 200} 2562</P><P id=\"3\">${n0 + 100} ${e0 + 200} 2567</P><P id=\"4\">${n0 + 100} $e0 2565</P>" +
+        "</Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface></Surfaces>\n"
+
+    private fun archivo(surface: Boolean = false): File {
+        val f = File.createTempFile("via-de-prueba", ".xml")
+        f.writeText(head + eje + (if (surface) terrenoXml else "") + "</LandXML>\n")
+        return f
+    }
+
+    @Test fun ejesDelArchivo_loPasajeroNoSeRecuerda() {
+        val f = archivo()
+        val orig = LandXmlReader.newParser
+        try {
+            // Cortada a mitad (la segunda consulta ya es dentro del lector): nulo, y no se recuerda.
+            var n = 0
+            assertNull(LandAxes.alignments(f, cancelled = { ++n > 1 }))
+            assertTrue(n > 1)
+            // Sin memoria o con un error del disco: nulo esta vez.
+            LandXmlReader.newParser = { throw OutOfMemoryError("prueba") }
+            assertNull(LandAxes.alignments(f))
+            LandXmlReader.newParser = { throw java.io.IOException("prueba") }
+            assertNull(LandAxes.alignments(f))
+            // La próxima vez se lee de verdad.
+            LandXmlReader.newParser = orig
+            assertEquals(1, LandAxes.alignments(f)!!.size)
+        } finally { LandXmlReader.newParser = orig; f.delete() }
+    }
+
+    @Test fun ejesDelArchivo_dosPedidosALaVez_unaSolaLectura() {
+        val f = archivo()
+        val orig = LandXmlReader.newParser
+        val lecturas = java.util.concurrent.atomic.AtomicInteger()
+        try {
+            LandXmlReader.newParser = { lecturas.incrementAndGet(); Thread.sleep(300); orig() }
+            val got = arrayOfNulls<List<co.buildlog.app.sketch.landxml.LxAlignment>>(2)
+            val hilos = (0..1).map { i -> Thread { got[i] = LandAxes.alignments(f) } }
+            hilos.forEach { it.start() }; hilos.forEach { it.join() }
+            assertEquals(1, lecturas.get())
+            assertEquals(1, got[0]!!.size)
+            assertSame(got[0], got[1])
+        } finally { LandXmlReader.newParser = orig; f.delete() }
+    }
+
+    @Test fun datosDeOtroPlano_conLoQueQuedaDelAbierto_aLoSumoUno_ySeSueltan() {
+        val a = archivo(surface = true); val b = archivo(surface = true)
+        try {
+            LandAxes.forget()
+            val lim = DxfLimits()
+            val da = LandAxes.full("planoA", a, null, lim)
+            assertEquals(1, da.surfaces.size)
+            assertSame(da, LandAxes.fullCached("planoA"))
+            // Otro plano: el anterior se suelta antes de leer (a lo sumo uno en memoria, también mientras se lee).
+            var heldWhileReading: String? = "sin mirar"
+            val db = LandAxes.full("planoB", b, null, lim, cancelled = { heldWhileReading = LandAxes.held; false })
+            assertNull(heldWhileReading)
+            assertNull(LandAxes.fullCached("planoA"))
+            assertEquals("planoB", LandAxes.held)
+            // Al salir del editor, nada.
+            LandAxes.forget()
+            assertNull(LandAxes.held)
+            // Se lee con lo que queda después del plano abierto.
+            val open = LandDrawing.build(db)
+            val used = open.lines.vertices + open.points.count + 4 + 2 // sus líneas, sus puntos y su superficie (4 puntos, 2 triángulos)
+            assertEquals(1000 - used, LandAxes.room(DxfLimits(maxVertices = 1000), open)!!.maxVertices)
+            assertEquals(lim, LandAxes.room(lim, null))
+            // Si ya no cabe nada, se dice, sin leer.
+            val full = DxfLimits(maxVertices = used)
+            assertNull(LandAxes.room(full, open))
+            val e = try { LandAxes.full("planoA", a, open, full); null } catch (x: DxfError) { x.message }
+            assertEquals(LandAxes.NO_ROOM, e)
+            assertNull(LandAxes.held)
+            // Abrir como plano el que «Dónde estás» tenía leído: esa copia se suelta y se usan los datos del plano abierto.
+            LandAxes.full("planoB", b, null, lim)
+            assertEquals("planoB", LandAxes.held)
+            PlanCache.put("planoB", open)
+            assertNull(LandAxes.held)
+            assertSame(open.land, LandAxes.fullCached("planoB"))
+        } finally { a.delete(); b.delete(); LandAxes.forget() }
+    }
+
+    @Test fun seccionCortadaDondeEstas_redondeadaComoLaAbscisa() {
+        val a = lx()
+        assertEquals("Sección en la K1+338", MeWhere.sectionTitle(LandQuery.Section(1338.47, "", false, null, null, null, "Terreno natural"), a))
+        assertEquals("Sección en la K1+340,25", MeWhere.sectionTitle(LandQuery.Section(1340.25, "S-1", true, null, null, null, null), a))
+    }
+
+    /**
+     * Lo de la pantalla del editor que no se puede correr en el PC (Compose), mirado en su código: los ejes del plano abierto y la
+     * abscisa de la medida se calculan fuera del hilo de la pantalla; la lectura de los ejes del proyecto se corta al salir o al
+     * volver a empezar; los datos de otro plano se leen con lo que queda del abierto y se sueltan al salir del editor.
+     */
+    @Test fun editor_loPesadoFueraDelHilo_yLoDeOtroPlanoSeSuelta() {
+        val ed = File("src/main/java/co/buildlog/app/sketch/SketchEditor.kt").readText()
+        assertFalse(ed.contains("val planAxes = remember("))
+        assertTrue(ed.contains("planAxes = withContext(Dispatchers.Default)"))
+        assertFalse(ed.contains("val mFront = remember("))
+        assertTrue(ed.contains("mFront = if (r == null) null else withContext(Dispatchers.Default)"))
+        assertTrue(ed.contains("ProjectAxis.load(ctx, it, groups, skip = s0.base?.file, cancelled = { !isActive })"))
+        assertTrue(ed.contains("DisposableEffect(Unit) { onDispose { co.buildlog.app.sketch.landxml.LandAxes.forget() } }"))
+        assertTrue(ed.contains("LandAxes.full(ctx, f, open) { !isActive }"))
+        assertTrue(File("src/main/java/co/buildlog/app/sketch/AbscisaGps.kt").readText().contains("ProjectAxis.load(ctx, groupId, groups, cancelled = { !isActive })"))
     }
 }

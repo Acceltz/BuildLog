@@ -109,7 +109,13 @@ object DxfReader {
         while (n < head.size) { val r = inp.read(head, n, head.size - n); if (r < 0) break; n += r }
         inp.reset()
         if (DwgReader.isDwg(head, n)) return DwgReader.read(inp, (input as? FileInputStream)?.channel, limits, progress, cancelled)
-        if (LandXmlReader.isLandFile(head, n)) return LandDrawing.build(LandXmlReader.read(inp, limits, LandPart.ALL, progress, cancelled), limits)
+        if (LandXmlReader.isLandFile(head, n)) {
+            // «Cancelar» también mientras se arma el dibujo (curvas de nivel y colores de una superficie grande: segundos en un
+            // teléfono; revisión final de la 0.25.0), y una última vez al terminar.
+            val d = LandDrawing.build(LandXmlReader.read(inp, limits, LandPart.ALL, progress, cancelled), limits, cancelled)
+            if (cancelled()) throw CancellationException("Lectura cancelada")
+            return d
+        }
         return Parser(inp, limits, progress, cancelled).run()
     }
 
@@ -141,7 +147,8 @@ object DxfReader {
         val t = s.removePrefix("\u00EF\u00BB\u00BF").trimStart()
         if (t.isEmpty()) return EMPTY
         val first = t.substringBefore('\n').trim()
-        return if (first.isNotEmpty() && first.length <= 6 && first.all { it.isDigit() || it == '-' }) null else NOT_DXF
+        // Ni DXF ni DWG ni LandXML: se nombran los tres (revisión final de la 0.25.0: decía solo «DXF»).
+        return if (first.isNotEmpty() && first.length <= 6 && first.all { it.isDigit() || it == '-' }) null else LandXmlReader.NOT_LAND
     }
 }
 

@@ -25,11 +25,11 @@ class LandPickTest {
         val h = LandPick.at(data, at(10.2, 10.1), 0.0)!!
         assertEquals("Pozo PZ-1", h.title)
         assertEquals(listOf(
-            "Cota de tapa" to "2560,50 m",
-            "Cota de fondo" to "2557,00 m",
+            "Cota de tapa" to "2.560,50 m",
+            "Cota de fondo" to "2.557,00 m",
             "Profundidad" to "3,30 m", // tapa − la batea más baja (2.557,20)
-            "Llega T-1" to "batea 2557,30 m",
-            "Sale T-2" to "batea 2557,20 m",
+            "Llega T-1" to "batea 2.557,30 m",
+            "Sale T-2" to "batea 2.557,20 m",
             "Tamaño" to "1,20 m",
             "Red" to "Red sanitaria",
         ), h.rows)
@@ -39,7 +39,7 @@ class LandPickTest {
     @Test fun pozo_sinBateas_profundidadHastaElFondo_yLoQueNoSeSabeNoSale() {
         val s = LxStruct("PZ-9", "", "", at(0.0, 0.0), 2560.0, 2558.25, null, emptyMap())
         val d = LandData(9377, null, "", emptyList(), emptyList(), listOf(s, pz3), emptyList(), emptyList(), emptyList())
-        assertEquals(listOf("Cota de tapa" to "2560,00 m", "Cota de fondo" to "2558,25 m", "Profundidad" to "1,75 m"), LandPick.at(d, at(0.0, 0.0), 0.1)!!.rows)
+        assertEquals(listOf("Cota de tapa" to "2.560,00 m", "Cota de fondo" to "2.558,25 m", "Profundidad" to "1,75 m"), LandPick.at(d, at(0.0, 0.0), 0.1)!!.rows)
         val h = LandPick.at(d, at(90.0, 10.0), 0.1)!!
         assertEquals("Pozo PZ-3", h.title)
         assertEquals(emptyList<Pair<String, String>>(), h.rows)
@@ -58,8 +58,8 @@ class LandPickTest {
         assertEquals(listOf(
             "Diámetro" to "450 mm",
             "Material" to "PVC",
-            "Batea al comienzo" to "2557,20 m en PZ-1",
-            "Batea al final" to "2556,80 m en PZ-2",
+            "Batea al comienzo" to "2.557,20 m en PZ-1",
+            "Batea al final" to "2.556,80 m en PZ-2",
             "Pendiente" to "1,00 %", // (2.557,20 − 2.556,80) / 40 m
             "Largo" to "40,00 m",
             "Red" to "Red sanitaria",
@@ -73,7 +73,7 @@ class LandPickTest {
         val h = LandPick.at(d, at(10.0, -10.0), 0.5)!!
         assertEquals(listOf(
             "Diámetro" to "1,20 m",
-            "Batea al comienzo" to "2556,10 m en PZ-1", // el tubo no la trae: la dice su pozo
+            "Batea al comienzo" to "2.556,10 m en PZ-1", // el tubo no la trae: la dice su pozo
             "Pendiente" to "2,50 %",
             "Largo" to "40,00 m",
         ), h.rows)
@@ -85,7 +85,7 @@ class LandPickTest {
         assertEquals(listOf(
             "Código" to "BV",
             "Descripción" to "Borde de vía",
-            "Cota" to "2558,75 m",
+            "Cota" to "2.558,75 m",
             "Este" to "4.880.030,00",
             "Norte" to "2.070.030,00",
         ), h.rows)
