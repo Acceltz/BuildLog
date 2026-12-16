@@ -46,7 +46,7 @@ internal class LandXmlFull : RuntimeException("Tope de vértices") {
  * Una línea que se va armando (un eje, el borde de una parcela, una línea de rasgo), elemento por elemento y en orden. Cada vértice
  * se reserva en [vtx] antes de guardarlo; si no cabe, [LandXmlFull]. [z] por vértice (NaN si no se sabe; solo con [withZ]).
  */
-internal class LandXmlLine(private val vtx: LandXmlBudget, private val withZ: Boolean) {
+internal class LandXmlLine(private val vtx: LandXmlBudget, private val withZ: Boolean, private val cancelled: () -> Boolean = { false }) {
     private var xy = DoubleArray(64)
     private var zs = if (withZ) DoubleArray(32) else DoubleArray(0)
     var n = 0
@@ -65,6 +65,8 @@ internal class LandXmlLine(private val vtx: LandXmlBudget, private val withZ: Bo
     val lastY get() = xy[2 * n - 1]
 
     private fun push(x: Double, y: Double, z: Double) {
+        // Una curva puede dar millones de vértices: cancelar también se mira aquí.
+        if ((n and 0xFFFF) == 0xFFFF && cancelled()) throw kotlin.coroutines.cancellation.CancellationException("Lectura cancelada")
         if (!vtx.take(1)) throw LandXmlFull()
         if (2 * n + 2 > xy.size) xy = xy.copyOf(grow(xy.size, 2 * n + 2, 2))
         xy[2 * n] = x; xy[2 * n + 1] = y
@@ -92,6 +94,9 @@ internal class LandXmlLine(private val vtx: LandXmlBudget, private val withZ: Bo
         else if (n > 0) return
         to(x, y, z)
     }
+
+    /** El rumbo al final es el del último tramo (tras una línea quebrada). */
+    fun aim() { if (n >= 2) dir = atan2(lastY - xy[2 * n - 3], lastX - xy[2 * n - 4]) }
 
     /** Antes de agregar [k] vértices de una vez: si no caben (o [k] no es un número), [LandXmlFull] sin reservar memoria. */
     fun need(k: Double) { if (!(k <= vtx.left.toDouble())) throw LandXmlFull() }

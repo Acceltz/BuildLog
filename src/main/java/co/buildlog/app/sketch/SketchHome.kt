@@ -191,7 +191,8 @@ private fun AgainDialog(s: Sketch, onKeep: () -> Unit, onAgain: () -> Unit, onCa
 // ---------- Archivos ----------
 
 /** Un archivo o carpeta de una carpeta del teléfono a la que Android dio permiso. */
-private data class DocItem(val name: String, val id: String, val dir: Boolean, val size: Long)
+/** [land]: un .xml o .zip que por dentro es (o no) un LandXML; nulo si no se miró (no es .xml ni .zip, o ya se miraron muchos). */
+private data class DocItem(val name: String, val id: String, val dir: Boolean, val size: Long, val land: Boolean? = null)
 
 private fun children(c: Context, tree: Uri, docId: String): List<DocItem> = runCatching {
     val u = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
@@ -204,6 +205,13 @@ private fun children(c: Context, tree: Uri, docId: String): List<DocItem> = runC
             out += DocItem(name, cur.getString(0) ?: continue, cur.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR, if (cur.isNull(3)) 0L else cur.getLong(3))
         }
     }
+    // Los .xml y .zip se miran por dentro (4 KB cada uno, a lo sumo PlanCards.MAX_LOOKS): solo los LandXML se ven como planos.
+    var looks = 0
+    for (i in out.indices) {
+        val d = out[i]
+        if (d.dir || !PlanCards.needsLook(d.name) || looks++ >= PlanCards.MAX_LOOKS) continue
+        out[i] = d.copy(land = PlanIntake.isLandXml(c, DocumentsContract.buildDocumentUriUsingTree(tree, d.id)))
+    }
     out.sortedWith(compareBy<DocItem>({ !it.dir }, { it.name.lowercase() }))
 }.getOrDefault(emptyList())
 
@@ -212,8 +220,8 @@ internal fun treeName(c: Context, tree: Uri): String = runCatching {
     c.contentResolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
 }.getOrNull() ?: tree.lastPathSegment?.substringAfterLast(':')?.ifBlank { null } ?: "Carpeta"
 
-/** Se abre como plano: DWG, DXF o LandXML (.xml o .zip; lo demás se ve, pero apagado). */
-private fun isPlan(name: String) = PlanCards.isPlan(name)
+/** Se abre como plano: DWG, DXF o LandXML (un .xml o .zip que por dentro no es LandXML se ve apagado, como lo demás). */
+private fun isPlan(d: DocItem) = !d.dir && PlanCards.isPlan(d.name) && d.land != false
 
 /**
  * «Archivos» (0.19.0, une lo que antes eran Archivos y Recibidos): arriba abrir un archivo o agregar una carpeta; luego los planos ya
@@ -302,7 +310,7 @@ private fun FilesSection(vm: MainVm, list: List<Sketch>?, start: String?, onOpen
             else if (l.isEmpty()) Text("Carpeta vacía (o Android ya no da permiso: quítala y agrégala otra vez).", Modifier.padding(16.dp))
             else LazyColumn(Modifier.fillMaxSize()) {
                 items(l, key = { it.id }) { d ->
-                    val plan = !d.dir && isPlan(d.name)
+                    val plan = isPlan(d)
                     val was = if (plan) byName[d.name.lowercase()] else null
                     ListItem(leadingContent = { SketchGlyph(if (d.dir) "folder" else if (plan) "plan" else "file", Modifier.size(26.dp),
                         if (d.dir || plan) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline) },

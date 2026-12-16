@@ -165,6 +165,9 @@ object PlanCards {
      */
     fun isPlan(name: String) = name.lowercase().let { it.endsWith(".dwg") || it.endsWith(".dxf") || it.endsWith(".xml") || it.endsWith(".zip") }
 
+    /** Cuántos .xml o .zip por carpeta se abren para ver si son LandXML: la lista no se demora. */
+    const val MAX_LOOKS = 100
+
     /** Un .xml o un .zip: es un plano solo si por dentro es un LandXML ([PlanIntake.isLandXml]). */
     fun needsLook(name: String) = name.lowercase().let { it.endsWith(".xml") || it.endsWith(".zip") }
 

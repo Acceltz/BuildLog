@@ -44,7 +44,20 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
     private val points = ArrayList<LxPoint>()
     private val lines = ArrayList<LxLine>()
     private val notShown = LinkedHashMap<String, Int>()
-    private val warnings = LinkedHashSet<String>()
+    /** Avisos de un eje, una superficie… (a lo sumo [MAX_ITEM_WARNINGS]; los demás solo se cuentan en [moreWarnings]). */
+    private val warnings = object : LinkedHashSet<String>() {
+        override fun add(element: String): Boolean {
+            if (contains(element)) return false
+            if (size >= MAX_ITEM_WARNINGS) { moreWarnings++; return false }
+            return super.add(element)
+        }
+    }
+    private var moreWarnings = 0
+    /** Avisos de todo el archivo (unidades); van antes que los de cada elemento. */
+    private val general = ArrayList<String>()
+    /** Parcelas y líneas de rasgo guardadas (para nombrar las que no traen nombre). */
+    private var nParcels = 0
+    private var nFeatures = 0
     /** Lo que quedó por fuera por los topes, por clase («ejes» → 2). */
     private val left = LinkedHashMap<String, Int>()
     private var epsg: Int? = null
@@ -223,19 +236,28 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
 
     private fun units() = each { n ->
         fun key(s: String?) = s?.lowercase()?.filter { it.isLetter() } ?: ""
-        fun diaOf(s: String?, def: Double) = when (key(s)) {
-            "millimeter" -> 0.001; "centimeter" -> 0.01; "meter" -> 1.0; "inch" -> 0.0254; "foot" -> 0.3048; "ussurveyfoot" -> FT_US; else -> def
+        /** Metros por unidad; nulo si no se conoce. */
+        fun meters(s: String) = when (s) {
+            "kilometer" -> 1000.0; "meter" -> 1.0; "decimeter" -> 0.1; "centimeter" -> 0.01; "millimeter" -> 0.001
+            "foot", "internationalfoot" -> 0.3048; "ussurveyfoot" -> FT_US; "inch" -> 0.0254; "mile" -> 1609.344; else -> null
+        }
+        fun unit(raw: String?, def: Double, defName: String, what: String): Double {
+            val k = key(raw)
+            if (k.isEmpty()) return def
+            return meters(k) ?: def.also {
+                general += "$what vienen en una unidad que la app no conoce («${clean(raw).take(40)}»): se tomaron en $defName."
+            }
         }
         when (n) {
             "Metric" -> {
                 imperial = false
-                lin = when (key(attr("linearUnit"))) { "kilometer" -> 1000.0; "centimeter" -> 0.01; "millimeter" -> 0.001; else -> 1.0 }
-                diaU = diaOf(attr("diameterUnit"), 0.001)
+                lin = unit(attr("linearUnit"), 1.0, "metros", "Los largos y las cotas")
+                diaU = unit(attr("diameterUnit"), 0.001, "milímetros", "Los diámetros")
             }
             "Imperial" -> {
                 imperial = true
-                lin = when (key(attr("linearUnit"))) { "ussurveyfoot" -> FT_US; "inch" -> 0.0254; "mile" -> 1609.344; else -> 0.3048 }
-                diaU = diaOf(attr("diameterUnit"), 0.0254)
+                lin = unit(attr("linearUnit"), 0.3048, "pies", "Los largos y las cotas")
+                diaU = unit(attr("diameterUnit"), 0.0254, "pulgadas", "Los diámetros")
             }
         }
     }
@@ -275,7 +297,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
         val desc = clean(attr("desc"))
         val sta0 = len("staStart").takeIf { it.isFinite() } ?: 0.0
         if (!ents.take(1)) { out("ejes"); return }
-        val b = AlignB(name, desc, sta0, LandXmlLine(vtx, withZ = false))
+        val b = AlignB(name, desc, sta0, LandXmlLine(vtx, withZ = false, cancelled))
         curAlign = b
         each { n ->
             when (n) {
@@ -453,6 +475,8 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
             if (!nn.isFinite() || !ee.isFinite()) { bad++; continue }
             if (first) { line.begin(ee, nn, zz); first = false } else line.to(ee, nn, zz)
         }
+        // Lo que siga (una espiral sin PI) arranca con el rumbo del último tramo.
+        line.aim()
     }
 
     /** Un perfil: rasantes (ProfAlign) y terrenos (ProfSurf). */
@@ -470,11 +494,9 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
     private class Cols(val k: Int) {
         var a = Array(k) { DoubleArray(16) }
         var n = 0
-        fun add(vararg v: Double) {
-            if (n == a[0].size) a = Array(k) { a[it].copyOf(n * 2) }
-            for (i in 0 until k) a[i][n] = v[i]
-            n++
-        }
+        private fun room() { if (n == a[0].size) a = Array(k) { a[it].copyOf(n * 2) } }
+        fun add(v0: Double, v1: Double) { room(); a[0][n] = v0; a[1][n] = v1; n++ }
+        fun add(v0: Double, v1: Double, v2: Double, v3: Double) { room(); a[0][n] = v0; a[1][n] = v1; a[2][n] = v2; a[3][n] = v3; n++ }
         fun col(i: Int) = a[i].copyOf(n)
     }
 
@@ -531,7 +553,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
         b.taken += c.n; b.objs++
         var sta = c.col(0); var z = c.col(1); var li = c.col(2); var lo = c.col(3)
         if ((1 until c.n).any { sta[it] < sta[it - 1] }) {
-            val o = (0 until c.n).sortedBy { sta[it] }
+            val o = order(sta)
             sta = DoubleArray(c.n) { sta[o[it]] }; z = DoubleArray(c.n) { z[o[it]] }
             li = DoubleArray(c.n) { li[o[it]] }; lo = DoubleArray(c.n) { lo[o[it]] }
         }
@@ -694,6 +716,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
             val idx = s.lookup()
             val r = s.raw
             for (f in 0 until s.nf) {
+                if ((f and 0xFFFF) == 0xFFFF && cancelled()) throw CancellationException("Lectura cancelada")
                 val a = idx(r[3 * f]); val b = idx(r[3 * f + 1]); val c = idx(r[3 * f + 2])
                 if (a < 0 || b < 0 || c < 0 || a == b || b == c || a == c) { bad++; continue }
                 r[3 * m] = a; r[3 * m + 1] = b; r[3 * m + 2] = c; m++
@@ -847,7 +870,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
     private fun parcels(): Unit = each { n ->
         when (n) {
             "Parcel" -> {
-                val name = clean(attr("name")).ifEmpty { "Parcela ${lines.count { it.parcel } + 1}" }
+                val name = clean(attr("name")).ifEmpty { "Parcela ${nParcels + 1}" }
                 each { m ->
                     when (m) {
                         "CoordGeom" -> geomLine(name, parcel = true)
@@ -862,7 +885,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
     private fun planFeatures(): Unit = each { n ->
         when (n) {
             "PlanFeature" -> {
-                val name = clean(attr("name")).ifEmpty { "Línea ${lines.count { !it.parcel } + 1}" }
+                val name = clean(attr("name")).ifEmpty { "Línea ${nFeatures + 1}" }
                 each { m -> if (m == "CoordGeom") geomLine(name, parcel = false) }
             }
             "PlanFeatures" -> planFeatures()
@@ -871,7 +894,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
 
     private fun geomLine(name: String, parcel: Boolean) {
         if (!ents.take(1)) { out("líneas"); return }
-        val b = LineB(name, parcel, LandXmlLine(vtx, withZ = true))
+        val b = LineB(name, parcel, LandXmlLine(vtx, withZ = true, cancelled))
         curLine = b
         val ok = coordGeom(b.line, (if (parcel) "La parcela «" else "La línea «") + name + "»")
         curLine = null
@@ -887,6 +910,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
         }
         if (l.gaps > 0) warnings += (if (b.parcel) "La parcela «" else "La línea «") + b.name + "» tiene tramos que no se tocan: se unieron con una recta."
         lines += LxLine(b.name, b.parcel, l.pts(), l.z())
+        if (b.parcel) nParcels++ else nFeatures++
     }
 
     // ---------- al final ----------
@@ -902,22 +926,27 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
 
     private fun result(): LandData {
         val mb = LandXmlReader.mb(lim)
+        // Primero lo de todo el archivo (que no se pierda con el tope de avisos), luego lo de cada elemento.
+        val all = ArrayList<String>()
         when (abort) {
-            SIZE -> warnings += "El archivo pasa de $mb MB: se leyó solo la primera parte."
-            CUT -> warnings += "El archivo está cortado o incompleto: se muestra lo que se alcanzó a leer."
-            BAD -> warnings += "El archivo está dañado desde una parte: se muestra lo que se alcanzó a leer."
+            SIZE -> all += "El archivo pasa de $mb MB: se leyó solo la primera parte."
+            CUT -> all += "El archivo está cortado o incompleto: se muestra lo que se alcanzó a leer."
+            BAD -> all += "El archivo está dañado desde una parte: se muestra lo que se alcanzó a leer."
         }
-        if (left.isNotEmpty()) warnings += "No todo cabe en este teléfono: quedaron por fuera " + leftText() + "."
-        if (unplaced > 0) warnings += "${fmt(unplaced)} tubos o estructuras no traen dónde van: no se muestran."
-        if (unresolved > 0) warnings += "${fmt(unresolved)} puntos no traen sus coordenadas: no se muestran."
-        if (bad > 0) warnings += "Se saltaron ${fmt(bad)} partes dañadas del archivo."
         var e = epsg
         if (imperial) {
             e = null
-            warnings += "El LandXML está en pies: la app lo pasó a metros, pero tienes que ubicar el plano a mano."
-        } else if (e == null && csName != null) warnings += "La app no conoce el sistema de coordenadas «$csName»: ubica el plano a mano."
-        val d = LandData(e, csName, app, aligns, surfaces, structs, pipes, points, lines, LinkedHashMap(notShown), warnings.take(MAX_WARNINGS),
-            truncated = abort == CUT)
+            all += "El LandXML está en pies: la app lo pasó a metros, pero tienes que ubicar el plano a mano."
+        } else if (e == null && csName != null) all += "La app no conoce el sistema de coordenadas «$csName»: ubica el plano a mano."
+        all += general.distinct().take(4)
+        if (left.isNotEmpty()) all += "No todo cabe en este teléfono: quedaron por fuera " + leftText() + "."
+        if (unplaced > 0) all += "${fmt(unplaced)} tubos o estructuras no traen dónde van: no se muestran."
+        if (unresolved > 0) all += "${fmt(unresolved)} puntos no traen sus coordenadas: no se muestran."
+        if (bad > 0) all += "Se saltaron ${fmt(bad)} partes dañadas del archivo."
+        all += warnings
+        if (moreWarnings > 0) all += "Hay ${fmt(moreWarnings)} avisos más como los de arriba."
+        val d = LandData(e, csName, app, aligns, surfaces, structs, pipes, points, lines, LinkedHashMap(notShown), all.take(MAX_WARNINGS),
+            truncated = abort == CUT || abort == SIZE)
         if (d.isEmpty) throw DxfError(when {
             abort == SIZE -> "El archivo pasa de $mb MB y en esa parte no hay ejes, superficies, tuberías ni puntos."
             abort != 0 -> LandXmlReader.DAMAGED
@@ -944,6 +973,8 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
         const val MAX_DEPTH = 64
         const val MAX_NAME = 200
         const val MAX_WARNINGS = 30
+        /** Avisos de elementos sueltos (un eje, una superficie…) que se guardan, a lo sumo. */
+        const val MAX_ITEM_WARNINGS = 20
         const val MAX_EQS = 10_000
         const val MAX_SECTIONS = 100_000
         const val MAX_INVERTS = 64
@@ -951,6 +982,28 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
         private val WKT_NAME = Regex("^\\s*(?:PROJCS|PROJCRS|GEOGCS|GEOGCRS)\\s*\\[\\s*\"([^\"]+)\"")
         private val ONE = mapOf("ejes" to "eje", "perfiles" to "perfil", "secciones" to "sección", "superficies" to "superficie",
             "estructuras" to "estructura", "tubos" to "tubo", "puntos" to "punto", "líneas" to "línea")
+
+        /** Los índices de [key] en orden de menor a mayor (estable; mezcla de abajo arriba, sin números en cajas). */
+        internal fun order(key: DoubleArray): IntArray {
+            val n = key.size
+            var a = IntArray(n) { it }
+            var b = IntArray(n)
+            var w = 1
+            while (w < n) {
+                var lo = 0
+                while (lo < n) {
+                    val mid = minOf(lo + w, n); val hi = minOf(lo + 2 * w, n)
+                    var i = lo; var j = mid; var k = lo
+                    while (i < mid && j < hi) b[k++] = if (key[a[j]] < key[a[i]]) a[j++] else a[i++]
+                    while (i < mid) b[k++] = a[i++]
+                    while (j < hi) b[k++] = a[j++]
+                    lo = hi
+                }
+                val t = a; a = b; b = t
+                w *= 2
+            }
+            return a
+        }
 
         /**
          * La pendiente de un tubo en m/m, positiva si baja de su punta A a la B. El archivo la trae en `slope`, que según quién lo

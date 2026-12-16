@@ -52,7 +52,7 @@ class PlanIntakeTest {
         val kml = "<?xml version=\"1.0\"?><kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document/></kml>"
         assertEquals(co.buildlog.app.sketch.landxml.LandXmlReader.NOT_LAND, PlanIntake.check(stream(kml)))
         assertFalse(PlanIntake.isLandXml(stream(kml)))
-        assertEquals(co.buildlog.app.sketch.landxml.LandXmlReader.ZIP_NO_LAND, PlanIntake.check(zip("fotos.txt", "hola")))
+        assertEquals(co.buildlog.app.sketch.landxml.LandXmlReader.ZIP_HEAD, PlanIntake.check(zip("fotos.txt", "hola")))
         assertFalse(PlanIntake.isLandXml(zip("fotos.txt", "hola")))
         // Un DXF no es un LandXML (en «Llegaron al teléfono» solo se miran los .xml y .zip).
         assertFalse(PlanIntake.isLandXml(stream("0\nSECTION\n")))

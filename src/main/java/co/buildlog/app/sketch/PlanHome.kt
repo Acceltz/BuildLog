@@ -181,9 +181,6 @@ private fun FileRow(glyph: String, title: String, sub: String, badge: Boolean = 
     }
 }
 
-/** Cuántos .xml o .zip por carpeta se abren para ver si son LandXML (los demás no se listan): la lista no se demora. */
-private const val MAX_LOOKS = 100
-
 /**
  * Lee las carpetas vigiladas (un nivel): los DWG, DXF y LandXML con su fecha, y por carpeta su nombre y cuántos planos tiene. Un .xml
  * o un .zip solo va si sus primeros 4 KB son de un LandXML (si no se puede leer, no va). Una carpeta a la que Android ya no da permiso
@@ -208,7 +205,7 @@ private fun scanFolders(c: Context, folders: List<String>): Pair<List<PlanCards.
                     if (cur.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR || !PlanCards.isPlan(nm)) continue
                     val id = cur.getString(0) ?: continue
                     if (PlanCards.needsLook(nm) &&
-                        (looks++ >= MAX_LOOKS || !PlanIntake.isLandXml(c, DocumentsContract.buildDocumentUriUsingTree(tree, id)))) continue
+                        (looks++ >= PlanCards.MAX_LOOKS || !PlanIntake.isLandXml(c, DocumentsContract.buildDocumentUriUsingTree(tree, id)))) continue
                     n++
                     files += PlanCards.Arrived(nm, if (cur.isNull(3)) 0L else cur.getLong(3), if (cur.isNull(4)) 0L else cur.getLong(4), name, id, f)
                 }

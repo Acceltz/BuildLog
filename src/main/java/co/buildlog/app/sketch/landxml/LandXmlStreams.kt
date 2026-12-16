@@ -194,39 +194,81 @@ internal object LandXmlHead {
         }
     }
 
+    /** Partes del comienzo de un .zip que se miran, a lo sumo. */
+    private const val HEAD_ENTRIES = 8
+    /** Lo que se descomprime, a lo sumo, para saltar una parte del comienzo. */
+    private const val SKIP_MAX = 1 shl 20
+
     /**
-     * Un .zip cuya primera parte es un «.xml» que empieza como un LandXML (guardada tal cual o comprimida: se descomprime lo que
-     * cabe en [h]). Sin clave.
+     * Un .zip cuyo primer «.xml» empieza como un LandXML (guardado tal cual o comprimido: se descomprime lo que cabe en [h]). Antes
+     * de él puede haber carpetas o archivos pequeños (un «léame»), si caben enteros en [h]. Sin clave.
      */
     fun zipLooks(h: ByteArray, n: Int): Boolean {
         val m = minOf(n, h.size)
-        if (!isZip(h, m) || m < 30) return false
         fun u16(i: Int) = (h[i].toInt() and 0xFF) or ((h[i + 1].toInt() and 0xFF) shl 8)
-        val flags = u16(6); val method = u16(8); val nameLen = u16(26); val extraLen = u16(28)
-        if (flags and 1 != 0 || 30 + nameLen > m) return false
-        val name = String(h, 30, nameLen, if (flags and 0x800 != 0) Charsets.UTF_8 else Charsets.ISO_8859_1)
-        if (!name.lowercase().endsWith(".xml")) return false
-        val start = 30 + nameLen + extraLen
-        if (start >= m) return false
-        return when (method) {
-            0 -> prolog(h.copyOfRange(start, m), m - start) == LAND
-            8 -> {
-                val out = ByteArray(4096)
-                var k = 0
-                val inf = Inflater(true)
-                try {
-                    inf.setInput(h, start, m - start)
-                    while (k < out.size && !inf.finished()) {
-                        val r = inf.inflate(out, k, out.size - k)
-                        if (r == 0) break
-                        k += r
-                    }
-                } catch (e: DataFormatException) {
-                    // Lo que alcanzó a salir sirve.
-                } finally { inf.end() }
-                prolog(out, k) == LAND
+        fun u32(i: Int) = u16(i).toLong() or (u16(i + 2).toLong() shl 16)
+        var p = 0
+        repeat(HEAD_ENTRIES) {
+            if (p + 30 > m || h[p] != 'P'.code.toByte() || h[p + 1] != 'K'.code.toByte() || h[p + 2] != 3.toByte() || h[p + 3] != 4.toByte()) return false
+            val flags = u16(p + 6); val method = u16(p + 8); val size = u32(p + 18); val nameLen = u16(p + 26); val extraLen = u16(p + 28)
+            if (flags and 1 != 0 || p + 30 + nameLen > m) return false
+            val name = String(h, p + 30, nameLen, if (flags and 0x800 != 0) Charsets.UTF_8 else Charsets.ISO_8859_1)
+            val start = p + 30 + nameLen + extraLen
+            if (start >= m) return false
+            if (name.lowercase().endsWith(".xml") && entryLand(h, start, m, method)) return true
+            // La parte siguiente: después de los datos de esta (y de su «descriptor», si lo trae).
+            val end: Long = when {
+                flags and 8 == 0 -> start + size
+                method == 8 -> deflateEnd(h, start, m).toLong().takeIf { it >= 0 }?.let { e ->
+                    e + if (e + 4 <= m && h[e.toInt()] == 'P'.code.toByte() && h[e.toInt() + 1] == 'K'.code.toByte() &&
+                        h[e.toInt() + 2] == 7.toByte() && h[e.toInt() + 3] == 8.toByte()) 16 else 12
+                } ?: return false
+                else -> return false
             }
-            else -> false
+            if (end + 30 > m) return false
+            p = end.toInt()
         }
+        return false
+    }
+
+    /** ¿La parte que empieza en [start] (guardada o comprimida) es un LandXML? Con lo que haya hasta [m]. */
+    private fun entryLand(h: ByteArray, start: Int, m: Int, method: Int): Boolean = when (method) {
+        0 -> prolog(h.copyOfRange(start, m), m - start) == LAND
+        8 -> {
+            val out = ByteArray(4096)
+            var k = 0
+            val inf = Inflater(true)
+            try {
+                inf.setInput(h, start, m - start)
+                while (k < out.size && !inf.finished()) {
+                    val r = inf.inflate(out, k, out.size - k)
+                    if (r == 0) break
+                    k += r
+                }
+            } catch (e: DataFormatException) {
+                // Lo que alcanzó a salir sirve.
+            } finally { inf.end() }
+            prolog(out, k) == LAND
+        }
+        else -> false
+    }
+
+    /** Dónde terminan los datos comprimidos que empiezan en [start], si terminan antes de [m]; -1 si no. */
+    private fun deflateEnd(h: ByteArray, start: Int, m: Int): Int {
+        val inf = Inflater(true)
+        try {
+            inf.setInput(h, start, m - start)
+            val out = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val r = inf.inflate(out)
+                if (inf.finished()) return m - inf.remaining
+                if (r == 0) return -1
+                total += r
+                if (total > SKIP_MAX) return -1
+            }
+        } catch (e: DataFormatException) {
+            return -1
+        } finally { inf.end() }
     }
 }

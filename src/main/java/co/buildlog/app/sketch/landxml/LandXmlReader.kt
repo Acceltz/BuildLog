@@ -26,9 +26,11 @@ object LandXmlReader {
     /** Lo que se mira del comienzo del XML antes de leerlo (prólogo y elemento raíz). */
     private const val PEEK = 64 shl 10
 
-    const val NOT_LAND = "Este archivo no es un plano LandXML."
-    const val ZIP_NO_LAND = "El .zip no trae un plano LandXML (.xml). Comprime solo el archivo .xml que exporta Civil 3D."
-    const val ZIP_MANY = "El .zip trae más de 2.000 archivos y ninguno es un plano LandXML. Comprime solo el archivo .xml que exporta Civil 3D."
+    const val NOT_LAND = "Este archivo no es un plano: la app abre planos DWG, DXF o LandXML (.xml o .zip)."
+    const val ZIP_NO_LAND = "Este .zip no trae un plano LandXML: la app abre planos DWG, DXF o LandXML (.xml o .zip)."
+    /** Un .zip que al comienzo no muestra un LandXML (se mira solo el comienzo antes de abrirlo). */
+    const val ZIP_HEAD = "Este archivo no es un plano DWG, DXF o LandXML. Si es un .zip con un LandXML adentro, saca el .xml del .zip y ábrelo solo."
+    const val ZIP_MANY = "El .zip trae más de 2.000 archivos y ninguno es un plano LandXML. Saca el .xml del .zip y ábrelo solo."
     const val ZIP_BAD = "El .zip está dañado o tiene clave: no se pudo abrir."
     const val DOCTYPE = "Este LandXML trae una parte que la app no lee por seguridad (una definición «DOCTYPE»). Expórtalo otra vez desde Civil 3D."
     const val DAMAGED = "El LandXML está dañado: no se pudo leer nada de él."
@@ -57,11 +59,12 @@ object LandXmlReader {
 
     /**
      * Para [DxfReader.sniff]: lo que se le dice al usuario de un .zip o un XML que no se va a poder abrir; nulo si es un LandXML o
-     * si no es ni .zip ni XML (eso lo mira el lector de DXF y DWG).
+     * si no es ni .zip ni XML (eso lo mira el lector de DXF y DWG). De un .zip solo se ve el comienzo: el LandXML tiene que ser lo
+     * primero (o ir después de carpetas o archivos pequeños); si no, [ZIP_HEAD] pide sacarlo del .zip.
      */
     internal fun refuse(head: ByteArray, n: Int): String? = when {
         looks(head, n) -> null
-        LandXmlHead.isZip(head, n) -> ZIP_NO_LAND
+        LandXmlHead.isZip(head, n) -> ZIP_HEAD
         LandXmlHead.isXml(head, n) -> if (LandXmlHead.prolog(head, n) == LandXmlHead.DOCTYPE) DOCTYPE else NOT_LAND
         else -> null
     }

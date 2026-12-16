@@ -84,7 +84,12 @@ class LandXmlReaderTest {
         assertFalse(LandXmlReader.looks(bytes("<?xml version=\"1.0\"?><!DOCTYPE LandXML [<!ENTITY a \"b\">]><LandXML>")))
         assertFalse(LandXmlReader.looks(ByteArray(0)))
         assertFalse(LandXmlReader.looks(zip("notas.txt" to bytes(lx("")))))
-        assertFalse(LandXmlReader.looks(zip("leame.txt" to bytes("hola"), "via.xml" to bytes(lx("")))))
+        // Antes del .xml, carpetas o archivos pequeños que caben enteros en la cabeza (comprimidos con «descriptor» o guardados).
+        assertTrue(LandXmlReader.looks(zip("leame.txt" to bytes("hola"), "via.xml" to bytes(lx("")))))
+        assertTrue(LandXmlReader.looks(zip("planos/" to ByteArray(0), "planos/via.xml" to bytes(lx("")))))
+        assertTrue(LandXmlReader.looks(zip("leame.txt" to bytes("hola"), "otro.xml" to bytes("<kml/>"), "via.xml" to bytes(lx("")), stored = true)))
+        // Un archivo grande primero no cabe en la cabeza: no se ve (read sí lo encuentra).
+        assertFalse(LandXmlReader.looks(zip("foto.jpg" to ByteArray(10_000).also { Random(1).nextBytes(it) }, "via.xml" to bytes(lx(""))), 4096))
         // Solo los primeros n bytes cuentan.
         assertFalse(LandXmlReader.looks(bytes(lx("")), 10))
         // Nunca lanza.
@@ -100,7 +105,7 @@ class LandXmlReaderTest {
         val ok = bytes(lx("<CgPoints><CgPoint name=\"1\">2070400 4880300</CgPoint></CgPoints>"))
         assertNull(DxfReader.sniff(ok))
         assertNull(DxfReader.sniff(zip("via.xml" to ok)))
-        assertEquals(LandXmlReader.ZIP_NO_LAND, DxfReader.sniff(zip("foto.jpg" to ByteArray(100))))
+        assertEquals(LandXmlReader.ZIP_HEAD, DxfReader.sniff(zip("foto.jpg" to ByteArray(100))))
         assertEquals(LandXmlReader.NOT_LAND, DxfReader.sniff(bytes("<?xml version=\"1.0\"?><kml></kml>")))
         assertEquals(LandXmlReader.DOCTYPE, DxfReader.sniff(bytes("<?xml version=\"1.0\"?><!DOCTYPE LandXML><LandXML/>")))
         // Lo de DXF sigue igual.
@@ -152,6 +157,14 @@ class LandXmlReaderTest {
         assertEquals(1200.0, f.points[0].at.y, 1e-9)
         assertNull(f.epsg)
         assertTrue(f.warnings.any { it.contains("en pies") })
+        // Decímetros; una unidad que no se conoce se toma como metros, con aviso.
+        val dm = read(lx("<CgPoints><CgPoint name=\"1\">20704000 48803000 25750</CgPoint></CgPoints>", units = "<Units><Metric linearUnit=\"decimeter\"/></Units>"))
+        assertEquals(4880300.0, dm.points[0].at.x, 1e-6)
+        assertTrue(dm.warnings.isEmpty())
+        val odd = read(lx("<CgPoints><CgPoint name=\"1\">2070400 4880300</CgPoint></CgPoints>", units = "<Units><Metric linearUnit=\"rod\" diameterUnit=\"hand\"/></Units>"))
+        assertEquals(4880300.0, odd.points[0].at.x, 0.0)
+        assertTrue(odd.warnings.toString(), odd.warnings.any { it.contains("«rod»") && it.contains("metros") })
+        assertTrue(odd.warnings.any { it.contains("«hand»") && it.contains("milímetros") })
     }
 
     // ---------- ejes ----------
@@ -237,6 +250,16 @@ class LandXmlReaderTest {
         assertFalse(ok.warnings.any { it.contains("no se tocan") })
     }
 
+    @Test fun espiralTrasLineaQuebrada_sinPI_tomaSuRumbo() {
+        // La línea quebrada termina hacia el Norte; la espiral sin PI sigue hacia el Norte y gira a la izquierda (hacia el Oeste).
+        val geom = "<Line><Start>0 0</Start><End>0 10</End></Line><IrregularLine><PntList2D>0 10 10 10 20 10</PntList2D></IrregularLine>" +
+            "<Spiral length=\"50\" radiusStart=\"INF\" radiusEnd=\"100\" rot=\"ccw\"><Start>20 10</Start></Spiral>"
+        val a = read(lx(align("Eje 1", geom))).alignments.single()
+        val end = clotho(50.0, 5000.0)
+        assertEquals(10.0 - end.y, a.pts.last().x, 0.01)
+        assertEquals(20.0 + end.x, a.pts.last().y, 0.01)
+    }
+
     @Test fun ecuaciones_enOrden_yLasQueFaltan() {
         val eqs = "<StaEquation staInternal=\"800\" staBack=\"900\" staAhead=\"700\"/><StaEquation staInternal=\"400\" staBack=\"400\" staAhead=\"500\"/>"
         val a = read(lx(align("Eje 1", "<Line><Start>0 0</Start><End>0 1000</End></Line>", eqs, sta = "100"))).alignments.single()
@@ -265,6 +288,19 @@ class LandXmlReaderTest {
         assertEquals(listOf(0.0, 50.0, 60.0, 40.0, 0.0), r.lenOut.toList())
         val t = a.ground()!!
         assertEquals("Terreno natural", t.name)
+        // Puntos en desorden: se ordenan por abscisa (con sus curvas).
+        val mixed = read(lx(align("Eje 1", "<Line><Start>0 0</Start><End>0 600</End></Line>",
+            "<Profile><ProfAlign name=\"R\"><PVI>600 2563</PVI><ParaCurve length=\"100\">200 2565</ParaCurve><PVI>0 2560</PVI></ProfAlign></Profile>"))).alignments.single().design()!!
+        assertEquals(listOf(0.0, 200.0, 600.0), mixed.sta.toList())
+        assertEquals(listOf(2560.0, 2565.0, 2563.0), mixed.z.toList())
+        assertEquals(listOf(0.0, 50.0, 0.0), mixed.lenIn.toList())
+        val rnd = Random(9)
+        repeat(50) {
+            val k = DoubleArray(rnd.nextInt(300)) { (rnd.nextInt(40) - 20).toDouble() }
+            val o = LandXmlParse.order(k)
+            assertEquals(k.sorted(), o.map { k[it] })
+            assertEquals(k.indices.toSet(), o.toSet())
+        }
         assertEquals(listOf(0.0, 50.0, 100.0), t.sta.toList())
         assertEquals(2562.25, t.z[2], 1e-9)
     }
@@ -579,10 +615,11 @@ class LandXmlReaderTest {
         val o = read(sample(), DxfLimits(maxEntities = 10))
         assertTrue(o.points.size < 20)
         assertTrue(o.warnings.any { it.contains("quedaron por fuera") && it.contains("puntos") })
-        // Tamaño.
+        // Tamaño: lo que no se leyó también es un archivo incompleto.
         val s = read(sample(), DxfLimits(maxBytes = 4000))
-        assertTrue(s.warnings.any { it.contains("pasa de 0 MB") || it.contains("pasa de") })
+        assertTrue(s.warnings.any { it.contains("pasa de") })
         assertTrue(s.surfaces.isEmpty())
+        assertTrue(s.truncated)
     }
 
     @Test fun superficieGrande_conTopeDeTriangulos() {
@@ -615,6 +652,59 @@ class LandXmlReaderTest {
         val all = read(s)
         assertEquals(mapOf("Corredores" to 2, "Topografía" to 1, "Modelos de rasante" to 1), all.notShown)
         assertEquals(LandXmlReader.EMPTY, error { read(lx("<CgPoints><CgPoint name=\"1\">0 0</CgPoint></CgPoints>"), parts = setOf(LandPart.SURFACES)) })
+    }
+
+    /** Un archivo de [head], [chunk] [n] veces y [tail], armado mientras se lee. */
+    private fun repeated(head: String, chunk: String, n: Int, tail: String): InputStream {
+        val parts = sequence { yield(bytes(head)); val c = bytes(chunk); repeat(n) { yield(c) }; yield(bytes(tail)) }.iterator()
+        return object : InputStream() {
+            var cur = ByteArray(0); var pos = 0
+            override fun read(): Int { val b = ByteArray(1); return if (read(b, 0, 1) < 0) -1 else b[0].toInt() and 0xFF }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                while (pos >= cur.size) { if (!parts.hasNext()) return -1; cur = parts.next(); pos = 0 }
+                val k = minOf(len, cur.size - pos)
+                System.arraycopy(cur, pos, b, off, k); pos += k
+                return k
+            }
+        }
+    }
+
+    @Test fun muchasParcelasSinNombre_noSeDemoran() {
+        // 300.000 parcelas y líneas sin nombre: el nombre que se les pone no puede recorrer la lista cada vez.
+        val n = 150_000
+        val head = lx("").substringBefore("</LandXML>") + "<Parcels>"
+        val parcel = "<Parcel><CoordGeom><Line><Start>2070400 4880300</Start><End>2070401 4880300</End></Line></CoordGeom></Parcel>\n"
+        val t0 = System.nanoTime()
+        val d = LandXmlReader.read(repeated(head, parcel, n, "</Parcels><PlanFeatures>" + parcel.replace("Parcel>", "PlanFeature>").repeat(n) +
+            "</PlanFeatures></LandXML>"))
+        val secs = (System.nanoTime() - t0) / 1e9
+        assertEquals(2 * n, d.lines.size)
+        assertEquals("Parcela $n", d.lines[n - 1].name)
+        assertEquals("Línea $n", d.lines.last().name)
+        // En el PC tarda ~1 s; recorriendo la lista por cada nombre pasaba de 20 s.
+        assertTrue("tardó $secs s", secs < 8)
+        // Y se puede cancelar en medio.
+        var calls = 0
+        try {
+            LandXmlReader.read(repeated(head, parcel, 2 * n, "</Parcels></LandXML>"), cancelled = { ++calls > 50 }); fail()
+        } catch (e: CancellationException) { }
+    }
+
+    @Test fun curvaDeMillonesDeVertices_seCancela() {
+        val l = LandXmlLine(LandXmlBudget(50_000_000), withZ = false, cancelled = { true })
+        try { l.arc(0.0, -1e6, Double.NaN, 0.0, 0.0, 0.0, 1e6, Double.NaN, true); fail() } catch (e: CancellationException) { }
+        assertTrue(l.n < 70_000)
+    }
+
+    @Test fun avisos_losDelArchivoNoSePierden() {
+        // 40 ejes con huecos y el archivo cortado: el aviso del corte va primero y los demás se resumen.
+        val body = (1..40).joinToString("") { "<Alignment name=\"Eje $it\"><CoordGeom><Line><Start>0 0</Start><End>0 10</End></Line>" +
+            "<Line><Start>5 10</Start><End>5 20</End></Line></CoordGeom></Alignment>" }
+        val d = read(lx("<Alignments>$body</Alignments>").substringBefore("</Alignments>"))
+        assertEquals(40, d.alignments.size)
+        assertTrue(d.warnings.first().contains("cortado"))
+        assertTrue(d.warnings.size <= LandXmlParse.MAX_WARNINGS)
+        assertTrue(d.warnings.last(), d.warnings.last().startsWith("Hay 20 avisos más"))
     }
 
     @Test fun cancelar_yAvance() {
