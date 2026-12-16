@@ -106,16 +106,18 @@ object PlanCut {
                     prev = t
                 }
             }
-            // Un relleno cortado (o la isla de uno cortado) queda como borde.
+            // Un relleno cortado (o la isla de uno cortado) queda como borde. Una tapa de fondo cortada no: no se ve (sin relleno ni
+            // borde; revisión final: salía su marco).
             if (LineStyle.has(st, LineStyle.FILL)) {
                 val join = LineStyle.has(st, LineStyle.JOIN)
                 if (!join) { groupMark = mark; brokenFill = false }
+                val left = if (LineStyle.has(st, LineStyle.WIPEOUT)) LineStyle.NOLINE else 0
                 if (!brokenFill && (!whole || lay.n - mark != 1)) {
                     // Cortado: todo el relleno (el borde y las islas que ya pasaron) queda de borde.
                     brokenFill = true
-                    for (q in groupMark until mark) sty.a[q] = sty.a[q] and LineStyle.FLAGS.inv()
+                    for (q in groupMark until mark) sty.a[q] = (sty.a[q] and LineStyle.FLAGS.inv()) or left
                 }
-                if (brokenFill) for (q in mark until lay.n) sty.a[q] = st and LineStyle.FLAGS.inv()
+                if (brokenFill) for (q in mark until lay.n) sty.a[q] = (st and LineStyle.FLAGS.inv()) or left
             }
         }
         before[ls.count] = lay.n

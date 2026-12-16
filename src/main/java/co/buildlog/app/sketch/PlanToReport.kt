@@ -94,7 +94,7 @@ object PlanShot {
         for (i in tw.x.indices) {
             val t = tw.t[i]
             if (t.layer !in pl.visible.indices || !pl.visible[t.layer]) continue
-            if (pl.lines?.textHidden(i) == true) continue
+            if (pl.lines?.textHidden(i, pl.visible) == true) continue
             val px = (tw.h[i] * ppm).toFloat()
             if (px < 2.2f * dp || px > 400f) continue
             val p = P(tw.x[i], tw.y[i])
