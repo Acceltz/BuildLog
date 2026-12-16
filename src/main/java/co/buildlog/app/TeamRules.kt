@@ -232,6 +232,13 @@ object TeamRules {
         Code(k, r, j.optString("t").trim(), j.optString("d").trim())
     } catch (e: Exception) { null }
 
+    /**
+     * ¿El código nuevo es de otra app de Dropbox que la del equipo (revisión de seguridad 2, F9)? Al cambiar el código, el
+     * administrador conserva su App key; uno con otra App key subiría todo a la carpeta de otra persona: se pregunta antes.
+     * Sin App key guardada (no debería pasar) no se pregunta.
+     */
+    fun otherAccount(oldAppKey: String, newAppKey: String): Boolean = oldAppKey.isNotBlank() && newAppKey.trim() != oldAppKey.trim()
+
     /** (appKey, refresh, equipo) o nulo si el código está mal copiado. */
     fun parse(code: String): Triple<String, String, String>? = read(code)?.let { Triple(it.appKey, it.refresh, it.team) }
 

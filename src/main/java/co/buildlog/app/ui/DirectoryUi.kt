@@ -242,13 +242,18 @@ fun NewCodeButton(t: TeamConfig, onSave: (TeamConfig) -> Unit) {
     val ctx = LocalContext.current
     var open by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
-    fun use(c: String) {
-        val n = TeamStore.parse(c)
-        if (n == null) { Toast.makeText(ctx, "Ese código no es válido", Toast.LENGTH_LONG).show(); return }
+    /** Un código de otra app de Dropbox que espera el «sí» ([TeamRules.otherAccount]). */
+    var other by remember { mutableStateOf<TeamConfig?>(null) }
+    fun save(n: TeamConfig) {
         onSave(t.copy(appKey = n.appKey, refresh = n.refresh, team = n.team.ifEmpty { t.team }, dir = n.dir))
         open = false; code = ""
         Sync.now(ctx)
         Toast.makeText(ctx, "Código nuevo guardado. Tus proyectos y lo ya subido se conservan.", Toast.LENGTH_LONG).show()
+    }
+    fun use(c: String) {
+        val n = TeamStore.parse(c)
+        if (n == null) { Toast.makeText(ctx, "Ese código no es válido", Toast.LENGTH_LONG).show(); return }
+        if (TeamRules.otherAccount(t.appKey, n.appKey)) other = n else save(n)
     }
     val scan = rememberLauncherForActivityResultCompat(ScanContract()) { r -> r.contents?.let { use(it) } }
     OutlinedButton(onClick = { open = true }) { Text("Pegar código nuevo") }
@@ -266,4 +271,14 @@ fun NewCodeButton(t: TeamConfig, onSave: (TeamConfig) -> Unit) {
         },
         confirmButton = { TextButton(enabled = code.isNotBlank(), onClick = { use(code) }) { Text("Guardar") } },
         dismissButton = { TextButton(onClick = { open = false }) { Text("Cancelar") } })
+    other?.let { n ->
+        AlertDialog(onDismissRequest = { other = null }, title = { Text("¿Te lo mandó el administrador?") },
+            text = {
+                Text("Este código lleva a otra carpeta de Dropbox, no a la del equipo de siempre. Cuando el administrador cambia el " +
+                    "código, normalmente sigue en la misma. Úsalo solo si el administrador te confirmó el cambio: desde ahora tus " +
+                    "informes, planos y videos se subirían allá.")
+            },
+            confirmButton = { TextButton(onClick = { other = null; save(n) }) { Text("Usar este código") } },
+            dismissButton = { TextButton(onClick = { other = null }) { Text("Cancelar") } })
+    }
 }

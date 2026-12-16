@@ -60,7 +60,8 @@ object Tours {
         Tour("dropbox_admin", "Vincular con Dropbox (administrador)",
             "Configura tu Dropbox para recibir los informes de los ingenieros.", listOf(
             CoachStep(null, "Cómo funciona", "El administrador vincula su Dropbox una sola vez y comparte un código con los ingenieros. " +
-                "Con ese código la app solo sube archivos (informes, planos y videos): no permite abrir, descargar ni borrar archivos.", go = { it.home() }),
+                "Con ese código la app solo sube archivos (informes, planos y videos). Pero fuera de la app, quien lo tenga podría borrar " +
+                "o reemplazar archivos de la carpeta del equipo: compártelo solo en privado y cámbialo si alguien sale del equipo.", go = { it.home() }),
             CoachStep(null, "Paso 1: crear la app en Dropbox", "En el computador entra a dropbox.com/developers › Create app › Scoped access › App folder. " +
                 "El nombre que elijas será la carpeta Aplicaciones › (nombre) en tu Dropbox."),
             CoachStep(null, "Paso 2: permisos y App key", "En la pestaña Permissions marca files.content.write y files.metadata.read y toca Submit. " +

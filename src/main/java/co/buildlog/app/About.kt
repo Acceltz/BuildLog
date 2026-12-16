@@ -101,11 +101,14 @@ val privacy = listOf(
         "agregas a un informe queda en él como una foto más. Los esquemas sobre el mapa usan el mismo fondo; el dibujo se " +
         "guarda solo en el teléfono y sale únicamente si exportas o compartes el DXF, el LandXML o la imagen.",
     "Equipo de Dropbox" to "El código del equipo se guarda cifrado en el teléfono. Con él la app solo sube archivos (informes en PDF, " +
-        "planos emitidos y videos) y lee los nombres de las carpetas de proyecto: no cambia ni borra nada en Dropbox. Dropbox trata " +
-        "esos archivos según su propia política de privacidad.",
+        "planos emitidos y videos) y lee los nombres de las carpetas de proyecto: la app no cambia ni borra nada en Dropbox. El código " +
+        "no deja abrir ni descargar archivos, pero quien lo tenga podría, por fuera de la app, borrar o reemplazar archivos de la " +
+        "carpeta del equipo (Dropbox guarda lo borrado al menos 30 días); por eso se comparte solo con el equipo, en privado, y el " +
+        "administrador lo cambia cuando alguien sale. Dropbox trata esos archivos según su propia política de privacidad.",
     "Directorio del equipo" to "Si el equipo usa un directorio, lo prepara el administrador del equipo: la lista de personas (cédula, nombre, " +
         "cargo, rol, empresa y proyectos) y los datos generales de los proyectos. Llega al teléfono en un archivo cifrado y así se guarda: " +
-        "lo de cada persona solo se puede leer con el código del equipo y su número de cédula. Tu cédula se guarda cifrada en este teléfono " +
+        "la app solo abre lo de cada persona con su número de cédula. Quien tenga el código del equipo y el archivo podría leer todo el " +
+        "directorio probando números de cédula; por eso lleva solo datos de trabajo. Tu cédula se guarda cifrada en este teléfono " +
         "para no pedirla cada vez. Ni la cédula ni el directorio van en las copias de seguridad, y los ingenieros nunca los suben: " +
         "solo el administrador sube el directorio a su Dropbox.",
     "Datos de los ingenieros (Ley 1581 de 2012)" to "Cuando una empresa usa BuildLog con un equipo, la empresa es la responsable de los datos " +

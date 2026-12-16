@@ -302,4 +302,16 @@ class TeamRulesTest {
         assertTrue(ascii.all { it.code in 0x20..0x7E })
         assertEquals(path, JSONObject(ascii).getString("path"))
     }
+
+    /** Revisión de seguridad 2, F9: un código de otra app de Dropbox se pregunta antes de usarlo; el cambio normal no. */
+    @Test fun codigoNuevoDeOtraAppDeDropbox_sePregunta() {
+        assertTrue(TeamRules.otherAccount("abc12key", "zzz99key"))
+        assertFalse(TeamRules.otherAccount("abc12key", "abc12key"))
+        assertFalse(TeamRules.otherAccount("abc12key", " abc12key "))
+        assertFalse(TeamRules.otherAccount("", "zzz99key"))
+        // El código que arma «Cambiar el código» lleva la misma App key: no pregunta.
+        val viejo = TeamRules.read(TeamRules.code("abc12key", "r".repeat(30), "Equipo prueba"))!!
+        val nuevo = TeamRules.read(TeamRules.code("abc12key", "s".repeat(30), "Equipo prueba"))!!
+        assertFalse(TeamRules.otherAccount(viejo.appKey, nuevo.appKey))
+    }
 }

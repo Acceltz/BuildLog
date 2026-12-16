@@ -410,8 +410,12 @@ private fun DataPart(vm: MainVm) {
         "(Drive, Dropbox, el computador): sirve si cambias de teléfono o si lo pierdes.", style = MaterialTheme.typography.bodySmall)
     if (hasTeam) Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(includeTeam, { includeTeam = it })
-        Text("Incluir el equipo de Dropbox (quien tenga el archivo podrá subir a la carpeta del equipo)", style = MaterialTheme.typography.bodySmall)
+        Text("Incluir el equipo de Dropbox", style = MaterialTheme.typography.bodySmall)
     }
+    // Revisión de seguridad 2, F5: la copia lleva el código del equipo sin cifrar.
+    if (hasTeam && includeTeam) Text("La copia llevará el código del equipo: quien tenga el archivo podrá subir, borrar o reemplazar " +
+        "archivos de la carpeta del equipo y leer el directorio. Guárdala solo donde nadie más entre.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(enabled = !vm.backupBusy, onClick = { saveBackup.launch("BuildLog copia ${Fmt.stamp(System.currentTimeMillis())}.zip") }) { Text("Crear copia") }
         OutlinedButton(enabled = !vm.backupBusy, onClick = { openBackup.launch(arrayOf("application/zip", "application/octet-stream")) }) { Text("Restaurar copia") }

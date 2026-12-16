@@ -92,7 +92,9 @@ private fun helpText(t: TeamConfig?): String {
     return "Con un equipo, cada ingeniero sube sus informes en PDF a una carpeta del Dropbox del administrador, solo con un código. " +
         "Los ingenieros no necesitan cuenta de Dropbox.\n\nEn la carpeta de Dropbox de cada proyecto vinculado se suben: los informes a " +
         "Informes › $me, los planos emitidos (PDF, DXF y LandXML) a Planos › $me y los videos de la cámara a Videos › $me. Cada cambio " +
-        "sube un archivo nuevo; nada se reemplaza ni se borra.\n\nEste teléfono solo sube: no puede leer ni borrar el Dropbox del equipo. " +
+        "sube un archivo nuevo; nada se reemplaza ni se borra.\n\nLa app solo sube: no lee ni borra nada del Dropbox del equipo. Pero el código, " +
+        "usado por fuera de la app, sí permitiría borrar o reemplazar archivos de la carpeta del equipo (Dropbox guarda lo borrado al " +
+        "menos 30 días): no lo compartas fuera del equipo. " +
         "Si se corta la señal, lo que falta sube solo cuando vuelva, y un video a medias sigue donde iba."
 }
 
@@ -261,7 +263,8 @@ private fun TeamStatus(vm: MainVm, t: TeamConfig, onSave: (TeamConfig) -> Unit, 
     if (t.admin && showCode) {
         val code = remember(t) { TeamStore.code(t) }
         val qr = remember(code) { runCatching<Bitmap> { BarcodeEncoder().encodeBitmap(code, BarcodeFormat.QR_CODE, 640, 640) }.getOrNull() }
-        Text("Compártelo solo con tu equipo: quien lo tenga puede subir archivos a la carpeta del equipo.", style = MaterialTheme.typography.bodySmall)
+        Text("Compártelo solo con tu equipo y en privado: quien lo tenga podría, por fuera de la app, borrar o reemplazar archivos de la " +
+            "carpeta del equipo y leer el directorio. Si alguien sale del equipo, cambia el código.", style = MaterialTheme.typography.bodySmall)
         qr?.let { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Image(it.asImageBitmap(), "Código QR del equipo", Modifier.size(240.dp)) } }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { copy(ctx, code) }) { Text("Copiar código") }
@@ -440,8 +443,17 @@ private fun online(c: Context): Boolean = runCatching {
     cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
 }.getOrDefault(true)
 
+/** `ClipDescription.EXTRA_IS_SENSITIVE` (Android 13): se escribe el texto para que compile y sirva desde Android 8. */
+internal const val SENSITIVE_CLIP = "android.content.extra.IS_SENSITIVE"
+
+/**
+ * Copia el código del equipo marcado como dato sensible (revisión de seguridad 2, F8): desde Android 13 el teclado y el aviso
+ * de «copiado» no lo muestran ni lo guardan en su historial. En Android 8 a 12 la marca no hace nada y no estorba.
+ */
 private fun copy(ctx: Context, s: String) {
-    (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Código del equipo", s))
+    val clip = ClipData.newPlainText("Código del equipo", s)
+    clip.description.extras = android.os.PersistableBundle().apply { putBoolean(SENSITIVE_CLIP, true) }
+    (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
     Toast.makeText(ctx, "Código copiado", Toast.LENGTH_SHORT).show()
 }
 
