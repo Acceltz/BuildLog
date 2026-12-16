@@ -47,7 +47,7 @@ enum class NewPlanKind(val title: String, val glyph: String) {
     fun sub(crs: String): String = when (this) {
         MAP -> "Coordenadas reales $crs · sale DXF georreferenciado"
         PHOTO -> "Nace en el punto de la foto, ligado a ella y a su informe"
-        RECEIVED -> "Para marcar y devolver sobre el DWG o DXF"
+        RECEIVED -> "Para marcar y devolver sobre el DWG, DXF o LandXML"
         LOCAL -> "Croquis a escala, sin ubicación real"
     }
 

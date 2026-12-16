@@ -5,10 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import co.buildlog.app.sketch.dxfin.DxfReader
+import co.buildlog.app.sketch.landxml.LandXmlReader
 
 /**
  * Planos que llegan de otras apps (tarea 1.9): «Abrir con…» (VIEW) desde Archivos o el correo y «Compartir» (SEND) desde WhatsApp.
- * Van a la lista de esquemas, que mira qué son ([check]) y, si es un DXF o un DWG que se lee, crea el esquema y lo abre con el plano de fondo.
+ * Van a la lista de esquemas, que mira qué son ([check]) y, si es un DXF, un DWG o un LandXML (.xml o .zip, 0.25.0) que se lee, crea
+ * el esquema y lo abre con el plano de fondo.
  */
 object PlanIntake {
     /** El archivo que trae [i], o nulo. Solo content:// (un file:// podría apuntar a los archivos de la app). */
@@ -29,7 +31,10 @@ object PlanIntake {
         (runCatching { i.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) }.getOrNull() as? Uri)
             ?: i.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
 
-    /** Nulo si el archivo parece un DXF de texto o un DWG que se lee; si no, lo que se le dice al usuario (DWG 2007, DXF binario, otra cosa). */
+    /**
+     * Nulo si el archivo parece un DXF de texto, un DWG o un LandXML que se lee; si no, lo que se le dice al usuario (DWG 2007, DXF
+     * binario, un .zip sin LandXML, otra cosa).
+     */
     fun check(c: Context, uri: Uri): String? = try {
         check(c.contentResolver.openInputStream(uri))
     } catch (e: SecurityException) {
@@ -45,10 +50,31 @@ object PlanIntake {
     fun check(stream: java.io.InputStream?): String? {
         if (stream == null) return "No se pudo abrir el archivo."
         return stream.use { input ->
-            val b = ByteArray(4096)
-            var n = 0
-            while (n < b.size) { val r = input.read(b, n, b.size - n); if (r < 0) break; n += r }
+            val b = ByteArray(LandXmlReader.HEAD)
+            val n = head(input, b)
             DxfReader.sniff(b, n)
         }
+    }
+
+    /**
+     * ¿El archivo es un LandXML (o un .zip con uno)? Por sus primeros 4 KB; falso si no se puede leer. Para la lista «Llegaron al
+     * teléfono», que solo muestra los .xml y .zip que de verdad son planos. Hacerlo fuera del hilo de la pantalla.
+     */
+    fun isLandXml(c: Context, uri: Uri): Boolean = try {
+        isLandXml(c.contentResolver.openInputStream(uri))
+    } catch (e: Exception) { false }
+
+    /** [isLandXml] con el archivo ya abierto (nulo: no se pudo abrir). Lo cierra. */
+    fun isLandXml(stream: java.io.InputStream?): Boolean {
+        if (stream == null) return false
+        return try {
+            stream.use { input -> val b = ByteArray(LandXmlReader.HEAD); LandXmlReader.looks(b, head(input, b)) }
+        } catch (e: Exception) { false }
+    }
+
+    private fun head(input: java.io.InputStream, b: ByteArray): Int {
+        var n = 0
+        while (n < b.size) { val r = input.read(b, n, b.size - n); if (r < 0) break; n += r }
+        return n
     }
 }

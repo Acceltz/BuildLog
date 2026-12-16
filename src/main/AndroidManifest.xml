@@ -49,9 +49,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Planos DXF (y DWG, para explicar cómo convertirlos) desde «Abrir con…» y «Compartir»: Archivos, correo, WhatsApp.
+            <!-- Planos DXF, DWG y LandXML (.xml o .zip, 0.25.0) desde «Abrir con…» y «Compartir»: Archivos, correo, WhatsApp.
                  Va también application/octet-stream porque muchas apps no conocen el tipo del DXF y lo mandan así; la app mira
-                 el comienzo del archivo y dice si no es un plano. -->
+                 el comienzo del archivo y dice si no es un plano (un .xml o un .zip que no trae un LandXML, por ejemplo). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -67,6 +67,11 @@
                 <data android:mimeType="application/dwg" />
                 <data android:mimeType="image/x-dwg" />
                 <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="text/xml" />
+                <data android:mimeType="application/xml" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/x-zip" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -82,6 +87,11 @@
                 <data android:mimeType="application/dwg" />
                 <data android:mimeType="image/x-dwg" />
                 <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="text/xml" />
+                <data android:mimeType="application/xml" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/x-zip" />
             </intent-filter>
         </activity>
         <provider android:name="androidx.core.content.FileProvider"

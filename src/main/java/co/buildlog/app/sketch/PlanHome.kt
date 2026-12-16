@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * El inicio de Planos (0.23, p22 del diseño): proyecto y Fijados arriba; «Recientes» en tarjetas con la vista del plano y su estado;
- * «Llegaron al teléfono» con los DWG y DXF de las carpetas vigiladas («Nuevo» si no se han abierto) y sus carpetas; atajos abajo.
+ * «Llegaron al teléfono» con los DWG, DXF y LandXML de las carpetas vigiladas («Nuevo» si no se han abierto) y sus carpetas; atajos abajo.
  * [list]: todos los planos (nulo mientras se leen); [groupId]: el proyecto escogido (0 = todos); [query]: lo que se busca.
  */
 @Composable
@@ -88,7 +88,7 @@ internal fun PlanHome(vm: MainVm, list: List<Sketch>?, groupId: Long, onGroup: (
                 Text(when {
                     query.isNotBlank() -> "Ningún plano con «$query»."
                     pinnedOnly -> "Aquí quedan los planos que fijes (⋮ › Fijar)."
-                    else -> "Crea un plano con «Nuevo plano» o abre uno DWG o DXF con «Abrir archivo»."
+                    else -> "Crea un plano con «Nuevo plano» o abre uno DWG, DXF o LandXML con «Abrir archivo»."
                 }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -110,7 +110,7 @@ internal fun PlanHome(vm: MainVm, list: List<Sketch>?, groupId: Long, onGroup: (
         item {
             val sc = scan
             val arrived = remember(sc, opened) { sc?.let { PlanCards.arrived(it.first, opened) }.orEmpty() }
-            if (folders.isEmpty()) Text("Agrega la carpeta donde te llegan los planos (Descargas o la de WhatsApp): aquí verás sus DWG y DXF " +
+            if (folders.isEmpty()) Text("Agrega la carpeta donde te llegan los planos (Descargas o la de WhatsApp): aquí verás sus DWG, DXF y LandXML " +
                 "sin buscarlos. BuildLog solo puede leerla.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             else Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp), shape = RoundedCornerShape(16.dp),
@@ -182,8 +182,9 @@ private fun FileRow(glyph: String, title: String, sub: String, badge: Boolean = 
 }
 
 /**
- * Lee las carpetas vigiladas (un nivel): los DWG y DXF con su fecha, y por carpeta su nombre y cuántos planos tiene. Una carpeta a la que
- * Android ya no da permiso queda con 0.
+ * Lee las carpetas vigiladas (un nivel): los DWG, DXF y LandXML con su fecha, y por carpeta su nombre y cuántos planos tiene. Un .xml
+ * o un .zip solo va si sus primeros 4 KB son de un LandXML (si no se puede leer, no va). Una carpeta a la que Android ya no da permiso
+ * queda con 0.
  */
 private fun scanFolders(c: Context, folders: List<String>): Pair<List<PlanCards.Arrived>, Map<String, Pair<String, Int>>> {
     val files = mutableListOf<PlanCards.Arrived>()
@@ -198,12 +199,15 @@ private fun scanFolders(c: Context, folders: List<String>): Pair<List<PlanCards.
                 DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
             c.contentResolver.query(u, cols, null, null, null)?.use { cur ->
                 var seen = 0
+                var looks = 0
                 while (cur.moveToNext() && seen++ < 5000) {
                     val nm = cur.getString(1) ?: continue
                     if (cur.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR || !PlanCards.isPlan(nm)) continue
+                    val id = cur.getString(0) ?: continue
+                    if (PlanCards.needsLook(nm) &&
+                        (looks++ >= PlanCards.MAX_LOOKS || !PlanIntake.isLandXml(c, DocumentsContract.buildDocumentUriUsingTree(tree, id)))) continue
                     n++
-                    files += PlanCards.Arrived(nm, if (cur.isNull(3)) 0L else cur.getLong(3), if (cur.isNull(4)) 0L else cur.getLong(4), name,
-                        cur.getString(0) ?: continue, f)
+                    files += PlanCards.Arrived(nm, if (cur.isNull(3)) 0L else cur.getLong(3), if (cur.isNull(4)) 0L else cur.getLong(4), name, id, f)
                 }
             }
         }
@@ -244,7 +248,7 @@ fun ProjectPlansTab(vm: MainVm, sketches: List<Sketch>?, inReports: Map<String, 
                     SketchGlyph("file", Modifier.size(18.dp), MaterialTheme.colorScheme.primary); Spacer(Modifier.width(6.dp)); Text("Abrir archivo")
                 }
             }
-            if (received.isEmpty()) Text("Aquí quedan los DWG y DXF de la oficina que abras para este proyecto.", Modifier.padding(horizontal = 16.dp),
+            if (received.isEmpty()) Text("Aquí quedan los DWG, DXF y LandXML de la oficina que abras para este proyecto.", Modifier.padding(horizontal = 16.dp),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             else Group(received)
         }

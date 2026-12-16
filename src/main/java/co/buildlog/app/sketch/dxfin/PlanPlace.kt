@@ -111,6 +111,57 @@ object PlanPlace {
         }
     }
 
+    // ---------- el sistema por su nombre o su WKT (0.25.0, para el LandXML) ----------
+
+    private val EPSG_IN_TEXT = Regex("EPSG\\s*[:=]?\\s*(\\d{4,6})", RegexOption.IGNORE_CASE)
+    private val WKT_AUTH = Regex("(?:AUTHORITY|ID)\\s*\\[\\s*\"EPSG\"\\s*,\\s*\"?(\\d+)\"?", RegexOption.IGNORE_CASE)
+    private val WKT_PARAM = Regex("PARAMETER\\s*\\[\\s*\"([^\"]+)\"\\s*,\\s*([-+0-9.eE]+)", RegexOption.IGNORE_CASE)
+
+    /**
+     * El sistema que la app conoce por su nombre: el de Autodesk («MAGNA.Columbia-Bogota», el que escribe la app para el Origen
+     * Nacional, «PCS_CARTMAGBOG»), el oficial del EPSG («MAGNA-SIRGAS / Colombia Bogota zone»), el corto o un «EPSG:9377» dentro
+     * del texto. Nulo si no lo conoce.
+     */
+    fun crsByName(name: String): Crs? {
+        val n = name.trim().uppercase()
+        if (n.isEmpty()) return null
+        NAMES[n]?.let { return Proj.byEpsg(it) }
+        Proj.KNOWN.firstOrNull { it.name.uppercase() == n || it.label().uppercase() == n || it.short.uppercase() == n }?.let { return it }
+        val e = EPSG_IN_TEXT.find(n)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        return Proj.KNOWN.firstOrNull { it.epsg == e }
+    }
+
+    /**
+     * El número EPSG del sistema de un WKT: el `AUTHORITY["EPSG","n"]` (o `ID["EPSG",n]`) que va directo en el sistema, no el de su
+     * datum, elipsoide o unidad (esos van más adentro). Nulo si no lo trae.
+     */
+    fun epsgOfWkt(wkt: String): Int? {
+        var found: Int? = null
+        for (m in WKT_AUTH.findAll(wkt)) {
+            var depth = 0
+            for (i in 0 until m.range.first) when (wkt[i]) { '[', '(' -> depth++; ']', ')' -> depth-- }
+            if (depth == 1) found = m.groupValues[1].toIntOrNull()
+        }
+        return found
+    }
+
+    /** El sistema de un WKT que la app conoce: por su número EPSG o, si no lo trae, por sus parámetros (falso Este y Norte, meridiano). */
+    fun crsOfWkt(wkt: String): Crs? {
+        epsgOfWkt(wkt)?.let { e -> return Proj.KNOWN.firstOrNull { it.epsg == e } }
+        var fe: Double? = null; var fn: Double? = null; var lon0: Double? = null
+        for (m in WKT_PARAM.findAll(wkt)) {
+            val name = m.groupValues[1].lowercase().replace('_', ' ')
+            val v = m.groupValues[2].toDoubleOrNull() ?: continue
+            when {
+                name.contains("false easting") -> fe = v
+                name.contains("false northing") -> fn = v
+                name.contains("central meridian") || name.contains("longitude of") -> lon0 = v
+            }
+        }
+        if (fe == null || fn == null) return null
+        return Proj.KNOWN.firstOrNull { c -> abs(c.fe - fe) < 0.5 && abs(c.fn - fn) < 0.5 && (lon0 == null || abs(c.lon0 - lon0) < 1e-5) }
+    }
+
     /**
      * La ubicación que da el GEODATA: el punto [DxfGeo.design] del dibujo es el [DxfGeo.reference] del sistema; las unidades
      * se pasan con [DxfGeo.unitScale] y el dibujo se gira para que su dirección norte quede hacia arriba. Tipo 3 (geográfico): la
