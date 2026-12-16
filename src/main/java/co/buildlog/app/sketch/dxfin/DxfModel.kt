@@ -158,7 +158,12 @@ class DxfDrawing(val layers: List<DxfLayer>, val lines: Polys, val points: Pts, 
                  /** Los tipos de línea que usan las polilíneas ([LineStyle.lt]), ya con su escala (0.24.0). */
                  val linetypes: List<LineType> = emptyList(),
                  /** Dónde va cada referencia externa que no viene en el archivo (0.24.0): para pegarle otro plano ([PlanXref]). */
-                 val xrefUses: List<XrefUse> = emptyList()) {
+                 val xrefUses: List<XrefUse> = emptyList(),
+                 /**
+                  * Los datos de un LandXML (0.25.0): ejes con perfiles y secciones, superficies, tuberías… El dibujo de arriba sale de ellos
+                  * ([co.buildlog.app.sketch.landxml.LandDrawing]); nulo en un DXF o un DWG. Recortar o pegar planos no los cambia.
+                  */
+                 val land: co.buildlog.app.sketch.landxml.LandData? = null) {
     /** El tipo de línea de un estilo, o nulo si es continua. */
     fun linetype(style: Int): LineType? = LineStyle.lt(style).let { if (it == 0) null else linetypes.getOrNull(it - 1) }
     val isEmpty get() = lines.count == 0 && points.count == 0 && texts.isEmpty()

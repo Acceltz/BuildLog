@@ -45,7 +45,7 @@ object PlanXref {
         val warnings = ArrayList(d.info.warnings)
         if (leftOut > 0) warnings += "Los planos pegados no caben todos en la memoria del teléfono: " +
             (if (leftOut == 1) "1 copia de ellos no se ve." else "$leftOut copias de ellos no se ven.")
-        if (put.isEmpty()) return DxfDrawing(d.layers, ls, ps, d.texts, info(d.info, d.info.xrefs, warnings), d.geo, d.blocks, d.linetypes, d.xrefUses)
+        if (put.isEmpty()) return DxfDrawing(d.layers, ls, ps, d.texts, info(d.info, d.info.xrefs, warnings), d.geo, d.blocks, d.linetypes, d.xrefUses, d.land)
 
         val layers = d.layers.map { DxfLayer(it.name, it.rgb, it.off, it.frozen).also { n -> n.count = it.count } }.toMutableList()
         val layerIx = HashMap<String, Int>().apply { layers.forEachIndexed { i, l -> putIfAbsent(l.name.uppercase(), i) } }
@@ -121,7 +121,7 @@ object PlanXref {
         val missing = left.map { it.key }.toSet()
         val pasted = put.map { it.key }.toSet() - missing
         return DxfDrawing(layers, Polys(xy, start, lay, rgb, nl, sty), Pts(pxy, play, prgb, np), texts,
-            info(d.info, d.info.xrefs.filter { key(it) !in pasted }, warnings), d.geo, d.blocks, linetypes, left)
+            info(d.info, d.info.xrefs.filter { key(it) !in pasted }, warnings), d.geo, d.blocks, linetypes, left, d.land)
     }
 
     /** [i] con otras referencias que faltan y otros avisos. */

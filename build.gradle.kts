@@ -96,6 +96,8 @@ dependencies {
     // Pruebas en el PC (reglas puras): ./gradlew testDebugUnitTest
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    // El lector de LandXML usa el XmlPullParser de Android; en las pruebas del PC, el mismo kXML (solo pruebas, no va en la app).
+    testImplementation("net.sf.kxml:kxml2:2.3.0")
     // Pruebas en el teléfono (PDF real y sincronización con nube falsa). Ver CLAUDE.md: NUNCA connectedAndroidTest.
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

@@ -135,7 +135,7 @@ object PlanCut {
         val layers = d.layers.mapIndexed { i, l -> DxfLayer(l.name, l.rgb, l.off, l.frozen).also { it.count = counts[i] } }
         return DxfDrawing(layers, Polys(xy.a.copyOf(xy.n), start.a.copyOf(start.n), lay.a.copyOf(lay.n), rgb.a.copyOf(rgb.n), lay.n,
             if (ls.styles == null) null else sty.a.copyOf(sty.n)),
-            Pts(pxy.a.copyOf(pxy.n), play.a.copyOf(play.n), prgb.a.copyOf(prgb.n), play.n), texts, d.info, d.geo, linetypes = d.linetypes)
+            Pts(pxy.a.copyOf(pxy.n), play.a.copyOf(play.n), prgb.a.copyOf(prgb.n), play.n), texts, d.info, d.geo, linetypes = d.linetypes, land = d.land)
     }
 
     /** Si algo de [d] queda dentro de [poly] (para no aceptar un recorte vacío). Sale con lo primero que encuentra. */
