@@ -2,6 +2,9 @@ package co.buildlog.app.sketch.dxfin
 
 import co.buildlog.app.sketch.P
 import co.buildlog.app.sketch.dwgin.DwgReader
+import co.buildlog.app.sketch.landxml.LandDrawing
+import co.buildlog.app.sketch.landxml.LandPart
+import co.buildlog.app.sketch.landxml.LandXmlReader
 import java.io.BufferedInputStream
 import java.io.FileInputStream
 import java.io.InputStream
@@ -94,17 +97,19 @@ object Aci {
  */
 object DxfReader {
     /**
-     * Lee [input] (no lo cierra): un DXF de texto o, si empieza como un DWG, con [DwgReader]. [progress]: bytes leídos (cada ~1 MB);
-     * [cancelled]: se consulta seguido y, si da verdadero, la lectura se corta con [CancellationException].
+     * Lee [input] (no lo cierra): un DXF de texto o, si empieza como un DWG, con [DwgReader]; un LandXML, un `.zip` o cualquier XML
+     * (0.25.0), con [LandXmlReader] (el dibujo lo arma [LandDrawing] y los datos van en [DxfDrawing.land]). [progress]: bytes leídos
+     * (cada ~1 MB); [cancelled]: se consulta seguido y, si da verdadero, la lectura se corta con [CancellationException].
      */
     fun read(input: InputStream, limits: DxfLimits = DxfLimits(), progress: ((Long) -> Unit)? = null, cancelled: () -> Boolean = { false }): DxfDrawing {
         val inp = if (input.markSupported()) input else BufferedInputStream(input, 1 shl 16)
-        inp.mark(16)
-        val head = ByteArray(6)
+        inp.mark(LandXmlReader.HEAD + 16)
+        val head = ByteArray(LandXmlReader.HEAD)
         var n = 0
         while (n < head.size) { val r = inp.read(head, n, head.size - n); if (r < 0) break; n += r }
         inp.reset()
         if (DwgReader.isDwg(head, n)) return DwgReader.read(inp, (input as? FileInputStream)?.channel, limits, progress, cancelled)
+        if (LandXmlReader.isLandFile(head, n)) return LandDrawing.build(LandXmlReader.read(inp, limits, LandPart.ALL, progress, cancelled), limits)
         return Parser(inp, limits, progress, cancelled).run()
     }
 
@@ -122,11 +127,13 @@ object DxfReader {
 
     /**
      * Qué es un archivo por sus primeros [n] bytes (bastan unos 4 KB): nulo si parece un DXF de texto (empieza con un código de
-     * grupo: «0» o «999») o un DWG que la app lee; si no, lo que se le dice al usuario. Para no crear un esquema con un archivo que
-     * no se va a poder leer.
+     * grupo: «0» o «999»), un DWG que la app lee o un LandXML (suelto o en un `.zip`, 0.25.0); si no, lo que se le dice al usuario.
+     * Para no crear un esquema con un archivo que no se va a poder leer.
      */
     fun sniff(head: ByteArray, n: Int = head.size): String? {
         val m = minOf(n, head.size)
+        if (LandXmlReader.looks(head, m)) return null
+        LandXmlReader.refuse(head, m)?.let { return it }
         val s = String(head, 0, m, Charsets.ISO_8859_1)
         if (s.startsWith("AutoCAD Binary DXF")) return BINARY_HELP
         if (DwgReader.isDwg(head, m)) return DwgReader.check(head, m)

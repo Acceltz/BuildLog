@@ -130,9 +130,9 @@ object PlanCards {
         return out
     }
 
-    /** «Recibido · DWG · 12 dic» o «Mío · sobre el mapa · hoy 7:30 a. m.». */
+    /** «Recibido · DWG · 12 dic» (o «LandXML») o «Mío · sobre el mapa · hoy 7:30 a. m.». */
     fun rowLine(s: Sketch, now: Long = System.currentTimeMillis()): String =
-        if (s.base != null) listOf("Recibido", s.base.name.substringAfterLast('.', "").uppercase(), Fmt.dayShort(s.created.takeIf { it > 0 } ?: s.updated, now))
+        if (s.base != null) listOf("Recibido", kind(s.base.name), Fmt.dayShort(s.created.takeIf { it > 0 } ?: s.updated, now))
             .filter { it.isNotBlank() }.joinToString(" · ")
         else "Mío · " + (if (s.geo) "sobre el mapa" else "sin mapa") + " · " + Fmt.ago(s.updated, now)
 
@@ -156,11 +156,20 @@ object PlanCards {
     }
 
     // ---------- lo que llegó al teléfono ----------
-    /** Un DWG o DXF de una carpeta vigilada: nombre, tamaño, cuándo llegó y de qué carpeta. */
+    /** Un DWG, DXF o LandXML de una carpeta vigilada: nombre, tamaño, cuándo llegó y de qué carpeta. */
     data class Arrived(val name: String, val size: Long, val modified: Long, val folder: String, val docId: String, val tree: String)
 
-    /** Si [name] es un plano que se abre: DWG o DXF. */
-    fun isPlan(name: String) = name.lowercase().let { it.endsWith(".dwg") || it.endsWith(".dxf") }
+    /**
+     * Si [name] es un plano que se abre: DWG, DXF o LandXML (.xml, o .zip con un LandXML adentro; esos dos se revisan por dentro
+     * antes de listarlos, [needsLook]).
+     */
+    fun isPlan(name: String) = name.lowercase().let { it.endsWith(".dwg") || it.endsWith(".dxf") || it.endsWith(".xml") || it.endsWith(".zip") }
+
+    /** Un .xml o un .zip: es un plano solo si por dentro es un LandXML ([PlanIntake.isLandXml]). */
+    fun needsLook(name: String) = name.lowercase().let { it.endsWith(".xml") || it.endsWith(".zip") }
+
+    /** El tipo de plano para el usuario: «DWG», «DXF» o «LandXML» (un .xml o un .zip). */
+    fun kind(name: String): String = if (needsLook(name)) "LandXML" else name.substringAfterLast('.', "").uppercase()
 
     /**
      * Los planos que llegaron a las carpetas vigiladas, el más nuevo primero (máx. [max]), y si cada uno ya se abrió en la app (por el
@@ -171,9 +180,9 @@ object PlanCards {
         return files.filter { isPlan(it.name) }.sortedByDescending { it.modified }.take(max).map { it to (it.name.lowercase() in names) }
     }
 
-    /** «107 MB · DWG · Descargas»: tamaño, tipo y carpeta. */
+    /** «107 MB · DWG · Descargas»: tamaño, tipo («LandXML» para un .xml o .zip) y carpeta. */
     fun arrivedLine(a: Arrived): String =
-        listOf(sizeText(a.size), a.name.substringAfterLast('.', "").uppercase(), a.folder).filter { it.isNotBlank() }.joinToString(" · ")
+        listOf(sizeText(a.size), kind(a.name), a.folder).filter { it.isNotBlank() }.joinToString(" · ")
 
     fun sizeText(b: Long): String = when {
         b <= 0 -> ""

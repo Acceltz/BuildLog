@@ -383,9 +383,12 @@ fun planName(c: Context, uri: Uri): String {
 private fun fmtInt(n: Int) = PlanMissing.fmt(n)
 private fun fmtKm(km: Double) = if (km < 10) String.format(Locale.US, "%.1f", km).replace('.', ',') else fmtInt(km.toInt())
 
+/** De dónde sale el sistema del plano, para el usuario: «el plano (GEODATA)» o, en un LandXML (0.25.0), «el LandXML». */
+private fun geoSource(b: PlanBase) = if (PlanCards.needsLook(b.name)) "el LandXML" else "el plano (GEODATA)"
+
 /** Lo que se le dice al usuario de cómo quedó ubicado el plano. */
 fun placeText(b: PlanBase, sketchEpsg: Int): String = when (b.how) {
-    How.GEODATA -> "Ubicado con el sistema que trae el plano (GEODATA): " + Proj.byEpsg(sketchEpsg).label()
+    How.GEODATA -> "Ubicado con el sistema que trae " + geoSource(b) + ": " + Proj.byEpsg(sketchEpsg).label()
     How.GUESS -> "Ubicado por el tamaño de sus coordenadas: " + Proj.byEpsg(b.epsg.takeIf { it != 0 } ?: sketchEpsg).label()
     How.POINTS -> "Ubicado con dos puntos tocados en el plano y en el mapa"
     How.MANUAL -> if (b.epsg != 0) "Sistema escogido a mano: " + Proj.byEpsg(b.epsg).label() else "Sin ubicar: falta tocar dos puntos"
@@ -631,7 +634,7 @@ fun PlanSheet(ed: Ed, st: PlanState, onReplace: () -> Unit) {
                 Slider(b.alpha, { ed.planLook(b.copy(alpha = it)) }, Modifier.weight(1f), valueRange = 0.15f..1f)
             }
             if (shown != null) OutlinedButton(onClick = { st.layers = true }, Modifier.heightIn(min = 48.dp)) { Text("Capas del plano") }
-            TextButton(onClick = { st.sheet = false; onReplace() }) { Text("Cambiar el plano (abrir otro DXF o DWG)") }
+            TextButton(onClick = { st.sheet = false; onReplace() }) { Text("Cambiar el plano (abrir otro DWG, DXF o LandXML)") }
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -661,7 +664,7 @@ fun PlanSystemDialog(ed: Ed, st: PlanState, me: Location?, onPoints: () -> Unit)
             else LazyColumn(Modifier.heightIn(max = 360.dp)) {
                 geo?.placement?.let { g ->
                     item {
-                        Option("Lo que dice el plano (GEODATA): ${Proj.byEpsg(g.epsg).label()}", b.how == How.GEODATA) {
+                        Option("Lo que dice " + geoSource(b) + ": ${Proj.byEpsg(g.epsg).label()}", b.how == How.GEODATA) {
                             st.system = false; ed.placePlan(How.GEODATA, g.epsg, g.fit, g.epsg); ed.planBox()?.let { ed.port.fit(it) }
                         }
                     }

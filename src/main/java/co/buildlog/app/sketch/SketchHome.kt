@@ -41,7 +41,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Planos (0.23, p22 del diseño): arriba buscar y ⋮ (Bloques, Ajustes del editor, Papelera); el proyecto y «Fijados»; «Recientes» en
- * tarjetas con la vista del plano; «Llegaron al teléfono» con los DWG y DXF de las carpetas vigiladas y sus carpetas; «Nuevo plano»
+ * tarjetas con la vista del plano; «Llegaron al teléfono» con los DWG, DXF y LandXML de las carpetas vigiladas y sus carpetas; «Nuevo plano»
  * abre su hoja. Una carpeta se recorre como antes (sección «Archivos»); Atrás vuelve al inicio.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,8 +81,8 @@ fun SketchListScreen(vm: MainVm) {
             Coach.start(sketchTour(), vm, ctx)
         }
     }
-    // «Abrir archivo», una carpeta, «Abrir con…», «Compartir» o «Nuevo plano › Encima de un plano recibido»: si es un DXF o un DWG que
-    // se lee, un plano nuevo con el plano de fondo (lo abre el editor), en el proyecto escogido; si no (un DWG 2007 o un DXF binario,
+    // «Abrir archivo», una carpeta, «Abrir con…», «Compartir» o «Nuevo plano › Encima de un plano recibido»: si es un DXF, un DWG o un
+    // LandXML que se lee, un plano nuevo con el plano de fondo (lo abre el editor), en el proyecto escogido; si no (un DWG 2007 o un DXF binario,
     // por ejemplo), se dice por qué sin crear nada.
     var planError by remember { mutableStateOf<String?>(null) }
     val incoming = vm.incomingPlan
@@ -212,13 +212,13 @@ internal fun treeName(c: Context, tree: Uri): String = runCatching {
     c.contentResolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
 }.getOrNull() ?: tree.lastPathSegment?.substringAfterLast(':')?.ifBlank { null } ?: "Carpeta"
 
-/** Se abre como plano: DWG o DXF (lo demás se ve, pero apagado). */
+/** Se abre como plano: DWG, DXF o LandXML (.xml o .zip; lo demás se ve, pero apagado). */
 private fun isPlan(name: String) = PlanCards.isPlan(name)
 
 /**
  * «Archivos» (0.19.0, une lo que antes eran Archivos y Recibidos): arriba abrir un archivo o agregar una carpeta; luego los planos ya
- * abiertos en la app (con un DWG o DXF de fondo) y las carpetas del teléfono que se agregaron (Android pide el permiso una vez por
- * carpeta y se recuerda), con sus subcarpetas y sus DWG o DXF. Un archivo que ya se abrió se marca, y al tocarlo se puede seguir en
+ * abiertos en la app (con un DWG, DXF o LandXML de fondo) y las carpetas del teléfono que se agregaron (Android pide el permiso una vez por
+ * carpeta y se recuerda), con sus subcarpetas y sus DWG, DXF o LandXML. Un archivo que ya se abrió se marca, y al tocarlo se puede seguir en
  * el que ya está en vez de repetirlo.
  */
 @Composable
@@ -260,7 +260,7 @@ private fun FilesSection(vm: MainVm, list: List<Sketch>?, start: String?, onOpen
             item { Head("Planos abiertos en la app (${opened.size})") }
             if (list == null) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
             else if (opened.isEmpty()) item {
-                Text("Aquí quedan los DWG o DXF que abras (desde aquí, «Abrir plano» o «Abrir con…» desde otra app).", Modifier.padding(horizontal = 16.dp),
+                Text("Aquí quedan los DWG, DXF o LandXML que abras (desde aquí, «Abrir plano» o «Abrir con…» desde otra app).", Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 val few = if (allOpened) opened else opened.take(4)
@@ -273,7 +273,7 @@ private fun FilesSection(vm: MainVm, list: List<Sketch>?, start: String?, onOpen
             }
             item { Head("Carpetas del teléfono (${folders.size})") }
             if (folders.isEmpty()) item {
-                Text("Agrega la carpeta donde guardas los planos (por ejemplo Descargas o la de WhatsApp): aquí verás sus DWG y DXF " +
+                Text("Agrega la carpeta donde guardas los planos (por ejemplo Descargas o la de WhatsApp): aquí verás sus DWG, DXF y LandXML " +
                     "sin buscarlos cada vez. BuildLog solo puede leerla.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

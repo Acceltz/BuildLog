@@ -2,15 +2,69 @@ package co.buildlog.app.sketch.landxml
 
 import co.buildlog.app.sketch.dxfin.DxfError
 import co.buildlog.app.sketch.dxfin.DxfLimits
+import co.buildlog.app.sketch.dxfin.DxfReader
+import co.buildlog.app.sketch.dxfin.PlanMissing
+import org.xmlpull.v1.XmlPullParser
+import java.io.BufferedInputStream
+import java.io.IOException
 import java.io.InputStream
+import java.util.zip.ZipInputStream
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * Lector de LandXML 1.0 a 1.2 (0.25.0): `.xml` suelto o dentro de un `.zip`. PENDIENTE (tarea 1 del plan de la 0.25.0): por ahora
- * solo la firma, para que las otras tareas compilen.
+ * Lector de LandXML 1.0 a 1.2 (0.25.0): `.xml` suelto o dentro de un `.zip` (se lee sin descomprimirlo a disco). Lee por flujo
+ * ([XmlPullParser]: nunca tiene el archivo entero en memoria), sin DTD (un `<!DOCTYPE` se rechaza) y con topes de tamaño, de
+ * vértices, de triángulos y de objetos ([DxfLimits]) que se aplican mientras lee: lo que no cabe se deja por fuera con un aviso.
+ * Lo que trae: ejes (rectas, curvas y espirales, ecuaciones de abscisa, perfiles y secciones), superficies TIN, redes de tuberías,
+ * puntos COGO, parcelas y líneas de rasgo ([LandData]). Lo hace [LandXmlParse].
  */
 object LandXmlReader {
-    /** ¿Los primeros [n] bytes de [head] son de un LandXML (`<?xml` … `<LandXML`) o de un `.zip`? */
-    fun looks(head: ByteArray, n: Int = head.size): Boolean = false
+    /** Lo que se mira del comienzo de un archivo para reconocerlo. */
+    const val HEAD = 4096
+    /** Partes de un .zip que se revisan, a lo sumo. */
+    const val MAX_ENTRIES = 2000
+    /** Lo que se mira del comienzo del XML antes de leerlo (prólogo y elemento raíz). */
+    private const val PEEK = 64 shl 10
+
+    const val NOT_LAND = "Este archivo no es un plano LandXML."
+    const val ZIP_NO_LAND = "El .zip no trae un plano LandXML (.xml). Comprime solo el archivo .xml que exporta Civil 3D."
+    const val ZIP_MANY = "El .zip trae más de 2.000 archivos y ninguno es un plano LandXML. Comprime solo el archivo .xml que exporta Civil 3D."
+    const val ZIP_BAD = "El .zip está dañado o tiene clave: no se pudo abrir."
+    const val DOCTYPE = "Este LandXML trae una parte que la app no lee por seguridad (una definición «DOCTYPE»). Expórtalo otra vez desde Civil 3D."
+    const val DAMAGED = "El LandXML está dañado: no se pudo leer nada de él."
+    const val EMPTY = "El LandXML no trae ejes, superficies, tuberías ni puntos."
+
+    /**
+     * El lector de XML: el de Android; en las pruebas del PC (sin Android), kXML, que es el mismo lector (lo buscan solo o lo ponen
+     * las pruebas).
+     */
+    internal var newParser: () -> XmlPullParser = {
+        (try { android.util.Xml.newPullParser() } catch (e: RuntimeException) { null })
+            ?: Class.forName("org.kxml2.io.KXmlParser").getDeclaredConstructor().newInstance() as XmlPullParser
+    }
+
+    /**
+     * ¿Los primeros [n] bytes de [head] son de un LandXML? Tras la marca de UTF-8 o UTF-16, los espacios, `<?xml …?>` y los
+     * comentarios, el primer elemento es `LandXML` (con o sin prefijo); o es un `.zip` cuya primera parte es un `.xml` que empieza
+     * así. Nunca lanza.
+     */
+    fun looks(head: ByteArray, n: Int = head.size): Boolean = try {
+        LandXmlHead.zipLooks(head, n) || LandXmlHead.prolog(head, n) == LandXmlHead.LAND
+    } catch (e: Exception) { false }
+
+    /** Para [DxfReader.read]: el archivo es un .zip o un XML (aunque no sea un LandXML, este lector dice qué tiene). */
+    internal fun isLandFile(head: ByteArray, n: Int): Boolean = LandXmlHead.isZip(head, n) || LandXmlHead.isXml(head, n)
+
+    /**
+     * Para [DxfReader.sniff]: lo que se le dice al usuario de un .zip o un XML que no se va a poder abrir; nulo si es un LandXML o
+     * si no es ni .zip ni XML (eso lo mira el lector de DXF y DWG).
+     */
+    internal fun refuse(head: ByteArray, n: Int): String? = when {
+        looks(head, n) -> null
+        LandXmlHead.isZip(head, n) -> ZIP_NO_LAND
+        LandXmlHead.isXml(head, n) -> if (LandXmlHead.prolog(head, n) == LandXmlHead.DOCTYPE) DOCTYPE else NOT_LAND
+        else -> null
+    }
 
     /**
      * Lee [input] (lo cierra quien lo abrió). Solo las partes [parts]; [limits] pone los topes de tamaño y de cantidad;
@@ -18,6 +72,81 @@ object LandXmlReader {
      * archivo no se puede leer.
      */
     fun read(input: InputStream, limits: DxfLimits = DxfLimits(), parts: Set<LandPart> = LandPart.ALL,
-             progress: ((Long) -> Unit)? = null, cancelled: () -> Boolean = { false }): LandData =
-        throw DxfError("Este archivo LandXML todavía no se puede leer.")
+             progress: ((Long) -> Unit)? = null, cancelled: () -> Boolean = { false }): LandData {
+        val raw = LandXmlCount(input, progress, cancelled)
+        val buf = BufferedInputStream(raw, 1 shl 16)
+        buf.mark(16)
+        val sig = ByteArray(4)
+        val k = readFull(buf, sig)
+        buf.reset()
+        if (k == 0) throw DxfError(DxfReader.EMPTY)
+        val bytes = LandXmlBytes(limits.maxBytes)
+        if (LandXmlHead.isZip(sig, k)) return zip(buf, bytes, limits, parts, cancelled)
+        return xml(LandXmlGuard(buf, bytes), limits, parts, cancelled, inZip = false)!!
+    }
+
+    /** Megas del tope de tamaño, para los avisos. */
+    internal fun mb(limits: DxfLimits) = PlanMissing.fmt((limits.maxBytes / (1024 * 1024)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+
+    /**
+     * Un .zip: la primera parte «.xml» que sea un LandXML; las demás se saltan (contando lo descomprimido contra el tope de tamaño,
+     * así un .zip armado para inflarse no llena nada ni se demora sin fin). A lo sumo [MAX_ENTRIES] partes.
+     */
+    private fun zip(buf: InputStream, bytes: LandXmlBytes, limits: DxfLimits, parts: Set<LandPart>, cancelled: () -> Boolean): LandData {
+        val z = ZipInputStream(buf, Charsets.ISO_8859_1)
+        val scratch = ByteArray(1 shl 16)
+        var entries = 0
+        while (true) {
+            val e = try { z.nextEntry } catch (x: CancellationException) { throw x } catch (x: Exception) {
+                throw DxfError(if (entries == 0) ZIP_BAD else ZIP_NO_LAND)
+            } ?: break
+            if (++entries > MAX_ENTRIES) throw DxfError(ZIP_MANY)
+            if (!e.isDirectory && e.name.lowercase().endsWith(".xml")) {
+                val g = LandXmlGuard(z, bytes)
+                xml(g, limits, parts, cancelled, inZip = true)?.let { return it }
+                if (g.stop == LandXmlGuard.SIZE) throw DxfError(zipBig(limits))
+            }
+            // Lo que queda de esta parte: se salta contando lo descomprimido.
+            while (true) {
+                if (cancelled()) throw CancellationException("Lectura cancelada")
+                if (bytes.left <= 0) throw DxfError(zipBig(limits))
+                val r = try { z.read(scratch, 0, minOf(scratch.size.toLong(), bytes.left).toInt()) }
+                    catch (x: CancellationException) { throw x } catch (x: Exception) { throw DxfError(ZIP_BAD) }
+                if (r < 0) break
+                bytes.left -= r
+            }
+        }
+        throw DxfError(if (entries == 0) ZIP_BAD else ZIP_NO_LAND)
+    }
+
+    private fun zipBig(limits: DxfLimits) = "Lo que trae el .zip pasa de ${mb(limits)} MB y no se encontró el plano LandXML."
+
+    /** El XML que entrega [g]: se mira su comienzo y se lee. Nulo (solo dentro de un .zip) si no es un LandXML. */
+    private fun xml(g: LandXmlGuard, limits: DxfLimits, parts: Set<LandPart>, cancelled: () -> Boolean, inZip: Boolean): LandData? {
+        val bin = BufferedInputStream(g, PEEK)
+        bin.mark(PEEK)
+        val head = ByteArray(PEEK)
+        val n = try { readFull(bin, head) } catch (x: CancellationException) { throw x } catch (x: IOException) {
+            if (inZip) throw DxfError(ZIP_BAD) else throw x
+        }
+        bin.reset()
+        when (LandXmlHead.prolog(head, n)) {
+            LandXmlHead.LAND -> {}
+            LandXmlHead.DOCTYPE -> throw DxfError(DOCTYPE)
+            else -> if (inZip) return null else throw DxfError(if (n == 0) DxfReader.EMPTY else NOT_LAND)
+        }
+        val x = newParser()
+        // Nombres sin procesar los prefijos (se quitan a mano: un prefijo sin declarar no tumba la lectura) y sin DTD.
+        runCatching { x.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false) }
+        runCatching { x.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false) }
+        // El lector mira aquí la codificación del archivo: una que no existe es un archivo dañado.
+        try { x.setInput(bin, null) } catch (e: CancellationException) { throw e } catch (e: Exception) { throw DxfError(DAMAGED) }
+        return LandXmlParse(x, g, limits, parts, cancelled).run()
+    }
+
+    private fun readFull(inp: InputStream, b: ByteArray): Int {
+        var n = 0
+        while (n < b.size) { val r = inp.read(b, n, b.size - n); if (r < 0) break; n += r }
+        return n
+    }
 }
