@@ -10,8 +10,12 @@ object PlanMissing {
     /** Una fila: el nombre para el usuario, cuántas hay y, a veces, un consejo. */
     class Item(val name: String, val count: Int, val note: String? = null)
 
-    /** [more]: cuántas referencias externas más faltan sin nombre (por el tope); las de bloques van en su fila. */
-    class Summary(val xrefs: List<String>, val items: List<Item>, val blocks: List<String> = emptyList(), val more: Int = 0) {
+    /**
+     * [more]: cuántas referencias externas más faltan sin nombre (por el tope); las de bloques van en su fila. [land]: es de un
+     * LandXML (0.25.0).
+     */
+    class Summary(val xrefs: List<String>, val items: List<Item>, val blocks: List<String> = emptyList(), val more: Int = 0,
+                  val land: Boolean = false) {
         val isEmpty get() = xrefs.isEmpty() && items.isEmpty() && more == 0
         /** Lo que se cuenta en el aviso «N cosas no se ven»: cada plano pegado que falta cuenta una. */
         val total get() = xrefs.size + more + items.sumOf { it.count }
@@ -39,7 +43,31 @@ object PlanMissing {
         "MALLA" to "Mallas 3D", "MESH" to "Mallas 3D", "RAY" to "Líneas sin fin", "XLINE" to "Líneas sin fin",
     )
 
+    /** Lo de un LandXML que no se reconoce (0.25.0). */
+    const val LAND_OTHERS = "Otros datos del archivo"
+    const val CORRIDORS = "Corredores"
+    const val CORRIDORS_TIP = "Se ven si en el PC se exporta al LandXML la superficie del corredor o sus líneas de rasgo."
+
+    /**
+     * Lo que un LandXML trae y la app no muestra (0.25.0), por el nombre que le da el lector (el del archivo o ya en español), sin
+     * mayúsculas ni espacios.
+     */
+    private val LAND_NAMES = mapOf(
+        "corridors" to CORRIDORS, "corridor" to CORRIDORS, "corredores" to CORRIDORS, "corredor" to CORRIDORS,
+        "roadways" to CORRIDORS, "roadway" to CORRIDORS,
+        "grademodel" to "Explanaciones", "gradingmodel" to "Explanaciones", "grading" to "Explanaciones", "gradings" to "Explanaciones",
+        "explanaciones" to "Explanaciones",
+        "monuments" to "Mojones", "monument" to "Mojones", "mojones" to "Mojones",
+        "survey" to "Levantamientos topográficos", "surveys" to "Levantamientos topográficos",
+        "intersections" to "Intersecciones", "intersection" to "Intersecciones", "intersecciones" to "Intersecciones",
+        "superelevation" to "Peraltes", "superelevations" to "Peraltes", "peraltes" to "Peraltes",
+        "watersheds" to "Cuencas", "watershed" to "Cuencas", "cuencas" to "Cuencas",
+        "breaklines" to "Líneas de quiebre", "breakline" to "Líneas de quiebre",
+        "volumes" to "Volúmenes", "surfacevolumes" to "Volúmenes", "volúmenes" to "Volúmenes",
+    )
+
     fun of(info: DxfInfo): Summary {
+        if (info.version == co.buildlog.app.sketch.landxml.LandDrawing.VERSION) return land(info)
         val grouped = LinkedHashMap<String, Int>()
         var civil = 0; var others = 0
         for ((k, n) in info.skipped.entries.sortedByDescending { it.value }) {
@@ -61,6 +89,26 @@ object PlanMissing {
         val blocks = info.missingBlocks.map { shortName(it) }
         if (blocks.isNotEmpty()) items.add(0, Item(PARTS, blocks.size + info.missingMore, names(blocks, info.missingMore)))
         return Summary(info.xrefs.map { shortName(it) }, items, blocks, info.xrefsMore)
+    }
+
+    /**
+     * Lo de un LandXML: cada clase con su nombre para el residente; lo que el lector ya nombró en español («Corredores») queda
+     * igual, y lo que no se reconoce va junto en [LAND_OTHERS] (nada de nombres del archivo como «GradeModel»).
+     */
+    private fun land(info: DxfInfo): Summary {
+        val grouped = LinkedHashMap<String, Int>()
+        var others = 0
+        for ((k, n) in info.skipped) {
+            if (n <= 0) continue
+            val key = k.trim()
+            val name = LAND_NAMES[key.lowercase().replace(" ", "")]
+                ?: key.takeIf { it.length in 2..40 && it[0].isUpperCase() && it.drop(1).all { c -> c.isLowerCase() || c == ' ' } }
+            if (name == null) others += n else grouped[name] = (grouped[name] ?: 0) + n
+        }
+        val items = ArrayList<Item>()
+        for ((name, n) in grouped.entries.sortedByDescending { it.value }) items += Item(name, n, if (name == CORRIDORS) CORRIDORS_TIP else null)
+        if (others > 0) items += Item(LAND_OTHERS, others)
+        return Summary(emptyList(), items, land = true)
     }
 
     /** ««A», «B» y 3 más». */
@@ -90,6 +138,12 @@ object PlanMissing {
     /** Texto listo para mandar a la oficina. La app no lo envía: el usuario lo copia. */
     fun request(m: Summary, file: String, pdfSheets: Boolean): String {
         val sb = StringBuilder("Hola. Abrí el plano «${shortName(file)}» en el celular y le faltan cosas:")
+        if (m.land) {
+            // Un LandXML (0.25.0): solo lo que la app no muestra y, si hay corredores, cómo mandarlos.
+            sb.append("\n- No se ven: ").append(m.items.joinToString(", ") { "${it.name.replaceFirstChar { c -> c.lowercase() }} (${it.count})" }).append(".")
+            if (m.item(CORRIDORS) != null) sb.append("\n- Por favor exporten al LandXML la superficie de los corredores o sus líneas de rasgo, y mándenmelo de nuevo.")
+            return sb.append("\nGracias.").toString()
+        }
         for (x in m.xrefs) sb.append("\n- Falta el plano pegado «$x». Por favor mándenlo, o guarden el plano con todo unido (comando UNIR o eTransmit).")
         if (m.more > 0) sb.append("\n- Y faltan otros ${fmt(m.more)} planos pegados.")
         if (m.hasCivil) sb.append("\n- Trae objetos de Civil 3D que se guardaron sin su dibujo y no se ven. Por favor guarden el plano con PROXYGRAPHICS en 1, " +
