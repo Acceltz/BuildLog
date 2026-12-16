@@ -925,7 +925,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
     }
 
     private fun result(): LandData {
-        val mb = LandXmlReader.mb(lim)
+        val mb = LandXmlReader.mb(g.bytes.cap) // en un .zip, el tope de lo descomprimido
         // Primero lo de todo el archivo (que no se pierda con el tope de avisos), luego lo de cada elemento.
         val all = ArrayList<String>()
         when (abort) {

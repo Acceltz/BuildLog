@@ -466,6 +466,32 @@ class LandXmlReaderTest {
         assertEquals(1, LandXmlReader.read(ByteArrayInputStream(bytes(lx(align("Eje 1", "<Line><Start>0 0</Start><End>0 100</End></Line>")))), big).alignments.size)
     }
 
+    /**
+     * Segunda revisión de la 0.25.0: pasado el tope fijo, lo descomprimido va con lo comprimido leído (a lo sumo 100 veces). Un .zip
+     * de verdad más grande que ese tope se lee entero, como el mismo archivo sin comprimir; uno armado para inflarse se para pronto.
+     */
+    @Test fun zip_deVerdadMasGrandeQueElTope_seLeeEntero() {
+        // El tope de ahora: el fijo, luego 100 veces lo comprimido leído, nunca más que el tope de tamaño.
+        var packed = 0L
+        val b = LandXmlBytes(1000L shl 20, { packed }, 64L shl 20)
+        assertEquals(64L shl 20, b.cap)
+        packed = 1L shl 20; assertEquals(100L shl 20, b.cap)
+        packed = 50L shl 20; assertEquals(1000L shl 20, b.cap)
+        b.take(10); assertEquals((1000L shl 20) - 10, b.left)
+        assertEquals(8L shl 30, LandXmlBytes(8L shl 30).cap) // un .xml suelto: el tope de tamaño
+        // 80 MB antes del LandXML que comprimen unas 20 veces (no es una bomba): con el tope fijo de 64 MB se lee igual.
+        val big = DxfLimits(maxBytes = 8L shl 30, maxVertices = 1000)
+        val rnd = java.util.Random(7)
+        val datos = ByteArray(80 shl 20) { if (rnd.nextInt(50) == 0) ('a' + rnd.nextInt(26)).code.toByte() else '0'.code.toByte() }
+        val bo = ByteArrayOutputStream()
+        ZipOutputStream(bo).use { z ->
+            z.putNextEntry(ZipEntry("datos.txt")); z.write(datos); z.closeEntry()
+            z.putNextEntry(ZipEntry("via.xml")); z.write(bytes(lx(align("Eje 1", "<Line><Start>0 0</Start><End>0 100</End></Line>")))); z.closeEntry()
+        }
+        assertTrue(bo.size() > (80 shl 20) / 100) // comprime menos de 100 veces
+        assertEquals(1, LandXmlReader.read(ByteArrayInputStream(bo.toByteArray()), big).alignments.size)
+    }
+
     @Test fun zip_bien_sinXml_bomba_yMuchasPartes() {
         val doc = bytes(lx(align("Eje 1", "<Line><Start>0 0</Start><End>0 100</End></Line>")))
         assertEquals(1, LandXmlReader.read(ByteArrayInputStream(zip("via.xml" to doc))).alignments.size)

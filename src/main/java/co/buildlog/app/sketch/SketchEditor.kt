@@ -300,15 +300,18 @@ fun SketchEditor(vm: MainVm, id: String) {
     }
     // 0.25.0: los ejes del plano LandXML abierto (pasados por su ubicación) van antes que los del proyecto. Se arman fuera del hilo
     // de la pantalla (un punto por vértice: con un eje de millones de vértices trababa la pantalla; revisión final de la 0.25.0).
+    // planOwn: todos sus ejes, también «Sin ubicar» (para «Dónde queda» de una medida: el punto y el eje pasan por la misma
+    // ubicación); planAxes: solo si el plano está ubicado (con el GPS y como ejes del proyecto; segunda revisión de la 0.25.0).
     val planLand = plan.drawing?.land
-    var planAxes by remember { mutableStateOf<List<ProjectAxis.Axis>>(emptyList()) }
-    LaunchedEffect(planLand, ed.sk.base?.file, ed.sk.base?.fit, ed.sk.base?.how, ed.sk.base?.epsg, ed.sk.crs, ed.sk.geo, ed.sk.title, ed.sk.issued) {
+    var planOwn by remember { mutableStateOf<List<ProjectAxis.Axis>>(emptyList()) }
+    LaunchedEffect(planLand, ed.sk.base?.file, ed.sk.base?.fit, ed.sk.crs, ed.sk.geo, ed.sk.title, ed.sk.issued) {
         val l = planLand; val s = ed.sk
-        if (l == null) { planAxes = emptyList(); return@LaunchedEffect }
-        planAxes = withContext(Dispatchers.Default) {
-            runCatching { co.buildlog.app.sketch.landxml.LandAxes.of(s, l.alignments, l.warnings) }.getOrDefault(emptyList())
+        if (l == null) { planOwn = emptyList(); return@LaunchedEffect }
+        planOwn = withContext(Dispatchers.Default) {
+            runCatching { co.buildlog.app.sketch.landxml.LandAxes.own(s, l.alignments, l.warnings) }.getOrDefault(emptyList())
         }
     }
+    val planAxes = if (co.buildlog.app.sketch.landxml.LandAxes.located(ed.sk)) planOwn else emptyList()
     // «Dónde estás» (0.25.0): la etiqueta «Tú · K0+338 · 3,2 m izq. · corte 1,20 m» y la hoja que abre. Se calcula fuera del hilo de
     // la pantalla y solo cuando cambia la ubicación (o llegan los ejes o los datos de un plano).
     var whereOpen by rememberSaveable(id) { mutableStateOf(false) }
@@ -383,7 +386,7 @@ fun SketchEditor(vm: MainVm, id: String) {
     /** Lo que se escribe de la medida de ahora (título, nota y abscisa); nulo sin medida. */
     fun measureShot(): Measure.Shot? {
         val r = measure.res ?: return null
-        return Measure.shot(mName, measure.tool, r, ed.sk.crs, ed.sk.geo, PlanMode.station(ed.sk, r.at, projAxes, planAxes), ed.sk.title)
+        return Measure.shot(mName, measure.tool, r, ed.sk.crs, ed.sk.geo, PlanMode.station(ed.sk, r.at, projAxes, planOwn), ed.sk.title)
     }
 
     /** «Al informe» de Medir: la imagen de la vista con la medida entra al informe como una foto más, con su texto. */
@@ -505,14 +508,16 @@ fun SketchEditor(vm: MainVm, id: String) {
     // «Dónde queda» de la medida de ahora (coordenada y abscisa).
     val mRes = measure.res
     val mWhere = remember(mRes, ed.sk.crs, ed.sk.geo) { mRes?.takeIf { it.values.isNotEmpty() }?.let { Measure.where(it.at, ed.sk.crs, ed.sk.geo, Measure.whereLabel(measure.tool)) } }
-    // Recorre los vértices de los ejes: fuera del hilo de la pantalla (revisión final de la 0.25.0).
-    var mFront by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(mRes, ed.sk, projAxes, planAxes) {
-        val r = mRes; val s = ed.sk; val prj = projAxes; val pa = planAxes
-        mFront = if (r == null) null else withContext(Dispatchers.Default) {
+    // Recorre los vértices de los ejes: fuera del hilo de la pantalla (revisión final de la 0.25.0). Se guarda con la medida de la
+    // que salió: una medida nueva no muestra la abscisa de la anterior mientras se calcula la suya (segunda revisión).
+    var mFrontOf by remember { mutableStateOf<Pair<Any, String?>?>(null) }
+    LaunchedEffect(mRes, ed.sk, projAxes, planOwn) {
+        val r = mRes ?: return@LaunchedEffect; val s = ed.sk; val prj = projAxes; val pa = planOwn
+        mFrontOf = r to withContext(Dispatchers.Default) {
             runCatching { PlanMode.station(s, r.at, prj, pa)?.let { Measure.front(it.first, it.second) } }.getOrNull()
         }
     }
+    val mFront = mFrontOf?.takeIf { it.first === mRes }?.second
     val card: @Composable (String?, Modifier) -> Unit = { header, modifier ->
         MeasureCard(measure, mName, { mName = it }, mWhere, mFront, measureBusy, header,
             onClose = { closeMeasure() }, onCopy = { copyMeasure() }, onReport = { sendMeasure() }, modifier = modifier)

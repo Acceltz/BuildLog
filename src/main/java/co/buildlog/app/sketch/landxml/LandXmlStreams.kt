@@ -32,15 +32,27 @@ internal class LandXmlCount(private val inp: InputStream, private val progress: 
     }
 }
 
-/** Los bytes que aún se pueden leer (el tope de tamaño, compartido entre las partes de un .zip). */
-internal class LandXmlBytes(var left: Long)
+/**
+ * Los bytes que aún se pueden leer (el tope de tamaño, compartido entre las partes de un .zip). [max]: el tope de tamaño. En un
+ * .zip, además, lo descomprimido va con lo comprimido leído ([packed]): a lo sumo [LandXmlReader.ZIP_RATIO] veces eso, y nunca menos
+ * de [floor] (segunda revisión de la 0.25.0: un .zip armado para inflarse se para pronto, y uno de verdad se lee entero como el
+ * mismo archivo sin comprimir).
+ */
+internal class LandXmlBytes(private val max: Long, private val packed: (() -> Long)? = null, private val floor: Long = max) {
+    var used = 0L
+        private set
+    /** El tope de ahora. */
+    val cap: Long get() = packed?.let { p -> minOf(max, maxOf(floor, LandXmlReader.ZIP_RATIO * p())) } ?: max
+    val left: Long get() = cap - used
+    fun take(n: Int) { used += n }
+}
 
 /**
  * Lo que recibe el lector de XML. Se detiene (como si el archivo se acabara) al pasar el tope de tamaño ([SIZE]) o donde el archivo
  * trae un texto o una etiqueta larguísimos ([LONG]: el lector de XML los guardaría enteros en la memoria). [eof]: el archivo de
  * verdad se acabó.
  */
-internal class LandXmlGuard(private val inp: InputStream, private val bytes: LandXmlBytes) : InputStream() {
+internal class LandXmlGuard(private val inp: InputStream, val bytes: LandXmlBytes) : InputStream() {
     var stop = 0
         private set
     var eof = false
@@ -75,7 +87,7 @@ internal class LandXmlGuard(private val inp: InputStream, private val bytes: Lan
         }
         val r = inp.read(b, off, minOf(len.toLong(), bytes.left).toInt())
         if (r < 0) { eof = true; return -1 }
-        bytes.left -= r
+        bytes.take(r)
         val ok = scan(b, off, r)
         return if (ok == 0 && stop != 0) -1 else ok
     }

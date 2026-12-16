@@ -85,29 +85,36 @@ object LandXmlReader {
         if (k == 0) throw DxfError(DxfReader.EMPTY)
         if (LandXmlHead.isZip(sig, k)) {
             // Lo descomprimido tiene su propio tope (revisión final de la 0.25.0): el de tamaño del teléfono (8 GB, para copiar
-            // archivos) dejaba inflar un .zip armado a propósito durante minutos.
-            val zl = limits.copy(maxBytes = zipBytes(limits))
-            return zip(buf, LandXmlBytes(zl.maxBytes), zl, parts, cancelled)
+            // archivos) dejaba inflar un .zip armado a propósito durante minutos. Va con lo comprimido leído (segunda revisión):
+            // un .zip de verdad se lee hasta el mismo tope que el archivo sin comprimir.
+            return zip(buf, LandXmlBytes(limits.maxBytes, { raw.total }, zipBytes(limits)), limits, parts, cancelled)
         }
         val bytes = LandXmlBytes(limits.maxBytes)
         return xml(LandXmlGuard(buf, bytes), limits, parts, cancelled, inZip = false)!!
     }
 
-    /** Lo descomprimido de un .zip, a lo sumo: [ZIP_MB_PER_MILLION] MB por cada millón de vértices del tope de dibujo, no menos de [ZIP_MIN_BYTES]. */
+    /** Lo descomprimido de un .zip que se deja siempre: [ZIP_MB_PER_MILLION] MB por cada millón de vértices del tope de dibujo, no menos de [ZIP_MIN_BYTES]. */
     const val ZIP_MB_PER_MILLION = 200L
     const val ZIP_MIN_BYTES = 64L shl 20
+    /**
+     * Pasado [zipBytes], lo descomprimido de un .zip puede ser a lo sumo estas veces lo comprimido leído (segunda revisión de la
+     * 0.25.0). Un LandXML comprime unas 5 a 20 veces; un .zip armado para inflarse, unas 1.000 veces: ese se para pronto, y uno de
+     * verdad se lee hasta el tope de tamaño, igual que el mismo archivo sin comprimir.
+     */
+    const val ZIP_RATIO = 100L
 
     /**
-     * El tope de lo descomprimido de un .zip con [limits] (revisión final de la 0.25.0): del orden del plano que el teléfono puede
-     * dibujar (un LandXML ocupa unos 100 bytes por triángulo con sus puntos; se deja el doble para lo demás), y nunca más que el tope
-     * de tamaño. Con los topes de un teléfono de 2 GB (2,5 millones de vértices) son 500 MB, hasta 2.000 MB con mucha memoria; con
-     * los de fábrica, los mismos 200 MB de antes.
+     * Lo descomprimido de un .zip que se deja siempre, comprima lo que comprima (revisión final de la 0.25.0): del orden del plano
+     * que el teléfono puede dibujar (un LandXML ocupa unos 100 bytes por triángulo con sus puntos; se deja el doble para lo demás), y
+     * nunca más que el tope de tamaño. Con los topes de un teléfono de 2 GB (2,5 millones de vértices) son 500 MB, hasta 2.000 MB
+     * con mucha memoria; con los de fábrica, los mismos 200 MB de antes. Pasado eso sigue con [ZIP_RATIO].
      */
     fun zipBytes(limits: DxfLimits): Long =
         minOf(limits.maxBytes, maxOf(ZIP_MIN_BYTES, limits.maxVertices.toLong() * (ZIP_MB_PER_MILLION shl 20) / 1_000_000))
 
     /** Megas del tope de tamaño, para los avisos. */
-    internal fun mb(limits: DxfLimits) = PlanMissing.fmt((limits.maxBytes / (1024 * 1024)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+    internal fun mb(limits: DxfLimits) = mb(limits.maxBytes)
+    internal fun mb(bytes: Long) = PlanMissing.fmt((bytes / (1024 * 1024)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
 
     /**
      * Un .zip: la primera parte «.xml» que sea un LandXML; las demás se saltan (contando lo descomprimido contra el tope de tamaño,
@@ -125,22 +132,22 @@ object LandXmlReader {
             if (!e.isDirectory && e.name.lowercase().endsWith(".xml")) {
                 val g = LandXmlGuard(z, bytes)
                 xml(g, limits, parts, cancelled, inZip = true)?.let { return it }
-                if (g.stop == LandXmlGuard.SIZE) throw DxfError(zipBig(limits))
+                if (g.stop == LandXmlGuard.SIZE) throw DxfError(zipBig(bytes))
             }
             // Lo que queda de esta parte: se salta contando lo descomprimido.
             while (true) {
                 if (cancelled()) throw CancellationException("Lectura cancelada")
-                if (bytes.left <= 0) throw DxfError(zipBig(limits))
+                if (bytes.left <= 0) throw DxfError(zipBig(bytes))
                 val r = try { z.read(scratch, 0, minOf(scratch.size.toLong(), bytes.left).toInt()) }
                     catch (x: CancellationException) { throw x } catch (x: Exception) { throw DxfError(ZIP_BAD) }
                 if (r < 0) break
-                bytes.left -= r
+                bytes.take(r)
             }
         }
         throw DxfError(if (entries == 0) ZIP_BAD else ZIP_NO_LAND)
     }
 
-    private fun zipBig(limits: DxfLimits) = "Lo que trae el .zip pasa de ${mb(limits)} MB y no se encontró el plano LandXML."
+    private fun zipBig(bytes: LandXmlBytes) = "Lo que trae el .zip pasa de ${mb(bytes.cap)} MB y no se encontró el plano LandXML."
 
     /** El XML que entrega [g]: se mira su comienzo y se lee. Nulo (solo dentro de un .zip) si no es un LandXML. */
     private fun xml(g: LandXmlGuard, limits: DxfLimits, parts: Set<LandPart>, cancelled: () -> Boolean, inZip: Boolean): LandData? {

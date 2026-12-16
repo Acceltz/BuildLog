@@ -14,6 +14,8 @@ import co.buildlog.app.sketch.dxfin.PlanBase
 import co.buildlog.app.sketch.dxfin.PlanStore
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -53,11 +55,18 @@ object LandAxes {
 
     /**
      * Los ejes del plano LandXML [s] ([data]: lo leído de su archivo, [warnings] sus avisos); vacío si no tiene plano de fondo o no
-     * está ubicado sobre el mapa ([located]).
+     * está ubicado sobre el mapa ([located]). Son los que sirven con el GPS y como ejes del proyecto.
      */
-    fun of(s: Sketch, data: List<LxAlignment>, warnings: List<String> = emptyList()): List<ProjectAxis.Axis> {
+    fun of(s: Sketch, data: List<LxAlignment>, warnings: List<String> = emptyList()): List<ProjectAxis.Axis> =
+        if (located(s)) own(s, data, warnings) else emptyList()
+
+    /**
+     * Los ejes del plano LandXML [s] aunque esté «Sin ubicar» (vacío sin plano de fondo): para «Dónde queda» de una medida sobre el
+     * mismo plano, que sí sirve sin ubicarlo porque el punto medido y el eje pasan por la misma ubicación (segunda revisión de la
+     * 0.25.0). Con el GPS o como ejes del proyecto, [of].
+     */
+    fun own(s: Sketch, data: List<LxAlignment>, warnings: List<String> = emptyList()): List<ProjectAxis.Axis> {
         val b = s.base ?: return emptyList()
-        if (!located(s)) return emptyList()
         return of(data, s.id, s.title, s.issued?.rev ?: 0, b.file, b.fit, s.crs, warnings)
     }
 
@@ -98,32 +107,54 @@ object LandAxes {
     private val cache = object : LinkedHashMap<String, Entry>(KEEP, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > KEEP
     }
-    /** Un candado por archivo: dos pedidos del mismo archivo a la vez lo leen una sola vez (el segundo espera y usa la caché). */
-    private val locks = HashMap<String, Any>()
+    /**
+     * Un candado por archivo: dos pedidos del mismo archivo a la vez lo leen una sola vez (el segundo espera y usa la caché). Se
+     * quita cuando nadie lo usa (segunda revisión de la 0.25.0: no queda uno por cada plano mientras viva la app).
+     */
+    private class Gate { val lock = ReentrantLock(); var users = 0 }
+    private val gates = HashMap<String, Gate>()
+
+    /** Cuántos candados hay (para las pruebas: cero cuando nadie lee). */
+    internal val gateCount: Int get() = synchronized(cache) { gates.size }
+
+    /** Cada cuánto mira [alignments] si lo cortaron mientras espera a que otro termine de leer el mismo archivo. */
+    private const val WAIT_MS = 50L
 
     /**
      * Los ejes del archivo [f] (nulo si no es un LandXML o no se pudo leer: nunca lanza). Se recuerda por ruta, tamaño y fecha: el
      * mismo archivo no se vuelve a leer mientras no cambie; uno que no es LandXML (o dañado) tampoco se vuelve a mirar. Lo pasajero
      * no se recuerda (revisión final de la 0.25.0): una lectura cortada ([cancelled]), sin memoria o con un error del disco da nulo
-     * esta vez y se vuelve a intentar la próxima. Dos pedidos del mismo archivo a la vez lo leen una sola vez.
+     * esta vez y se vuelve a intentar la próxima. Dos pedidos del mismo archivo a la vez lo leen una sola vez; el que espera también
+     * se puede cortar (segunda revisión de la 0.25.0: no se queda bloqueado hasta que el otro termine).
      */
     fun alignments(f: File, limits: DxfLimits = DxfLimits.forDevice(null), cancelled: () -> Boolean = { false }): List<LxAlignment>? {
         val key = f.path
-        val lock = synchronized(cache) { locks.getOrPut(key) { Any() } }
-        synchronized(lock) {
-            val len = f.length(); val at = f.lastModified()
-            synchronized(cache) { cache[key]?.takeIf { it.len == len && it.at == at }?.let { return it.axes } }
-            if (cancelled()) return null
-            val got = try {
-                if (!f.isFile || !looks(f)) null
-                else f.inputStream().buffered(1 shl 16).use { LandXmlReader.read(it, limits, setOf(LandPart.ALIGNMENTS), cancelled = cancelled) }
-            } catch (e: CancellationException) { return null
-            } catch (e: OutOfMemoryError) { return null
-            } catch (e: IOException) { return null
-            } catch (e: Exception) { null } // no es un LandXML o está dañado: eso no cambia hasta que cambie el archivo
-            synchronized(cache) { cache[key] = Entry(len, at, got?.alignments, got?.warnings.orEmpty()) }
-            return got?.alignments
+        val gate = synchronized(cache) { gates.getOrPut(key) { Gate() }.also { it.users++ } }
+        try {
+            try {
+                while (!gate.lock.tryLock(WAIT_MS, TimeUnit.MILLISECONDS)) if (cancelled()) return null
+            } catch (e: InterruptedException) { Thread.currentThread().interrupt(); return null }
+            try {
+                return readLocked(f, key, limits, cancelled)
+            } finally { gate.lock.unlock() }
+        } finally {
+            synchronized(cache) { if (--gate.users == 0) gates.remove(key) }
         }
+    }
+
+    private fun readLocked(f: File, key: String, limits: DxfLimits, cancelled: () -> Boolean): List<LxAlignment>? {
+        val len = f.length(); val at = f.lastModified()
+        synchronized(cache) { cache[key]?.takeIf { it.len == len && it.at == at }?.let { return it.axes } }
+        if (cancelled()) return null
+        val got = try {
+            if (!f.isFile || !looks(f)) null
+            else f.inputStream().buffered(1 shl 16).use { LandXmlReader.read(it, limits, setOf(LandPart.ALIGNMENTS), cancelled = cancelled) }
+        } catch (e: CancellationException) { return null
+        } catch (e: OutOfMemoryError) { return null
+        } catch (e: IOException) { return null
+        } catch (e: Exception) { null } // no es un LandXML o está dañado: eso no cambia hasta que cambie el archivo
+        synchronized(cache) { cache[key] = Entry(len, at, got?.alignments, got?.warnings.orEmpty()) }
+        return got?.alignments
     }
 
     /** Los avisos de la última lectura de [f] con [alignments] (topes, partes dañadas), sin leer nada; vacío si no se ha leído. */

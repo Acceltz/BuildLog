@@ -355,6 +355,36 @@ class EjeLandXmlTest {
         assertEquals(1, LandAxes.of(dos, listOf(lx())).size)
     }
 
+    /**
+     * Segunda revisión de la 0.25.0: «Dónde queda» de una medida sobre un plano «Sin ubicar» sí da la abscisa de su propio eje (el
+     * punto medido y el eje pasan por la misma ubicación); solo lo del GPS y los ejes del proyecto se quedan sin ellos.
+     */
+    @Test fun planoSinUbicar_laMedidaSiDaLaAbscisaDeSuPropioEje() {
+        val u = plano("u", 7).let { it.copy(base = it.base!!.copy(how = How.MANUAL, epsg = 0)) }
+        val own = LandAxes.own(u, listOf(lx()))
+        assertEquals(1, own.size)
+        assertTrue(LandAxes.of(u, listOf(lx())).isEmpty())
+        val st = PlanMode.station(u.copy(els = emptyList()), P(e0 + 100, n0 + 45), emptyList(), own)!!
+        assertEquals(1090.0, st.first, 1e-3)
+        assertEquals(-5.0, st.second, 1e-3)
+        // En el editor: la medida usa planOwn; el GPS y los ejes del proyecto, planAxes (solo si está ubicado).
+        val ed = File("src/main/java/co/buildlog/app/sketch/SketchEditor.kt").readText()
+        assertTrue(ed.contains("planOwn = withContext(Dispatchers.Default)"))
+        assertTrue(ed.contains("LandAxes.own(s, l.alignments, l.warnings)"))
+        assertTrue(ed.contains("val planAxes = if (co.buildlog.app.sketch.landxml.LandAxes.located(ed.sk)) planOwn else emptyList()"))
+        assertTrue(ed.contains("PlanMode.station(ed.sk, r.at, projAxes, planOwn), ed.sk.title)"))
+        assertTrue(ed.contains("PlanMode.station(s, r.at, prj, pa)") && ed.contains("val pa = planOwn"))
+        assertTrue(ed.contains("MeWhere.of(s, P(en[0], en[1]), pa, prj)") && ed.contains("val s = ed.sk; val pa = planAxes; val prj = projAxes"))
+    }
+
+    /** Segunda revisión de la 0.25.0: una medida nueva no muestra la abscisa de la anterior mientras se calcula la suya. */
+    @Test fun editor_laAbscisaDeLaMedidaVaConSuMedida() {
+        val ed = File("src/main/java/co/buildlog/app/sketch/SketchEditor.kt").readText()
+        assertTrue(ed.contains("mFrontOf = r to withContext(Dispatchers.Default)"))
+        assertTrue(ed.contains("val mFront = mFrontOf?.takeIf { it.first === mRes }?.second"))
+        assertFalse(ed.contains("var mFront by"))
+    }
+
     private val head = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<LandXML xmlns=\"http://www.landxml.org/schema/LandXML-1.2\" version=\"1.2\">\n" +
         "<Units><Metric linearUnit=\"meter\" areaUnit=\"squareMeter\" volumeUnit=\"cubicMeter\"/></Units>\n"
     private val eje = "<Alignments><Alignment name=\"Eje 1\" staStart=\"1000\"><CoordGeom><Line><Start>${n0 + 50} ${e0 + 10}</Start>" +
@@ -401,6 +431,42 @@ class EjeLandXmlTest {
             assertEquals(1, got[0]!!.size)
             assertSame(got[0], got[1])
         } finally { LandXmlReader.newParser = orig; f.delete() }
+    }
+
+    /** Segunda revisión de la 0.25.0: los candados por archivo se quitan cuando nadie lee (no queda uno por plano). */
+    @Test fun ejesDelArchivo_losCandadosSeQuitan() {
+        val fs = (1..5).map { archivo() }
+        try {
+            fs.forEach { assertEquals(1, LandAxes.alignments(it)!!.size) }
+            assertNull(LandAxes.alignments(File(fs[0].path + ".no-existe")))
+            assertEquals(0, LandAxes.gateCount)
+        } finally { fs.forEach { it.delete() } }
+    }
+
+    /**
+     * Segunda revisión de la 0.25.0: el que espera a que otro termine de leer el mismo archivo se puede cortar (no se queda
+     * bloqueado hasta que el otro termine).
+     */
+    @Test(timeout = 20_000) fun ejesDelArchivo_elQueEsperaSePuedeCortar() {
+        val f = archivo()
+        val orig = LandXmlReader.newParser
+        val leyendo = java.util.concurrent.CountDownLatch(1)
+        val suelta = java.util.concurrent.CountDownLatch(1)
+        try {
+            LandXmlReader.newParser = { leyendo.countDown(); suelta.await(); orig() }
+            var primero: List<co.buildlog.app.sketch.landxml.LxAlignment>? = null
+            val t = Thread { primero = LandAxes.alignments(f) }
+            t.start()
+            assertTrue(leyendo.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            // El segundo espera; a los 150 ms lo cortan: devuelve nulo sin esperar a que el primero termine.
+            val t0 = System.nanoTime()
+            assertNull(LandAxes.alignments(f, cancelled = { System.nanoTime() - t0 > 150_000_000L }))
+            assertTrue((System.nanoTime() - t0) / 1e9 < 2)
+            assertTrue(t.isAlive)
+            suelta.countDown(); t.join(5000)
+            assertEquals(1, primero!!.size)
+            assertEquals(0, LandAxes.gateCount)
+        } finally { suelta.countDown(); LandXmlReader.newParser = orig; f.delete() }
     }
 
     @Test fun datosDeOtroPlano_conLoQueQuedaDelAbierto_aLoSumoUno_ySeSueltan() {
@@ -454,9 +520,9 @@ class EjeLandXmlTest {
     @Test fun editor_loPesadoFueraDelHilo_yLoDeOtroPlanoSeSuelta() {
         val ed = File("src/main/java/co/buildlog/app/sketch/SketchEditor.kt").readText()
         assertFalse(ed.contains("val planAxes = remember("))
-        assertTrue(ed.contains("planAxes = withContext(Dispatchers.Default)"))
+        assertTrue(ed.contains("planOwn = withContext(Dispatchers.Default)"))
         assertFalse(ed.contains("val mFront = remember("))
-        assertTrue(ed.contains("mFront = if (r == null) null else withContext(Dispatchers.Default)"))
+        assertTrue(ed.contains("mFrontOf = r to withContext(Dispatchers.Default)"))
         assertTrue(ed.contains("ProjectAxis.load(ctx, it, groups, skip = s0.base?.file, cancelled = { !isActive })"))
         assertTrue(ed.contains("DisposableEffect(Unit) { onDispose { co.buildlog.app.sketch.landxml.LandAxes.forget() } }"))
         assertTrue(ed.contains("LandAxes.full(ctx, f, open) { !isActive }"))
