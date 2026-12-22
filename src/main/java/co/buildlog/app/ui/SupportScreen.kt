@@ -48,7 +48,7 @@ fun SupportScreen(vm: MainVm) {
             Tip("¿Borraste algo sin querer? Lo borrado queda $TRASH_DAYS días en la papelera.", "Papelera") { vm.go(Screen.Trash) }
 
             Section("Reporte")
-            TextBox(what, { what = it }, "¿Qué pasó? ¿Qué estabas haciendo?", Limits.NOTE, singleLine = false, minLines = 4, voice = true)
+            TextBox(what, { what = it }, "¿Qué pasó y qué hacías?", Limits.NOTE, singleLine = false, minLines = 4, voice = true)
             error?.let { e ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(withError, { withError = it })

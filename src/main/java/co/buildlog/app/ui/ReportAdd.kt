@@ -179,7 +179,7 @@ fun EmptySectionDialog(layout: String, onOk: (Components.Part) -> Unit, onCancel
     AlertDialog(onDismissRequest = onCancel, properties = DialogProperties(dismissOnClickOutside = false), title = { Text("Sección vacía") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Empieza una página nueva en el PDF y las fotos que siguen usan este diseño, hasta la próxima sección.",
+                Text("Empieza página nueva; las fotos que siguen usan este diseño.",
                     style = MaterialTheme.typography.bodySmall)
                 TextBox(title, { title = it }, "Título", Limits.ITEM_TITLE, placeholder = "Registro fotográfico")
                 LayoutPicker(pick) { pick = it }

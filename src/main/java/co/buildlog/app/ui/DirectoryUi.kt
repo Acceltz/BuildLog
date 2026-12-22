@@ -190,7 +190,7 @@ private fun AdminDirectory(t: TeamConfig, onSave: (TeamConfig) -> Unit) {
         }) { Text(if (busy) "Subiendo…" else "Subir el directorio") }
     }
     if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall)
-    OutlinedTextField(link, { link = it.trim() }, label = { Text("Enlace compartido de directorio.bld") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(link, { link = it.trim() }, label = { Text("Enlace de directorio.bld") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     Button(enabled = link != t.dir, onClick = {
         if (link.isNotEmpty() && Directory.downloadUrl(link) == null)
             Toast.makeText(ctx, "Ese no es un enlace de Dropbox (https://www.dropbox.com/…)", Toast.LENGTH_LONG).show()

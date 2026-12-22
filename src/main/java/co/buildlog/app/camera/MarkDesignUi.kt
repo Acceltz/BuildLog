@@ -287,8 +287,8 @@ fun MarkMapSwitch(vm: MainVm) {
         Checkbox(d.rose, { v -> setDesign(vm) { it.copy(rose = v) } })
         Text("Rosa de los vientos (con el rumbo de la foto)", Modifier.weight(1f).clickable { setDesign(vm) { it.copy(rose = !it.rose) } })
     }
-    if (d.map) Text("El mapa (de OpenStreetMap, servido por OpenFreeMap) se pide con internet al usar la cámara, o sale de las zonas de " +
-        "«Mapas sin internet»; sin internet ni zona descargada la foto sale sin minimapa.", style = MaterialTheme.typography.bodySmall)
+    if (d.map) Hint("El mapa (de OpenStreetMap, servido por OpenFreeMap) se pide con internet al usar la cámara, o sale de las zonas de " +
+        "«Mapas sin internet»; sin internet ni zona descargada la foto sale sin minimapa.")
 }
 
 /** Numeración: consecutivo del proyecto (de SelloCam) o el número en el informe. */
@@ -303,7 +303,7 @@ fun MarkNumberOptions(vm: MainVm) {
     if (d.numSeq) {
         TextBox(d.numPrefix, { v -> setDesign(vm) { it.copy(numPrefix = v) } }, "Antes del número", 12, placeholder = "Nº")
         Chips((1..6).map { it.toString() to "1".padStart(it, '0') }, d.numDigits.toString()) { v -> setDesign(vm) { it.copy(numDigits = v.toInt()) } }
-        Text("Cada proyecto lleva su propio consecutivo, que se toma al disparar (fotos y videos) y no se repite. El siguiente número se " +
-            "cambia tocando la fila del proyecto, arriba en la cámara.", style = MaterialTheme.typography.bodySmall)
+        Hint("Cada proyecto lleva su propio consecutivo, que se toma al disparar (fotos y videos) y no se repite. El siguiente número se " +
+            "cambia tocando la fila del proyecto, arriba en la cámara.")
     }
 }

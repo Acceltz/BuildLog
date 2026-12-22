@@ -255,9 +255,10 @@ fun ProjectPhotos(vm: MainVm, g: GroupE, modifier: Modifier = Modifier) {
                 ProjectPhotoRules.Filter.VIDEOS -> "Este proyecto no tiene videos."
                 else -> "Este proyecto no tiene fotos en informes como hallazgo."
             }, Modifier.padding(16.dp))
-            if (!PhotoLibrary.canReadAll(ctx) && all != null) Text("Salen las que guardó BuildLog. Para ver también las que pusiste en DCIM/BuildLog con " +
-                "otra app, abre «Fotos» y toca «Permitir».", Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!PhotoLibrary.canReadAll(ctx) && all != null) Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Faltan las fotos de otras apps en DCIM/BuildLog.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton({ vm.go(Screen.Photos) }) { Text("Permitir") }
+            }
             // 104 dp: tres columnas en un teléfono; en una tableta caben más.
             LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(4.dp, 4.dp, 4.dp, if (picking) 96.dp else 88.dp),

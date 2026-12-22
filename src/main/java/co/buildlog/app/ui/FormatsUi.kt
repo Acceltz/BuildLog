@@ -67,13 +67,12 @@ fun FormatsSection(vm: MainVm, co: CompanyInfo, setCo: (CompanyInfo) -> Unit) {
     }
     val pickPdf = rememberLauncherForActivityResultCompat(ActivityResultContracts.OpenDocument()) { u: Uri? -> if (u != null) importing = u }
 
-    Text("Encabezado como el de los formatos oficiales: logo de la entidad, nombre y NIT, título, y código, versión y fecha. " +
-        "Reemplaza al encabezado de la empresa.", style = MaterialTheme.typography.bodySmall)
+    Text("Como el de los formatos oficiales. Reemplaza al encabezado de la empresa.", style = MaterialTheme.typography.bodySmall)
     Chips(listOf("" to "Ninguno") + formats.map { it.id to (if (it.builtIn) it.id else it.entity.ifBlank { "Sin nombre" }.take(28)) } +
         listOf("+" to "+ Nuevo"), co.form) { choose(it) }
     OutlinedButton(onClick = { pickPdf.launch(arrayOf("application/pdf")) }, Modifier.fillMaxWidth()) { Text("Importar desde un PDF…") }
-    Text("Abre un formato en PDF (por ejemplo, el de la entidad): BuildLog lee sus datos, sus logos, su membrete y sus secciones, " +
-        "y con eso crea el formato y, si quieres, una plantilla de informe.", style = MaterialTheme.typography.bodySmall)
+    Hint("Abre un formato en PDF (por ejemplo, el de la entidad): BuildLog lee sus datos, sus logos, su membrete y sus secciones, " +
+        "y con eso crea el formato y, si quieres, una plantilla de informe.")
 
     val cur = formats.firstOrNull { it.id == co.form }
     if (co.form.isNotEmpty()) {
@@ -87,7 +86,7 @@ fun FormatsSection(vm: MainVm, co: CompanyInfo, setCo: (CompanyInfo) -> Unit) {
                 if (logo != null) TextButton(onClick = { CompanyStore.entityLogo(ctx).delete(); Formats.keepActive(ctx, co); ver++ }) { Text("Quitar logo") }
             }
         }
-        if (logo == null && cur?.builtIn == true) Text("Para el logo oficial: importa un formato en PDF de la entidad (se toma de ahí) o elige la imagen del logo.",
+        if (logo == null && cur?.builtIn == true) Text("Para el logo oficial: importa el formato en PDF o elige la imagen.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         @Composable fun F(label: String, v: String, f: (String) -> Unit) =
             OutlinedTextField(v, { f(Limits.cut(it, Limits.COMPANY)) }, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -97,8 +96,8 @@ fun FormatsSection(vm: MainVm, co: CompanyInfo, setCo: (CompanyInfo) -> Unit) {
         F("Código", co.formCode) { edit(co.copy(formCode = it)) }
         F("Versión", co.formVersion) { edit(co.copy(formVersion = it)) }
         F("Fecha del formato", co.formDate) { edit(co.copy(formDate = it)) }
-        Text("Copia el código, la versión y la fecha tal como están en el formato vigente de tu contrato: cambian con cada actualización de la entidad. " +
-            "Sin logo de la entidad va el de la empresa.", style = MaterialTheme.typography.bodySmall)
+        Hint("Copia el código, la versión y la fecha tal como están en el formato vigente de tu contrato: cambian con cada actualización de la entidad. " +
+            "Sin logo de la entidad va el de la empresa.")
         if (head != null) {
             Sw("Usar el membrete del PDF tal cual (imagen)", co.formImage) { edit(co.copy(formImage = it)) }
             Image(head.asImageBitmap(), "Membrete", Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant), contentScale = ContentScale.FillWidth)

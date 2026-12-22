@@ -3,7 +3,13 @@ package co.buildlog.app.ui
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.Typography
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+
+/** Los títulos de hojas, diálogos y pantallas, a 20 (0.27.1): con los 22 y 24 de fábrica se iban a dos renglones y empujaban lo que importa. */
+val AppType = Typography().let { it.copy(titleLarge = it.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp),
+    headlineSmall = it.headlineSmall.copy(fontSize = 20.sp, lineHeight = 26.sp), headlineMedium = it.headlineMedium.copy(fontSize = 24.sp, lineHeight = 30.sp)) }
 
 /**
  * Los colores de la app, en claro y en oscuro (0.19.1, diseño «interfaz completa» del 2026-12-14, aprobado tal cual).

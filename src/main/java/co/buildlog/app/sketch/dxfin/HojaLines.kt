@@ -6,10 +6,8 @@ import co.buildlog.app.sketch.View2D
 import kotlin.math.max
 import kotlin.math.min
 
-/** Lo que recibe el dibujo de una hoja (0.27.0): lo de un plano y, además, el borde de cada ventana y los textos. */
+/** Lo que recibe el dibujo de una hoja (0.27.0): lo de un plano y, además, los textos. */
 interface HojaSink : PlanSink {
-    /** Desde aquí solo se pinta dentro del polígono [xy] (x, y… en la pantalla); nulo: en todo el lienzo. */
-    fun clip(xy: FloatArray?)
     /** Los textos de [d] (dibujado con [lines]) que se ven con la vista [v] y puestos con [fit], de las capas [visible]. */
     fun texts(d: DxfDrawing, lines: PlanLines, v: View2D, fit: Fit, visible: BooleanArray)
 }

@@ -29,7 +29,7 @@ class PlanCanvas(var base: Float, var dotWidth: Float, var col: (Int) -> Int, va
      */
     var fillCol: ((Int) -> Int)? = null
     /** Los rellenos van macizos (0.27.0: una hoja, como sale impresa) y no traslúcidos. */
-    var solid = false
+    override var solid = false
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT }
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -102,6 +102,16 @@ class PlanCanvas(var base: Float, var dotWidth: Float, var col: (Int) -> Int, va
         cv.drawBitmap(b, matrix, image)
     }
 
+    override fun clip(xy: FloatArray?) {
+        val c = cv ?: return
+        if (xy == null) { c.restore(); return }
+        c.save()
+        path.rewind()
+        for (k in 0 until xy.size / 2) if (k == 0) path.moveTo(xy[0], xy[1]) else path.lineTo(xy[2 * k], xy[2 * k + 1])
+        path.close()
+        c.clipPath(path)
+    }
+
     /** Rellenos sueltos de un color: todos en el mismo sentido y «WINDING», así dos que se montan no se anulan. */
     override fun fills(rgb: Int, xy: FloatArray, ring: IntArray, rings: Int) {
         val c = cv ?: return
@@ -152,9 +162,9 @@ class PlanTexter {
 
     /** Dibuja [t] en ([x], [y]), con letra de [px] píxeles de alto y girada [deg]. [min]: desde qué alto se lee. Falso: ya no caben más. */
     fun draw(cv: Canvas, t: DxfText, x: Float, y: Float, px: Float, deg: Float, color: Int, min: Float): Boolean {
-        val raw = px < min
+        // Los que no caben, también como raya: ahí hay un texto (0.27.1: desaparecían).
+        val raw = px < min || full <= 0
         if (raw && small <= 0) return full > 0
-        if (!raw && full <= 0) return false
         val lines = t.s.split('\n')
         paint.textSize = px / 0.7f
         paint.color = color
@@ -197,7 +207,9 @@ class PlanTexter {
 
     companion object {
         /** Cuánto se aparta un texto de su punto, a lo sumo (para saber si se ve): [px] de alto. */
-        fun reach(t: DxfText, px: Float): Float = px * (maxOf(minOf(t.s.length, 60) + 2f, if (t.h > 0) (t.span / t.h).toFloat() + 2f else 0f))
+        fun reach(t: DxfText, px: Float): Float = px * (maxOf(minOf(t.s.length, 60) + 2f, if (t.h > 0) (t.span / t.h).toFloat() + 2f else 0f,
+            // Una nota larga llega lejos hacia abajo.
+            (t.rows + 1) * t.line))
         /** Más pequeño que esto (píxeles), ni la raya. */
         const val TINY = 1.4f
     }

@@ -7,6 +7,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import co.buildlog.app.ui.Hint
 import co.buildlog.app.Limits
 import co.buildlog.app.MainVm
 import co.buildlog.app.hasInternet
@@ -62,9 +63,8 @@ fun OfflineMapsPart(vm: MainVm) {
     // La lista de zonas al día, si hay internet.
     LaunchedEffect(Unit) { if (hasInternet(ctx)) refresh() }
 
-    Text("Descarga una vez el mapa de la zona donde trabajas y se verá sin internet en el modo Mapa, en los esquemas y en el " +
-        "minimapa de la marca de la cámara. Fuera de las zonas descargadas, el mapa se ve con internet, como siempre.",
-        style = MaterialTheme.typography.bodyMedium)
+    Hint("Descarga una vez el mapa de la zona donde trabajas y se verá sin internet en el modo Mapa, en los esquemas y en el " +
+        "minimapa de la marca de la cámara. Fuera de las zonas descargadas, el mapa se ve con internet, como siempre.")
     if (!ready) Text("Esta versión de BuildLog todavía no trae las letras y los íconos del mapa sin internet: por ahora el mapa " +
         "sigue usando internet y las descargas están apagadas.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 
@@ -98,7 +98,7 @@ fun OfflineMapsPart(vm: MainVm) {
     }
     listProblem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     val free = catalog?.zones.orEmpty().filter { z -> installed.none { it.zone.id == z.id } }
-    if (free.isNotEmpty()) TextBox(query, { query = it }, "Buscar ciudad o departamento", Limits.SEARCH)
+    if (free.isNotEmpty()) TextBox(query, { query = it }, "Ciudad o departamento", Limits.SEARCH)
     val shown = Zones.filter(free, query)
     if (query.isNotBlank() && shown.isEmpty()) Text("Ninguna zona coincide con «${query.trim()}».", style = MaterialTheme.typography.bodySmall)
     shown.forEach { z ->

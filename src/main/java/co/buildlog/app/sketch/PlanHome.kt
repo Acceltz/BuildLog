@@ -110,8 +110,7 @@ internal fun PlanHome(vm: MainVm, list: List<Sketch>?, groupId: Long, onGroup: (
         item {
             val sc = scan
             val arrived = remember(sc, opened) { sc?.let { PlanCards.arrived(it.first, opened) }.orEmpty() }
-            if (folders.isEmpty()) Text("Agrega la carpeta donde te llegan los planos (Descargas o la de WhatsApp): aquí verás sus DWG, DXF y LandXML " +
-                "sin buscarlos. BuildLog solo puede leerla.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
+            if (folders.isEmpty()) Text("Agrega la carpeta donde te llegan los planos (Descargas, WhatsApp) y los verás aquí. BuildLog solo puede leerla.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             else Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp), shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),

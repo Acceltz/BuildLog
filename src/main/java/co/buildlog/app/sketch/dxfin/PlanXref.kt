@@ -109,14 +109,13 @@ object PlanXref {
                     wf = (t.wf * hypot(dx, dy) / hypot(qx, qy)).toFloat().let { if (it.isFinite() && it > 0f) it else 1f }, span = t.span * hypot(dx, dy), line = t.line)
                 if (li in layers.indices) layers[li].count++
             }
-        }
-        for (u in put) for (g in found.getValue(u.key).pics) {
-            val x = found.getValue(u.key)
-            val name = (short(u.shown) + "|" + x.layers[g.layer].name).take(255)
-            val li = if (x.layers[g.layer].name == "0") u.layer.coerceIn(0, layers.size - 1) else layerIx[name.uppercase()] ?: continue
-            pics += PlanPic(g.data, u.a * g.ox + u.b * g.oy + u.e, u.c * g.ox + u.d * g.oy + u.f, u.a * g.ux + u.b * g.uy, u.c * g.ux + u.d * g.uy,
-                u.a * g.vx + u.b * g.vy, u.c * g.vx + u.d * g.vy, li, 0)
-            layers[li].count++
+            // Sus imágenes, en su orden: van encima de las tapas de fondo de su propio plano (0.27.1).
+            for (g in x.pics) {
+                val li = layerOf(g.layer)
+                pics += PlanPic(g.data, u.a * g.ox + u.b * g.oy + u.e, u.c * g.ox + u.d * g.oy + u.f, u.a * g.ux + u.b * g.uy, u.c * g.ux + u.d * g.uy,
+                    u.a * g.vx + u.b * g.vy, u.c * g.vx + u.d * g.vy, li, first + g.order.coerceIn(0, xl.count))
+                if (li in layers.indices) layers[li].count++
+            }
         }
         // Lo del plano, encima: sus textos cuentan también las polilíneas pegadas que van antes.
         val head = line

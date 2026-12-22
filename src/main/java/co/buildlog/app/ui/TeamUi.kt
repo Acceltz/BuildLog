@@ -123,7 +123,7 @@ private fun UploadLogDialog(onDismiss: () -> Unit) {
 private fun NoTeam(vm: MainVm, onTeam: (TeamConfig) -> Unit) {
     val mode = vm.teamMode
     Text("Con un equipo, cada ingeniero sube sus informes en PDF a una carpeta del Dropbox del administrador, " +
-        "solo con un código. Los ingenieros no necesitan cuenta de Dropbox.")
+        "solo con un código. Los ingenieros no necesitan cuenta de Dropbox.", style = MaterialTheme.typography.bodyMedium)
     if (mode == "") {
         Button(onClick = { vm.teamMode = "join" }, Modifier.fillMaxWidth().coach("team_join")) { Text("Unirme a un equipo con un código") }
         OutlinedButton(onClick = { vm.teamMode = "admin" }, Modifier.fillMaxWidth().coach("team_admin")) { Text("Crear un equipo (administrador)") }
@@ -149,7 +149,7 @@ private fun JoinTeam(onTeam: (TeamConfig) -> Unit, onCancel: () -> Unit) {
         scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Escanea el código del equipo")
             .setBeepEnabled(false).setOrientationLocked(false))
     }, Modifier.fillMaxWidth().coach("team_scan")) { Text("Escanear el código QR") }
-    OutlinedTextField(code, { code = it }, label = { Text("…o pega el código (empieza con AVC1:)") }, modifier = Modifier.fillMaxWidth().coach("team_paste"), minLines = 2)
+    OutlinedTextField(code, { code = it }, label = { Text("…o pega el código") }, modifier = Modifier.fillMaxWidth().coach("team_paste"), minLines = 2)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(enabled = code.isNotBlank(), onClick = { use(code) }) { Text("Unirme") }
         TextButton(onClick = onCancel) { Text("Cancelar") }
@@ -178,7 +178,7 @@ private fun CreateTeam(onTeam: (TeamConfig) -> Unit, onCancel: () -> Unit, renew
     }) { Text("Abrir Dropbox para autorizar") }
     Text("3. Pega el código y ponle nombre al equipo.")
     OutlinedTextField(code, { code = it.trim() }, label = { Text("Código de Dropbox") }, singleLine = true, modifier = Modifier.fillMaxWidth().coach("team_code"))
-    OutlinedTextField(teamName, { teamName = it }, label = { Text("Nombre del equipo (p. ej. la empresa)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(teamName, { teamName = it }, label = { Text("Nombre del equipo") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Button(enabled = !busy && appKey.isNotBlank() && code.isNotBlank() && teamName.isNotBlank(), onClick = {

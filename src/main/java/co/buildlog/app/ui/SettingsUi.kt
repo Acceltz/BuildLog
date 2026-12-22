@@ -56,7 +56,7 @@ import kotlinx.coroutines.withContext
 enum class SettingsPage(val title: String) {
     LOOK("Apariencia y seguridad"), PHOTOS("Cámara y marca"), MARK("Cámara y marca"), REMINDERS("Recordatorios"), DICTATION("Dictado por voz"),
     COMPANY("Empresa y firma"), FORMAT("Formato de la entidad"), PDF("PDF"),
-    DATA("Copia de seguridad y almacenamiento"), UPDATES("Actualizaciones"), MAPS("Mapas sin internet"),
+    DATA("Copia y almacenamiento"), UPDATES("Actualizaciones"), MAPS("Mapas sin internet"),
     /** 0.21: los ajustes del editor de planos (antes solo dentro de Planos). */
     SKETCH("Planos")
 }
@@ -96,7 +96,7 @@ fun SettingsScreen(vm: MainVm) {
         E("Equipo y datos", "Equipo Dropbox y subidas", teamSub, "dropbox subir sincronizar codigo equipo wifi nube cola", Screen.Team) { I(Icons.Default.Share) },
         E("Equipo y datos", "Plantillas", "Informes y textos guardados", "plantillas textos informes", Screen.Templates) { I(Icons.Default.Create) },
         part("Equipo y datos", SettingsPage.DATA, "Crear o restaurar una copia y ver cuánto ocupan las fotos y los PDF",
-            "copia respaldo restaurar almacenamiento espacio") { G("folder") },
+            "copia respaldo seguridad restaurar almacenamiento espacio") { G("folder") },
         E("Equipo y datos", "Mis exportaciones", "Los PDF y DXF que has exportado", "exportados pdf dxf", Screen.Exports) { I(Icons.AutoMirrored.Filled.Send) },
         E("Equipo y datos", "Papelera", "Proyectos e informes borrados: se pueden restaurar durante $TRASH_DAYS días", "borrados restaurar",
             Screen.Trash) { I(Icons.Default.Delete) },
@@ -202,7 +202,7 @@ private fun LookPart(vm: MainVm) {
         else AppLock.authenticate(activity, "Activar el bloqueo de BuildLog") {
             AppLock.setEnabled(ctx, true); AppLock.recents(activity); AppLock.locked = false; lock = true }
     }
-    Text("Pide la huella o el PIN al abrir BuildLog y al volver después de 3 minutos fuera de la app.", style = MaterialTheme.typography.bodySmall)
+    Text("Pide la huella o el PIN al abrir y después de 3 minutos por fuera.", style = MaterialTheme.typography.bodySmall)
 }
 
 /**
@@ -251,10 +251,10 @@ private fun DictationPart() {
     val ctx = LocalContext.current
     var on by remember { mutableStateOf(SplitPrefs.on(ctx)) }
     Sw("Repartir el dictado en el informe (prueba)", on) { on = it; SplitPrefs.set(ctx, it) }
-    Text("Al dictar en un texto del informe, BuildLog parte lo dicho en frases y propone a qué parte va cada una: personal, avance, " +
+    Hint("Al dictar en un texto del informe, BuildLog parte lo dicho en frases y propone a qué parte va cada una: personal, avance, " +
         "equipo, SST o clima, o la fila de una tabla que nombras («cinco oficiales», «la excavación va en 40 %»). Nada se guarda hasta " +
         "que tocas «Aplicar» (o «Todo aquí»), y se puede deshacer. Se hace en el teléfono, sin internet ni IA. Apagado, lo dictado se " +
-        "agrega al final del texto, como antes.", style = MaterialTheme.typography.bodySmall)
+        "agrega al final del texto, como antes.")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -284,7 +284,7 @@ private fun RemindersPart(vm: MainVm) {
         OutlinedTextField(rem.text, { updRem(rem.copy(text = Limits.cut(it, Limits.REMINDER))) }, label = { Text("Mensaje") }, placeholder = { Text(Reminder.DEFAULT_TEXT) },
             modifier = Modifier.fillMaxWidth())
     }
-    Text("Llega como notificación del teléfono; puede tardar unos minutos si el teléfono está ahorrando batería.",
+    Text("Llega como notificación; puede tardar unos minutos.",
         style = MaterialTheme.typography.bodySmall)
     if (pickingTime) {
         val st = rememberTimePickerState(rem.hour, rem.minute, android.text.format.DateFormat.is24HourFormat(ctx))
@@ -316,7 +316,7 @@ private fun CompanyPart(vm: MainVm) {
         upd(co.copy(name = "", nit = "", address = "", phone = "", email = "", header = noCompany.header))
         CompanyStore.removeLogo(ctx); logoVer++
     }
-    Text("Aparece en la portada y, si quieres, como encabezado de cada página. Todo es opcional.", style = MaterialTheme.typography.bodySmall)
+    Text("Sale en la portada y, si quieres, en cada página. Todo es opcional.", style = MaterialTheme.typography.bodySmall)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (logo != null) Image(logo.asImageBitmap(), "Logo", Modifier.size(72.dp))
         else Surface(Modifier.size(72.dp), tonalElevation = 2.dp) { Box(contentAlignment = Alignment.Center) { Text("Sin logo", style = MaterialTheme.typography.bodySmall) } }
@@ -357,7 +357,7 @@ private fun CompanyPart(vm: MainVm) {
     }
     Field("Cargo (p. ej. Residente de interventoría)", co.role) { upd(co.copy(role = it)) }
     Field("Matrícula profesional (opcional)", co.license) { upd(co.copy(license = it)) }
-    Text("El nombre que sale bajo la firma es el de «Elaborado por». Sin firma dibujada queda la raya para firmar a mano.",
+    Text("Bajo la firma sale «Elaborado por». Sin firma queda la raya para firmar a mano.",
         style = MaterialTheme.typography.bodySmall)
     if (drawing) SignatureDialog(CompanyStore.signature(ctx)) { saved ->
         drawing = false
@@ -406,8 +406,8 @@ private fun DataPart(vm: MainVm) {
     var deletingPdfs by remember { mutableStateOf(false) }
 
     Title("Copia de seguridad")
-    Text("Guarda en un archivo .zip los proyectos, los informes, las fotos y la configuración. Guárdalo fuera del teléfono " +
-        "(Drive, Dropbox, el computador): sirve si cambias de teléfono o si lo pierdes.", style = MaterialTheme.typography.bodySmall)
+    Hint("Guarda en un archivo .zip los proyectos, los informes, las fotos y la configuración. Guárdalo fuera del teléfono " +
+        "(Drive, Dropbox, el computador): sirve si cambias de teléfono o si lo pierdes.")
     if (hasTeam) Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(includeTeam, { includeTeam = it })
         Text("Incluir el equipo de Dropbox", style = MaterialTheme.typography.bodySmall)

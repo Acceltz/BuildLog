@@ -818,7 +818,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             before[i] = w
             val e = out.start.a[i + 1]
             val st = out.style.a[i]
-            if (LineStyle.has(st, LineStyle.PATTERN) && !LineStyle.has(st, LineStyle.NOLINE)) { layers[out.layer.a[i]].count--; s = e; continue }
+            if (LineStyle.has(st, LineStyle.PATTERN) && !LineStyle.has(st, LineStyle.NOLINE)) { if (!onPaper) layers[out.layer.a[i]].count--; s = e; continue }
             if (wv != s) System.arraycopy(out.xy.a, 2 * s, out.xy.a, 2 * wv, 2 * (e - s))
             wv += e - s
             out.layer.a[w] = out.layer.a[i]; out.color.a[w] = out.color.a[i]
@@ -1007,14 +1007,15 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
 
     /**
      * Arma una hoja: lo que [draw] dibuje (con [flush] o con [paperBag]) va a su papel y no al espacio modelo. Va después del modelo y con sus
-     * propios topes (la cuarta parte de los del plano, entre todas las hojas), así nunca le quita lugar.
+     * propios topes (la cuarta parte de los del plano, entre todas las hojas), así nunca le quita lugar ni lo deja como «incompleto» (0.27.1).
+     * Si algo del papel no cupo, desde ahí todas las hojas lo dicen: no se sabe a cuál le falta.
      */
     fun sheet(name: String, views: List<HojaVista>, draw: () -> Unit) {
         if (hojas.size >= MAX_SHEETS) return
         val o = out; val t = texts; val g = pics; val f = full; val off = patternsOff; val po = patOut; val hn = hitNow
         if (!onPaper) blockCap = maxOf(blockCap, blockVertices + lim.maxVertices / 4)
-        val bf = blocksFull; val cutWas = paperCut
-        out = Bag(); texts = ArrayList(); pics = ArrayList(); full = false; blocksFull = false; paperCut = false; patOut = 0; onPaper = true
+        val bf = blocksFull; val lm = limitMsg; val lo = leftOut
+        out = Bag(); texts = ArrayList(); pics = ArrayList(); full = false; blocksFull = false; patOut = 0; onPaper = true
         maxEntities = lim.maxEntities / 4 - paperEntities; maxVertices = lim.maxVertices / 4 - paperOut; maxTexts = lim.maxTexts / 4 - paperTexts
         try {
             draw()
@@ -1022,7 +1023,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             if (!out.isEmpty || texts.isNotEmpty() || pics.isNotEmpty() || views.any { it.on })
                 hojas += RawHoja(name.trim().take(120).ifBlank { "Hoja ${hojas.size + 1}" }, out, texts, pics, views, full || paperCut)
         } finally {
-            out = o; texts = t; pics = g; full = f; blocksFull = bf; paperCut = cutWas; patternsOff = off; patOut = po; onPaper = false; hitNow = hn
+            out = o; texts = t; pics = g; full = f; blocksFull = bf; limitMsg = lm; leftOut = lo; patternsOff = off; patOut = po; onPaper = false; hitNow = hn
             maxEntities = lim.maxEntities; maxVertices = lim.maxVertices; maxTexts = lim.maxTexts
         }
     }
@@ -1175,7 +1176,8 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     fun picture(bag: Bag, c: DoubleArray, key: Long, lay: Int, data: (maxPx: Int) -> PicData?): Boolean {
         val d = if (picSeen.containsKey(key)) picSeen[key] else {
             val px = minOf(OlePic.MAX_PX.toLong(), picRoom / 8).toInt()
-            (if (px < 4096 || picSeen.size > 5000) null else data(px)).also { picSeen[key] = it; if (it != null) picRoom -= it.px.size }
+            // Una imagen que no cabe en la memoria se queda por fuera; el plano sigue (0.27.1).
+            (if (px < 4096 || picSeen.size > 5000) null else try { data(px) } catch (e: OutOfMemoryError) { null }).also { picSeen[key] = it; if (it != null) picRoom -= it.px.size }
         } ?: return false
         if (!blockRoom(bag, 4)) return false
         bag.pics += RawPic(d, fin(c[6]), fin(c[7]), fin(c[4] - c[6]), fin(c[5] - c[7]), fin(c[0] - c[6]), fin(c[1] - c[7]), lay, bag.layer.n)

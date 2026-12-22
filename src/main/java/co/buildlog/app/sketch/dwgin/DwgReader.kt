@@ -569,7 +569,8 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
 
     /** Los puntos del objeto [h] (el borde de una ventana); nulo si no es una línea cerrada que la app sepa leer. */
     private fun outline(h: Long): DoubleArray? {
-        val i = indexOf(h)
+        // Un objeto dañado en la búsqueda: la ventana sale con su rectángulo, no se pierde (0.27.1).
+        val i = try { indexOf(h) } catch (e: DwgBad) { -1 }
         if (i < 0 || types[i] !in CLIPPERS) return null
         val b = Bag().also { it.paper = true }
         try { open(offs.a[i]); entHead(); entHandles(); entity(types[i], b) } catch (e: DwgBad) { return null } catch (e: Bad) { return null }

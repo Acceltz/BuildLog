@@ -4,17 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Path
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -74,14 +70,8 @@ internal class HojaPainter(private val cv: Canvas, private val w: Int, private v
     override fun wide(rgb: Int, px: Float, xy: FloatArray, n: Int, closed: Boolean) = p.wide(rgb, px, xy, n, closed)
     override fun pic(p: PicData, c: FloatArray) = this.p.pic(p, c)
 
-    override fun clip(xy: FloatArray?) {
-        if (xy == null) { cv.restore(); return }
-        cv.save()
-        val path = Path()
-        for (k in 0 until xy.size / 2) if (k == 0) path.moveTo(xy[0], xy[1]) else path.lineTo(xy[2 * k], xy[2 * k + 1])
-        path.close()
-        cv.clipPath(path)
-    }
+    override fun clip(xy: FloatArray?) = p.clip(xy)
+    override val solid get() = true
 
     override fun texts(d: DxfDrawing, lines: PlanLines, v: View2D, fit: Fit, visible: BooleanArray) {
         val k = v.ppm * fit.scale
@@ -102,17 +92,35 @@ internal class HojaPainter(private val cv: Canvas, private val w: Int, private v
     private companion object { const val OPAQUE = -0x1000000 }
 }
 
+/** Las pestañas de abajo, como en AutoCAD (0.27.1): «Modelo» y una por hoja. [at]: la hoja abierta (nulo: el modelo). */
+@Composable
+fun HojaTabs(sheets: List<PlanHoja>, at: Int?, onPick: (Int?) -> Unit) {
+    val on = if (at == null) 0 else at + 1
+    ScrollableTabRow(on, edgePadding = 8.dp) {
+        Tab(on == 0, { onPick(null) }, text = { Text("Modelo", maxLines = 1) })
+        sheets.forEachIndexed { k, s -> Tab(on == k + 1, { onPick(k) }, text = { Text(s.name, Modifier.widthIn(max = 200.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
+    }
+}
+
 /**
  * Las hojas del plano recibido (0.27.0), a pantalla completa y encima del editor: cada una como sale impresa, con su rótulo, sus notas y sus
  * ventanas. No cambia el plano. La hoja se dibuja en una imagen fuera del hilo de la pantalla; mientras se mueven los dedos se ve esa imagen
  * corrida o agrandada y, al parar, se dibuja otra vez con todo su detalle.
  */
 @Composable
-fun HojasDialog(ed: Ed, st: PlanState, d: DxfDrawing, onClose: () -> Unit) {
+fun HojasDialog(ed: Ed, st: PlanState, d: DxfDrawing) {
+    val onClose = { st.hoja = null }
+    // Las líneas del plano ya están listas en el editor; con recorte se arman las del plano entero, una sola vez para todas las hojas.
+    var noRoom by remember(d) { mutableStateOf(false) }
+    val model by produceState(st.lines?.takeIf { it.d === d }, d) {
+        if (value?.d !== d) value = st.lines?.takeIf { it.d === d } ?: withContext(Dispatchers.Default) {
+            try { PlanLines.of(d) { !isActive } } catch (e: OutOfMemoryError) { noRoom = true; null }
+        }
+    }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            var at by rememberSaveable { mutableIntStateOf(0) }
-            val h = d.sheets.getOrNull(at) ?: d.sheets.firstOrNull() ?: return@Surface
+            val at = st.hoja ?: return@Surface
+            val h = d.sheets.getOrNull(at) ?: return@Surface
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClose, Modifier.heightIn(min = 48.dp)) { Text("Volver") }
@@ -122,19 +130,19 @@ fun HojasDialog(ed: Ed, st: PlanState, d: DxfDrawing, onClose: () -> Unit) {
                         if (sub.isNotEmpty()) Text(sub.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                if (d.sheets.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    d.sheets.forEachIndexed { k, s -> FilterChip(k == at, { at = k }, { Text(s.name, maxLines = 1) }, Modifier.heightIn(min = 48.dp)) }
-                }
-                key(at) { HojaPage(ed, st, d, h, Modifier.weight(1f).fillMaxWidth()) }
+                key(at) { HojaPage(ed, model, noRoom, d, h, Modifier.weight(1f).fillMaxWidth()) }
+                HojaTabs(d.sheets, at) { st.hoja = it }
             }
         }
     }
 }
 
+private const val NO_ROOM = "Esta hoja no cupo en la memoria de este teléfono."
+
 private class Shot(val bmp: Bitmap, val v: HojaView)
 
 @Composable
-private fun HojaPage(ed: Ed, st: PlanState, d: DxfDrawing, h: PlanHoja, modifier: Modifier) {
+private fun HojaPage(ed: Ed, model: PlanLines?, noRoom: Boolean, d: DxfDrawing, h: PlanHoja, modifier: Modifier) {
     val dp = LocalDensity.current.density
     var size by remember { mutableStateOf(IntSize.Zero) }
     var view by remember { mutableStateOf<HojaView?>(null) }
@@ -144,11 +152,10 @@ private fun HojaPage(ed: Ed, st: PlanState, d: DxfDrawing, h: PlanHoja, modifier
     var busy by remember { mutableStateOf(true) }
     val base = ed.sk.base
     val visible = remember(d, base?.vis, base?.freeze) { BooleanArray(d.layers.size) { base?.visible(d.layers[it].name, d.layers[it].visible) ?: d.layers[it].visible } }
-    // Las líneas del plano ya están listas en el editor; con recorte, se arman las del plano entero.
-    val hoja by produceState<HojaLines?>(null, d, h) {
-        value = withContext(Dispatchers.Default) {
-            try { HojaLines(d, h, st.lines?.takeIf { st.shown === d } ?: PlanLines.of(d) { !isActive }) }
-            catch (e: OutOfMemoryError) { error = "Esta hoja no cupo en la memoria de este teléfono."; null }
+    val hoja by produceState<HojaLines?>(null, d, h, model) {
+        val m = model?.takeIf { it.d === d }
+        value = if (m == null) null else withContext(Dispatchers.Default) {
+            try { HojaLines(d, h, m) } catch (e: OutOfMemoryError) { error = NO_ROOM; null }
         }
     }
     val box = hoja?.box
@@ -168,8 +175,9 @@ private fun HojaPage(ed: Ed, st: PlanState, d: DxfDrawing, h: PlanHoja, modifier
                 val a = P(b.x0 - m, b.y1 + m); val z = P(b.x1 + m, b.y0 - m)
                 cv.drawRect(vv.sx(a), vv.sy(a), vv.sx(z), vv.sy(z), Paint().apply { color = android.graphics.Color.WHITE })
                 hl.draw(vv, size.width.toFloat(), size.height.toFloat(), visible, HojaPainter(cv, size.width, size.height, dp)) { !isActive }
-                if (isActive) Shot(bmp, v) else null
-            } catch (e: OutOfMemoryError) { error = "Esta hoja no cupo en la memoria de este teléfono."; null }
+                if (isActive) { error = null; Shot(bmp, v) } else null
+            // Al acercar sin memoria se sigue viendo la hoja entera; el aviso, solo si ni ella cupo.
+            } catch (e: OutOfMemoryError) { if (whole == null) error = NO_ROOM; null }
         }
         // La hoja entera queda siempre debajo: al correr la vista no se ve un hueco.
         whole = render(HojaView.all(b, size.width, size.height))
@@ -215,7 +223,7 @@ private fun HojaPage(ed: Ed, st: PlanState, d: DxfDrawing, h: PlanHoja, modifier
                 if (s != null) put(s)
             }
         }
-        val er = error
+        val er = error ?: if (noRoom) NO_ROOM else null
         if (er != null) Text(er, Modifier.align(Alignment.Center).padding(24.dp), style = MaterialTheme.typography.bodyLarge)
         else if (busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
     }

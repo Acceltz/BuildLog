@@ -58,9 +58,9 @@ fun TemplatesScreen(vm: MainVm) {
             }
             androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize(), verticalAlignment = Alignment.Top) { page ->
             if (page == 0) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { Text("Informes con su estructura lista (textos, tablas y secciones de fotos): al crear un informe elige la plantilla, o tócala aquí. " +
+                item { Hint("Informes con su estructura lista (textos, tablas y secciones de fotos): al crear un informe elige la plantilla, o tócala aquí. " +
                     "Para cambiar una de la app, «Duplicar y editar»; también se guarda un informe como plantilla desde su menú.",
-                    Modifier.padding(4.dp), style = MaterialTheme.typography.bodySmall) }
+                    Modifier.padding(4.dp)) }
                 items(reportTpls, key = { it.key }) { t ->
                     Card(onClick = { using = t }, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -244,7 +244,7 @@ private fun PartDialog(p: Components.Part, onOk: (Components.Part) -> Unit, onCa
                 when (kind) {
                     "table" -> {
                         TextBox(cols, { cols = it }, "Columnas, separadas por /", 300, hint = "Hasta ${TableData.MAX_COLS} columnas")
-                        TextBox(rows, { rows = it }, "Filas: un aspecto por línea (opcional)", Limits.BODY, singleLine = false, minLines = 3,
+                        TextBox(rows, { rows = it }, "Filas, una por línea", Limits.BODY, singleLine = false, minLines = 3,
                             hint = "Vacío = 3 filas en blanco para llenar")
                     }
                     "section" -> {

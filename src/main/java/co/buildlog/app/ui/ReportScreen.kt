@@ -592,7 +592,7 @@ fun SectionPickerDialog(tags: List<String>, layout: String, onPick: (Components.
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Sección vacía", style = MaterialTheme.typography.titleSmall)
-                        Text("Solo el título, sin texto ni elementos: debajo pones lo que quieras (textos, fotos u otras secciones).",
+                        Text("Solo el título; debajo pones lo que quieras.",
                             style = MaterialTheme.typography.bodySmall)
                         OutlinedTextField(title, { title = Limits.cut(it, Limits.ITEM_TITLE) }, label = { Text("Título") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                             placeholder = { Text("Registro fotográfico") })

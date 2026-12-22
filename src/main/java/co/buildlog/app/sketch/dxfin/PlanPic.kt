@@ -52,7 +52,7 @@ internal object OlePic {
         val f = Cfb(b, at)
         // Primero el original; el de «\2OlePres000» es la copia con que se muestra (a veces reducida).
         for (n in arrayOf("\u0001Ole10Native", "CONTENTS", "\u0002OlePres000")) picIn(f.stream(n) ?: continue, maxPx)?.let { return it }
-        for (n in f.names()) if (n.startsWith("\u0002OlePres")) picIn(f.stream(n) ?: continue, maxPx)?.let { return it }
+        for (n in f.names().filter { it.startsWith("\u0002OlePres") }.distinct().take(8)) picIn(f.stream(n) ?: continue, maxPx)?.let { return it }
         return null
     }
 
@@ -81,7 +81,7 @@ internal object OlePic {
      * máscara en blanco y negro y, encima, los colores: la máscara dice qué se ve.
      */
     private fun emf(s: ByteArray, from: Int, maxPx: Int): PicData? {
-        var p = from; var best = 0L; var bi = -1; var bb = -1
+        var p = from; var best = 0L; var bi = -1; var bb = -1; var alpha = false
         // La máscara: dónde está, sus puntos y si lo que se ve va en blanco.
         var mi = -1; var mb = -1; var mn = 0L; var white = true
         while (p + 8 <= s.size) {
@@ -95,8 +95,11 @@ internal object OlePic {
                     val n = abs(le32(s, p + hi + 4).toLong() * le32(s, p + hi + 8))
                     val one = le16(s, p + hi + 14) == 1
                     val rop = when (type) { 81 -> le32(s, p + 68); 76 -> le32(s, p + 40); else -> COPY }
-                    if (n > best) { best = n; bi = p + hi; bb = p + hb }
-                    else if (n == best && !one && le16(s, bi + 14) == 1) { bi = p + hi; bb = p + hb }
+                    if (n > best || n == best && !one && le16(s, bi + 14) == 1) {
+                        best = n; bi = p + hi; bb = p + hb
+                        // AlphaBlend con la transparencia en cada punto (0.27.1).
+                        alpha = type == 114 && s[p + 43].toInt() == 1
+                    }
                     if (one && (rop == PAINT || rop == AND) && n >= mn) { mi = p + hi; mb = p + hb; mn = n; white = rop == PAINT }
                 }
             }
@@ -104,7 +107,7 @@ internal object OlePic {
             p += size
         }
         if (bi < 0) return null
-        val pic = Dib.read(s, bi, bb, maxPx) ?: return null
+        val pic = Dib.read(s, bi, bb, maxPx, alpha) ?: return null
         if (mi < 0 || mi == bi || mn != best) return pic
         val m = Dib.read(s, mi, mb, maxPx) ?: return pic
         if (m.w != pic.w || m.h != pic.h) return pic
@@ -178,7 +181,7 @@ private class Cfb(private val b: ByteArray, private val at: Int) {
     private fun join(first: Int, size: Int): ByteArray {
         val l = ArrayList<Int>()
         var i = first
-        while (i >= 0 && l.size <= fat.size) { l += i; i = fat[i] }
+        while (i >= 0 && l.size.toLong() * ss < b.size) { l += i; i = fat[i] }
         val n = if (size >= 0) min(size.toLong(), l.size.toLong() * ss).toInt() else l.size * ss
         val o = ByteArray(n)
         for ((k, s) in l.withIndex()) { val p = k * ss; if (p >= n) break; System.arraycopy(b, sec(s), o, p, minOf(ss, n - p, b.size - sec(s))) }
@@ -189,7 +192,7 @@ private class Cfb(private val b: ByteArray, private val at: Int) {
 
     fun stream(name: String): ByteArray? {
         val e = dir.firstOrNull { it.name == name } ?: return null
-        if (e.size <= 0) return null
+        if (e.size <= 0 || e.size > b.size) return null
         if (e.size >= cutoff) return join(e.start, e.size)
         val r = join(root?.start ?: return null, -1)
         val o = ByteArray(e.size)
@@ -201,8 +204,11 @@ private class Cfb(private val b: ByteArray, private val at: Int) {
 
 /** Un mapa de bits de Windows (DIB): 1, 4, 8, 16, 24 y 32 bits por punto, sin comprimir o con RLE de 8 bits. */
 internal object Dib {
-    /** El que tiene su encabezado en [h] y sus píxeles en [bits] (−1: justo después de la paleta) de [b], reducido a [maxPx] píxeles. Nulo si no se entiende. */
-    fun read(b: ByteArray, h: Int, bits: Int, maxPx: Int): PicData? {
+    /**
+     * El que tiene su encabezado en [h] y sus píxeles en [bits] (−1: justo después de la paleta) de [b], reducido a [maxPx] píxeles. [alpha]: uno
+     * de 32 bits trae la transparencia, con los colores ya multiplicados por ella. Nulo si no se entiende.
+     */
+    fun read(b: ByteArray, h: Int, bits: Int, maxPx: Int, alpha: Boolean = false): PicData? {
         val head = OlePic.le32(b, h)
         if (head < 40 || head > 200) return null
         val w = OlePic.le32(b, h + 4); val hh = OlePic.le32(b, h + 8)
@@ -239,7 +245,7 @@ internal object Dib {
             val r = (at + row * (if (top) y else ht - 1 - y)).toInt()
             return when (bpp) {
                 24 -> OlePic.le16(src, r + 3 * x) or ((src[r + 3 * x + 2].toInt() and 255) shl 16)
-                32 -> OlePic.le32(src, r + 4 * x).let { if (mr == 0xFF0000 && mg == 0xFF00 && mb == 0xFF) it and 0xFFFFFF else (ch(it, mr) shl 16) or (ch(it, mg) shl 8) or ch(it, mb) }
+                32 -> OlePic.le32(src, r + 4 * x).let { if (mr == 0xFF0000 && mg == 0xFF00 && mb == 0xFF) (if (alpha) it else it and 0xFFFFFF) else (if (alpha) it and -0x1000000 else 0) or (ch(it, mr) shl 16) or (ch(it, mg) shl 8) or ch(it, mb) }
                 16 -> OlePic.le16(src, r + 2 * x).let { (ch(it, mr) shl 16) or (ch(it, mg) shl 8) or ch(it, mb) }
                 8 -> pal[src[r + x].toInt() and 255]
                 4 -> pal[(src[r + x / 2].toInt() and 255) shr (if (x and 1 == 0) 4 else 0) and 15]
@@ -247,11 +253,13 @@ internal object Dib {
             }
         }
         for (y in 0 until oh) for (x in 0 until ow) {
-            var cr = 0; var cg = 0; var cb = 0; var n = 0
+            var cr = 0; var cg = 0; var cb = 0; var ca = 0; var n = 0
             for (j in y * k until min(ht, (y + 1) * k)) for (i in x * k until min(w, (x + 1) * k)) {
-                val c = at(i, j); cr += c shr 16 and 255; cg += c shr 8 and 255; cb += c and 255; n++
+                val c = at(i, j); cr += c shr 16 and 255; cg += c shr 8 and 255; cb += c and 255; ca += c ushr 24; n++
             }
-            out[y * ow + x] = (0xFF shl 24) or ((cr / n) shl 16) or ((cg / n) shl 8) or (cb / n)
+            if (alpha && bpp == 32) out[y * ow + x] = if (ca == 0) 0 else
+                ((ca / n) shl 24) or (min(255, cr * 255 / ca) shl 16) or (min(255, cg * 255 / ca) shl 8) or min(255, cb * 255 / ca)
+            else out[y * ow + x] = (0xFF shl 24) or ((cr / n) shl 16) or ((cg / n) shl 8) or (cb / n)
         }
         return PicData(ow, oh, out)
     }

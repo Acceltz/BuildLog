@@ -147,6 +147,7 @@ object PlanCut {
         val g = Poly(poly)
         for (i in 0 until d.points.count) if (g.inside(d.points.xy[2 * i], d.points.xy[2 * i + 1])) return true
         for (t in d.texts) if (g.inside(t.x, t.y)) return true
+        for (q in d.pics) if (g.inside(q.ox + (q.ux + q.vx) / 2, q.oy + (q.uy + q.vy) / 2)) return true
         val ls = d.lines
         for (i in 0 until ls.count) for (k in ls.start[i] until ls.start[i + 1] - 1) {
             val ax = ls.xy[2 * k]; val ay = ls.xy[2 * k + 1]; val bx = ls.xy[2 * k + 2]; val by = ls.xy[2 * k + 3]

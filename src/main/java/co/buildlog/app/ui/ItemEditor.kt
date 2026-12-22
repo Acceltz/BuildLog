@@ -224,7 +224,7 @@ fun ItemEditor(vm: MainVm, item: ItemE) {
                             label = { Text("Usar " + s.label, fontWeight = FontWeight.Bold) })
                     }
                 }
-                if (g == null) Text(if (item.type == "photo") "Sin GPS. Se guarda solo al tomar fotos con la cámara (si diste el permiso) o si la foto lo trae."
+                if (g == null) Text(if (item.type == "photo") "Sin GPS en esta foto."
                     else "Sin GPS: lo toma la cámara al tomar una foto de este texto.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else Row(verticalAlignment = Alignment.CenterVertically) {
                     val where = (if (item.type == "photo") address else kids.firstOrNull { it.lat != null }?.address.orEmpty()).trim()
@@ -239,7 +239,7 @@ fun ItemEditor(vm: MainVm, item: ItemE) {
                         item.heading?.let { "Rumbo de la cámara: " + Stamp.bearing(it) })
                     if (measured.isNotEmpty()) Text(measured.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                     TextBox(address, { address = it }, "Dirección", Limits.ADDRESS, readOnly = readOnly, placeholder = "Cra. 9 #12-34, Bogotá",
-                        hint = "La busca la cámara de BuildLog con el GPS (con internet); se puede escribir o corregir.")
+                        hint = if (readOnly) null else "La llena la cámara si hay internet")
                 }
 
                 // «Es un hallazgo»: prende el estado (Abierto de entrada), el tipo y la foto «antes».
@@ -382,7 +382,7 @@ fun TableEditor(t: TableData, readOnly: Boolean, editCols: Boolean = true, befor
                     val label = t.cols[k].ifBlank { "Columna ${k + 1}" }
                     val num = if (readOnly) null else Steps.kind(t.cols[k])
                     if (num != null) NumberCell(v, label, num) { set(r, k, it) }
-                    else TextBox(v, { set(r, k, it) }, label, TableData.MAX_CELL, singleLine = false, voice = true, readOnly = readOnly,
+                    else TextBox(v, { set(r, k, it) }, label, TableData.MAX_CELL, labelLines = 3, singleLine = false, voice = true, readOnly = readOnly,
                         beforeDictation = beforeDictation)
                     val q = quick(t.cols[k])
                     if (q.isNotEmpty() && !readOnly) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -406,7 +406,7 @@ private fun NumberCell(v: String, label: String, kind: Steps.Kind, onChange: (St
     val down = Steps.bump(v, kind, false)
     val up = Steps.bump(v, kind, true)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextBox(v, onChange, label, TableData.MAX_CELL, Modifier.weight(1f))
+        TextBox(v, onChange, label, TableData.MAX_CELL, Modifier.weight(1f), labelLines = 3)
         IconButton(enabled = down != null && down != v, onClick = { down?.let(onChange) }) {
             Icon(Icons.Default.KeyboardArrowDown, "Bajar «$label»")
         }

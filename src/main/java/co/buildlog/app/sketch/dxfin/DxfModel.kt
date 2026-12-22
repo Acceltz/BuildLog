@@ -86,6 +86,8 @@ class DxfText(val x: Double, val y: Double, val h: Double, val rot: Double, val 
               val span: Double = 0.0,
               /** De un renglón al siguiente, en altos de letra (0.27.0; [MTEXT_LINE] por el factor de la nota en las notas de AutoCAD). */
               val line: Float = 1.6f) {
+    /** Cuántos renglones tiene. */
+    @JvmField val rows = s.count { it == '\n' } + 1
     /** Lo ancho que hay que dibujarla para que mida [span] (lo mide quien la dibuja, una vez). */
     @JvmField @Volatile var scaleX = 0f
 
@@ -198,7 +200,9 @@ class DxfDrawing(val layers: List<DxfLayer>, val lines: Polys, val points: Pts, 
 
     /**
      * El plano que no tiene nada en el espacio modelo (0.27.0): lo que trae su primera hoja con algo, para que se pueda abrir; los
-     * demás, tal cual.
+     * demás, tal cual. Sin sus referencias externas: pegar una mezclaría el terreno con las medidas del papel (0.27.1).
+     * shortcut: si ese plano llega después a la app con el mismo nombre, se pega solo al reabrir y hay que ubicarlo otra vez; guardar en la
+     * base que se abrió como hoja, si a alguien le pasa.
      */
     fun orSheet(): DxfDrawing {
         if (!isEmpty) return this
@@ -211,8 +215,8 @@ class DxfDrawing(val layers: List<DxfLayer>, val lines: Polys, val points: Pts, 
         for (t in p.texts) ls[t.layer].count++
         for (g in p.pics) ls[g.layer].count++
         return DxfDrawing(ls, p.lines, p.points, p.texts, DxfInfo(i.version, i.charset, i.insUnits, null, null, i.counts, i.skipped, i.paperSpace, i.damaged, i.leftOut,
-            i.limit, i.truncated, i.warnings + "El plano no tiene nada en el espacio modelo: se muestra su hoja «${h.name}».", i.xrefs, i.missingBlocks,
-            i.missingMore, i.xrefsMore, i.readMs, i.sheets), null, blocks, p.linetypes, xrefUses, land, three, p.pics,
+            i.limit ?: if (h.cut) "La hoja es muy grande: se muestra una parte." else null, i.truncated, i.warnings + "El plano no tiene nada en el espacio modelo: se muestra su hoja «${h.name}».", i.xrefs, i.missingBlocks,
+            i.missingMore, i.xrefsMore, i.readMs, i.sheets), null, blocks, p.linetypes, emptyList(), land, three, p.pics,
             // Sus ventanas miran un espacio modelo vacío.
             sheets.map { PlanHoja(it.name, it.paper, emptyList(), it.cut) })
     }
@@ -250,15 +254,53 @@ class FileBlock(val name: String, val lines: List<DoubleArray>, val texts: List<
  * capas del plano) y sus ventanas [views], por las que se ve el espacio modelo. [cut]: no cupo todo.
  */
 class PlanHoja(val name: String, val paper: DxfDrawing, val views: List<HojaVista>, val cut: Boolean = false) {
-    /** Rectángulo de la hoja: lo dibujado en el papel y sus ventanas. */
+    /**
+     * Rectángulo de la hoja: lo dibujado en el papel y sus ventanas. Algo suelto tan lejos que la dejaría de un punto (más de [FAR] veces) no
+     * cuenta (0.27.1).
+     */
     fun box(): Box? {
-        var b = paper.box()
+        val views = viewsBox()
+        val all = paper.box()?.let { if (views == null) it else it.union(views) } ?: return views
+        val seed = views ?: PlanPlace.robustBox(paper)?.let { Box(it[0], it[1], it[2], it[3]) } ?: return all
+        fun size(b: Box) = maxOf(b.w, b.h)
+        if (!(size(seed) > 0) || size(all) <= FAR * size(seed)) return all
+        // De lo que seguro es la hoja hacia afuera: lo que queda a menos de tres anchos de lo que ya va, también es la hoja.
+        val parts = parts()
+        var b = seed
+        repeat(50) {
+            val g = b.grow(3 * size(b))
+            val n = parts.fold(b) { a, p -> if (p.x1 < g.x0 || p.x0 > g.x1 || p.y1 < g.y0 || p.y0 > g.y1) a else a.union(p) }
+            if (n == b) return if (size(all) > FAR * size(b)) b else all
+            b = n
+        }
+        return all
+    }
+
+    /** El rectángulo de cada cosa del papel. */
+    private fun parts(): List<Box> {
+        val o = ArrayList<Box>()
+        val l = paper.lines
+        for (i in 0 until l.count) {
+            var b: Box? = null
+            for (k in 0 until l.size(i)) { val x = l.x(i, k); val y = l.y(i, k); val p = Box(x, y, x, y); b = b?.union(p) ?: p }
+            b?.let { o += it }
+        }
+        for (k in 0 until paper.points.count) paper.points.at(k).let { o += Box(it.x, it.y, it.x, it.y) }
+        for (t in paper.texts) o += Box(t.x, t.y, t.x, t.y)
+        for (g in paper.pics) o += Box(g.ox, g.oy, g.ox, g.oy).union(Box(g.ox + g.ux + g.vx, g.oy + g.uy + g.vy, g.ox + g.ux + g.vx, g.oy + g.uy + g.vy))
+        return o
+    }
+
+    private fun viewsBox(): Box? {
+        var b: Box? = null
         for (v in views) if (v.on) for (k in 0 until v.clip.size / 2) {
             val x = v.clip[2 * k]; val y = v.clip[2 * k + 1]
-            b = b?.let { Box(minOf(it.x0, x), minOf(it.y0, y), maxOf(it.x1, x), maxOf(it.y1, y)) } ?: Box(x, y, x, y)
+            b = b?.union(Box(x, y, x, y)) ?: Box(x, y, x, y)
         }
         return b
     }
+
+    private companion object { const val FAR = 200 }
 }
 
 /**

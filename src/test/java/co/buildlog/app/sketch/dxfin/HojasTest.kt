@@ -79,6 +79,15 @@ class HojasTest {
         assertEquals(2, d.sheets.single().paper.lines.count)
     }
 
+    /** 0.27.1: en una hoja que no estaba abierta al guardar, sus ventanas pueden venir sin número ni estado (68 y 69 en 0). */
+    @Test fun ventanasDeUnaHojaNoAbierta_seVen() {
+        fun vp(cx: Double, cy: Double, w: Double, h: Double, vx: Double, vy: Double, vh: Double, flags: Int) =
+            g(0, "VIEWPORT", 67, 1, 8, "0", 10, cx, 20, cy, 40, w, 41, h, 68, 0, 69, 0, 12, vx, 22, vy, 16, 0.0, 26, 0.0, 36, 1.0, 45, vh, 90, flags)
+        val d = read(doc(line(0.0, 0.0, 1.0, 0.0), blocks = block("*Paper_Space0", vp(50.0, 40.0, 100.0, 80.0, 50.0, 40.0, 80.0, 0) +
+            vp(60.0, 50.0, 80.0, 40.0, 500.0, 400.0, 400.0, 0) + vp(60.0, 50.0, 80.0, 40.0, 500.0, 400.0, 400.0, 0x20000))))
+        assertEquals("la primera es el papel; la última está apagada", listOf(true, false), d.sheets.single().views.map { it.on })
+    }
+
     private class Sink : HojaSink {
         val clips = ArrayList<FloatArray?>(); val drawn = ArrayList<List<Float>>(); val pics = ArrayList<FloatArray>(); val wides = ArrayList<Float>(); var texts = 0
         override fun lines(rgb: Int, lw: Int, pts: FloatArray, n: Int) { drawn += pts.take(n) }
@@ -220,6 +229,17 @@ class HojasTest {
             assertEquals(0xFF0000C8.toInt(), p.px[0])
             assertEquals("transparente", 0, p.px[1] ushr 24)
         }
+    }
+
+    /** 0.27.1: un logo con la transparencia en cada punto (AlphaBlend). */
+    @Test fun logo_conAlphaBlend_noSaleNegro() {
+        val b = ByteBuffer.allocate(40 + 108 + 148 + 20).order(ByteOrder.LITTLE_ENDIAN); val e = 40; val a = e + 108; val h = a + 100
+        b.putInt(e, 1); b.putInt(e + 4, 108); b.putInt(e + 40, 0x464D4520)
+        b.putInt(a, 114); b.putInt(a + 4, 148); b.put(a + 42, -1); b.put(a + 43, 1)
+        b.putInt(a + 84, 100); b.putInt(a + 88, 40); b.putInt(a + 92, 140); b.putInt(a + 96, 8)
+        b.putInt(h, 40); b.putInt(h + 4, 2); b.putInt(h + 8, 1); b.putShort(h + 12, 1); b.putShort(h + 14, 32); b.putInt(h + 40, 0xFF0000C8.toInt())
+        b.putInt(a + 148, 14); b.putInt(a + 152, 20)
+        assertArrayEquals(intArrayOf(0xFF0000C8.toInt(), 0), OlePic.read(ole(b.array(), 0.0, 0.0, 10.0, 5.0))!!.px)
     }
 
     @Test fun mapaDeBits_grande_seReduce() {

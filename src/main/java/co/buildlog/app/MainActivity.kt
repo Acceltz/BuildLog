@@ -93,7 +93,7 @@ class MainActivity : FragmentActivity() {
                 val bars = if (dark || cam) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t)
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
-            MaterialTheme(colorScheme = appColors(dark)) {
+            MaterialTheme(colorScheme = appColors(dark), typography = AppType) {
                 // El fondo va también debajo de la barra de estado y la de navegación (si no, quedan blancas en modo oscuro).
                 Surface(Modifier.fillMaxSize(), color = if (cam) Color.Black else MaterialTheme.colorScheme.surface) {
                     // La cámara usa toda la pantalla (detrás de las barras del sistema) y se cuida sola de ellas; las demás van dentro de
@@ -202,7 +202,7 @@ private fun MainActivity.NoSpaceScreen() {
     // Con los colores y el tema elegido de la app (pendiente de la etapa 3: salía con los de fábrica de Android).
     val theme = getSharedPreferences("app", 0).getString("theme", "system")
     val dark = when (theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
-    MaterialTheme(colorScheme = appColors(dark)) {
+    MaterialTheme(colorScheme = appColors(dark), typography = AppType) {
         Surface(Modifier.fillMaxSize()) {
             androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp)) {

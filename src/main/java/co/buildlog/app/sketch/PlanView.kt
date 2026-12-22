@@ -191,8 +191,8 @@ fun SearchPanel(query: String, onQuery: (String) -> Unit, hits: List<PlanSearch.
                 onClose: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 4.dp) {
-            Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextBox(query, onQuery, "Buscar en el plano", Limits.SEARCH, Modifier.weight(1f), placeholder = "Textos, capas o nombres")
+            Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                co.buildlog.app.ui.SearchLine(query, onQuery, "Buscar en el plano", Modifier.weight(1f))
                 IconButton(onClick = onClose, Modifier.size(48.dp)) { Icon(Icons.Filled.Close, "Cerrar la búsqueda") }
             }
         }

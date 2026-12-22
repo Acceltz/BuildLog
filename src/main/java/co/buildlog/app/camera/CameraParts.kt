@@ -101,8 +101,7 @@ internal fun FieldsPanel(vm: MainVm, title: String, station: String, note: Strin
             FilterChip(s.markNote, { vm.updateSettings(vm.settings.copy(markNote = !vm.settings.markNote)) }, { Text("Nota") })
             TextButton(onClick = onClear, enabled = title.isNotEmpty() || station.isNotEmpty() || note.isNotEmpty()) { Text("Borrar datos") }
         }
-        Text(if (sticky) "Se guardan con cada foto y siguen para la siguiente (útil para varias fotos en la misma ${s.stationLbl().lowercase()}). " +
-            "Después se pueden cambiar en el informe." else "Vienen de la foto «antes»; cámbialos si hace falta.",
+        Text(if (sticky) "Se guardan con cada foto y siguen para la siguiente." else "Vienen de la foto «antes»; cámbialos si hace falta.",
             style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.75f))
     }
 }

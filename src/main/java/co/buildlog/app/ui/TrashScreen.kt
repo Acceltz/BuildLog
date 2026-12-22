@@ -45,8 +45,7 @@ fun TrashScreen(vm: MainVm) {
     }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
-                Text("Lo que borras queda aquí $TRASH_DAYS días y lo puedes restaurar. Después se borra solo, con sus fotos. " +
-                    "Lo que está en la papelera no se sube a Dropbox.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
+                Text("Lo borrado se guarda $TRASH_DAYS días; después se borra con sus fotos. No se sube a Dropbox.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
             }
             if (groups.isEmpty() && reports.isEmpty() && sketches.isEmpty()) item { Text("La papelera está vacía.", Modifier.padding(16.dp)) }
             items(groups, key = { "g" + it.g.id }) { t ->

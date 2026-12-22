@@ -82,8 +82,7 @@ fun MarkContentsPart(vm: MainVm) {
     MarkNumberOptions(vm)
     MarkClockOption(vm)
     MarkPlaceOptions(vm)
-    Text("La foto guardada no cambia: la marca se dibuja con los datos de cada foto (también las de la galería) al exportar el PDF, " +
+    Hint("La foto guardada no cambia: la marca se dibuja con los datos de cada foto (también las de la galería) al exportar el PDF, " +
         "al compartir y en la cámara (el video y la copia «-marca» la llevan pegada). Persona: la del directorio del equipo o «Elaborado por». " +
-        "Empresa y logo: los de Configuración › Empresa y firma. Dirección, altitud y rumbo: los toma la cámara de BuildLog.",
-        style = MaterialTheme.typography.bodySmall)
+        "Empresa y logo: los de Configuración › Empresa y firma. Dirección, altitud y rumbo: los toma la cámara de BuildLog.")
 }

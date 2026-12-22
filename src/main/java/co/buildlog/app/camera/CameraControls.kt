@@ -188,7 +188,7 @@ internal fun TargetDialog(projects: List<DcimNames.Project>, project: String, re
                     style = MaterialTheme.typography.bodyMedium)
                 if (showSeq) {
                     Spacer(Modifier.height(8.dp))
-                    TextBox(next, { v -> next = v.filter { it.isDigit() }.take(6) }, "Próximo número del consecutivo", 6, singleLine = true)
+                    TextBox(next, { v -> next = v.filter { it.isDigit() }.take(6) }, "Próximo número", 6, singleLine = true)
                     Text("El consecutivo es de cada proyecto y sale en la marca.", style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -226,8 +226,7 @@ internal fun CameraError(err: String, free: Boolean, granted: Boolean, onPhone: 
         Text("La cámara de BuildLog no está funcionando", style = MaterialTheme.typography.titleMedium)
         Text(err, style = MaterialTheme.typography.bodyMedium)
         if (!free) {
-            Text("Puedes tomar esta foto con la cámara del teléfono (sin marca en vivo; la marca sale igual en el PDF). " +
-                "Para usarla siempre: Configuración › Cámara y marca.", style = MaterialTheme.typography.bodySmall)
+            Text("La cámara del teléfono no muestra la marca en vivo, pero sale igual en el PDF. Para usarla siempre: Configuración › Cámara y marca.", style = MaterialTheme.typography.bodySmall)
             Button(onClick = onPhone, Modifier.fillMaxWidth()) { Text("Usar la cámara del teléfono") }
         }
         OutlinedButton(onClick = onRetry, Modifier.fillMaxWidth()) { Text(if (granted) "Reintentar" else "Dar el permiso de cámara") }

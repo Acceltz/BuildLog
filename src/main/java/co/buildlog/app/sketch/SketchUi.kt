@@ -213,7 +213,7 @@ fun sketchTour() = Tour("esquema", "Esquemas en DXF", "Calzadas, andenes y ejes 
 @Composable
 fun NumField(label: String, v: String, onChange: (String) -> Unit, error: String? = null, modifier: Modifier = Modifier.fillMaxWidth()) {
     Column(modifier) {
-        TextBox(v, { s -> onChange(s.filter { it.isDigit() || it == ',' || it == '.' || it == '-' }) }, label, Limits.NUMBER,
+        TextBox(v, { s -> onChange(s.filter { it.isDigit() || it == ',' || it == '.' || it == '-' }) }, label, Limits.NUMBER, labelLines = 3,
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal))
         if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
@@ -463,7 +463,7 @@ object SketchHelp {
             "cube" to "Ver en 3D (planos recibidos: LandXML, DWG o DXF): el cubo de la derecha en «solo ver», o en ⋮. Un dedo gira, dos mueven y " +
                 "acercan, un toque dice la cota y dos toques acercan a ese punto. «Altura» exagera el relieve; en «Capas», «Terreno transparente» " +
                 "deja ver las tuberías.",
-            "layouts" to "Hojas (planos DWG o DXF que las traen): el botón de las dos hojas en «solo ver», o en ⋮. Se ve cada hoja como sale impresa, " +
+            "layouts" to "Hojas de presentación (planos DWG o DXF que las traen): las pestañas de abajo, como en AutoCAD: «Modelo» y una por hoja. Se ve cada hoja como sale impresa, " +
                 "con su rótulo, sus notas y sus tablas. Dos dedos acercan y dos toques acercan a ese punto.",
             "target" to "Sobre el mapa: el dibujo queda con coordenadas reales (MAGNA-SIRGAS) y el DXF se monta directo en Civil 3D. " +
                 "«Nuevo plano» pregunta si va sobre el mapa; «Estilo visual › Fondo: mapa» se lo pone a uno que no lo tenía.",

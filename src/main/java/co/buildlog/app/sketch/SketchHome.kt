@@ -281,8 +281,7 @@ private fun FilesSection(vm: MainVm, list: List<Sketch>?, start: String?, onOpen
             }
             item { Head("Carpetas del teléfono (${folders.size})") }
             if (folders.isEmpty()) item {
-                Text("Agrega la carpeta donde guardas los planos (por ejemplo Descargas o la de WhatsApp): aquí verás sus DWG, DXF y LandXML " +
-                    "sin buscarlos cada vez. BuildLog solo puede leerla.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
+                Text("Agrega la carpeta donde guardas los planos (Descargas, WhatsApp) y los verás aquí. BuildLog solo puede leerla.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(folders, key = { "f$it" }) { f ->
@@ -355,8 +354,7 @@ internal fun BlocksSection(onInsert: ((BlockLib.Item) -> Unit)? = null, onMsg: (
         item { MyBlocks(onInsert, onMsg) }
         item {
             Text("Bloques de la app", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), style = MaterialTheme.typography.titleMedium)
-            Text("En el DXF cada uno sale como bloque de AutoCAD con atributos (doble clic en AutoCAD para cambiarlos). Toca uno para " +
-                "cambiar sus medidas de fábrica.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+            Text("En el DXF salen como bloques con atributos. Toca uno para cambiar sus medidas.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
         }
         items(Blocks.KINDS, key = { it.key }) { k ->
             val e = remember(k, tick) { sample(ctx, k) }

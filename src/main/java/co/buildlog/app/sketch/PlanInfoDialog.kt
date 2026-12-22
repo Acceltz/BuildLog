@@ -63,7 +63,7 @@ fun PlanInfoDialog(s: Sketch, author: String, company: String, obras: List<Strin
                 if (company.isNotBlank()) Text("Vacío: «$company» (Configuración › Empresa).", style = small, color = soft)
                 TextBox(supervisor, { supervisor = it }, "Interventoría", PLAN_FIELD)
                 TextBox(code, { code = it }, "Sigla del proyecto", ProjectInfo.CODE, placeholder = "AC9")
-                TextBox(location, { location = it }, "Localización (dirección o municipio)", PLAN_FIELD)
+                TextBox(location, { location = it }, "Localización", PLAN_FIELD)
                 Text("Las abscisas salen solas de los ejes.", style = small, color = soft)
                 Text("Para qué es", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

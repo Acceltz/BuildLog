@@ -115,8 +115,8 @@ fun PlanLayersPanel(ed: Ed, d: DxfDrawing?, withTitle: Boolean = false) {
                 }
             }
         }
-        Text("Candado: la capa se ve, pero no se escoge ni se le pegan los imanes. Congelar: no se dibuja (el plano va más rápido en teléfonos de 2 GB).",
-            Modifier.padding(top = 6.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Candado: se ve, pero no se escoge. Congelar: no se dibuja (más rápido).",
+            Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -288,7 +288,7 @@ fun PhotosScreen(vm: MainVm, reportId: Long = 0L) {
                     }
                     if (targetReport != null) Text(count(inTarget.size) + " en el informe", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
-                if (targetReport != null) Text("Toca una foto para ponerla o quitarla del informe; deja el dedo para verla en grande.",
+                if (targetReport != null) Text("Toca: poner o quitar. Deja el dedo: ver en grande.",
                     Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (photos != null && all.isEmpty()) Text("Aún no hay fotos en DCIM/BuildLog. Tómalas con el botón Foto de abajo o desde un informe.",

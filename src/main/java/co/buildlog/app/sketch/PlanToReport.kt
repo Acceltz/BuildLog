@@ -88,7 +88,7 @@ object PlanShot {
         painter.cv = cv
         pl.lines?.draw(v, pl.fit, w.toFloat(), h.toFloat(), pl.visible, painter)
         val tw = pl.texts ?: return
-        val tx = PlanTexter().apply { start() }
+        val tx = PlanTexter().apply { start(6000, 12_000) }
         val ppm = v.ppm
         for (i in tw.x.indices) {
             val t = tw.t[i]

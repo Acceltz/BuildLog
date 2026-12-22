@@ -886,7 +886,9 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
             if (top && !old) count(t)
             return
         }
+        val before = bag.layer.n
         val shown = drawEnt(t, bag, top)
+        if (sheet != null) clipper(t, sheet, before)
         if (!old) { if (!shown) skip(t) else if (top) count(t) }
         if (top && t != "POLYLINE") flush()
     }
@@ -972,7 +974,7 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
 
     // ---------- hojas (0.27.0) ----------
     /** El papel de una presentación: lo dibujado, sus ventanas y los bordes que las recortan (por su manejador). */
-    private class Paper(val bag: Bag) { val views = ArrayList<RawView>(); val edges = HashMap<String, Int>(); var name = ""; var order = Int.MAX_VALUE }
+    private class Paper(val bag: Bag) { val views = ArrayList<RawView>(); val edges = HashMap<String, Int>(); var name = ""; var order = Int.MAX_VALUE; var first = true }
     private class RawView(val v: HojaVista, val clip: String)
     private val papers = LinkedHashMap<String, Paper>()
     private val layerByHandle = HashMap<String, Int>()
@@ -990,18 +992,29 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         val d = damaged; val before = sh.bag.layer.n
         drawEnt(t, sh.bag, false)
         damaged = d
+        clipper(t, sh, before)
+    }
+
+    /** Lo que se acaba de dibujar en el papel [sh] (desde [before]) puede ser el borde de una ventana: se anota por su manejador. */
+    private fun clipper(t: String, sh: Paper, before: Int) {
         val h = str(5).trim()
         if (sh.bag.layer.n == before + 1 && h.isNotEmpty() && t in CLIPPERS && sh.edges.size < MAX_HANDLES) sh.edges[h.uppercase()] = before
     }
 
-    /** Una ventana (VIEWPORT). La que tiene 69 = 1 es la del papel mismo. */
+    /**
+     * Una ventana (VIEWPORT). La que tiene 69 = 1 es la del papel mismo. En las hojas que no estaban abiertas al guardar, el número (69) y el
+     * estado (68) pueden venir en 0: ahí la del papel es la primera, con la vista igual al papel, y si está apagada lo dicen las marcas (90).
+     */
     private fun viewport(sh: Paper) {
+        val first = sh.first; sh.first = false
         if (int(69, 0) == 1 || !has(12) || !has(45)) return
+        val w = num(40); val h = num(41)
+        if (first && int(69, 0) <= 0 && abs(h - num(45)) < 1e-6 * h && abs(num(10) - num(12)) < 1e-6 * maxOf(1.0, w) && abs(num(20) - num(22)) < 1e-6 * maxOf(1.0, h)) return
         val frozen = IArr()
         for (i in 0 until n) if (codes[i] == 331 || codes[i] == 341) layerByHandle[strs[i]?.trim()?.uppercase() ?: ""]?.let { frozen.add(it) }
         val dx = num(16, 0.0); val dy = num(26, 0.0); val dz = num(36, 1.0)
         val flags = int(90, 0)
-        val on = flags and 0x20000 == 0 && int(68, 1) != 0 && flags and 1 == 0 && dz > 0 && abs(dx) < 1e-9 * dz && abs(dy) < 1e-9 * dz
+        val on = flags and 0x20000 == 0 && (has(90) || int(68, 1) != 0) && flags and 1 == 0 && dz > 0 && abs(dx) < 1e-9 * dz && abs(dy) < 1e-9 * dz
         val v = view(num(10), num(20), num(40), num(41), num(12), num(22), num(45), num(17, 0.0), num(27, 0.0), Math.toRadians(num(51, 0.0)), null,
             frozen.a.copyOf(frozen.n), on) ?: return
         if (sh.views.size < 1000) sh.views += RawView(v, if (flags and 0x10000 != 0) str(340).trim().uppercase() else "")
@@ -1052,13 +1065,13 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
     private fun ole(bag: Bag): Boolean {
         if (!oleData) return photoTo(bag, "OLE2FRAME") > 0
         if (photoBad || photoLen < 200) return false
-        val b = photo.copyOf(photoLen)
+        val b = photo
         // Sus esquinas van en sus datos; si no cuadran, las del DXF (arriba a la izquierda y abajo a la derecha).
         val c = OlePic.corners(b)?.takeIf { it[0] != it[2] || it[1] != it[3] }
             ?: doubleArrayOf(num(10), num(20), num(11), num(20), num(11), num(21), num(10), num(21))
         var key = photoLen.toLong()
-        for (k in 128 until b.size step maxOf(1, b.size / 4000)) key = key * 1_000_003 + b[k]
-        return picture(bag, c, key, entLayer()) { px -> OlePic.read(b, px) }
+        for (k in 128 until photoLen step maxOf(1, photoLen / 4000)) key = key * 1_000_003 + b[k]
+        return picture(bag, c, key, entLayer()) { px -> OlePic.read(b.copyOf(photoLen), px) }
     }
 
     /** IMAGE (una imagen de afuera, que no viene en el archivo): con foto, la foto; si no, su marco. */

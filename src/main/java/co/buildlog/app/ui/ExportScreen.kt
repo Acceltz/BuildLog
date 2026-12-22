@@ -294,7 +294,7 @@ fun ExportScreen(vm: MainVm, id: Long) {
                 Text(when {
                     real?.pages?.isNotEmpty() == true -> "Estas son las primeras páginas del PDF."
                     upToDate && !wantReal -> "Toca «Ver páginas» para ver las del PDF."
-                    else -> "Así se reparten las páginas, más o menos. Al generar, las ves de verdad."
+                    else -> "Reparto aproximado; al generar se ven las reales."
                 },
                     Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (lowRam && upToDate && !wantReal) TextButton(onClick = { wantReal = true }) { Text("Ver páginas") }
@@ -582,9 +582,9 @@ internal fun PdfMoreOptions(vm: MainVm, inMain: Boolean) {
         Sw("Coordenadas GPS", s.photoGps) { vm.updateSettings(s.copy(photoGps = it)) }
         // Leen directo las opciones: después de «Restablecer» muestran el valor de fábrica, no el que tenían.
         OutlinedTextField(s.photoLabel, { vm.updateSettings(vm.settings.copy(photoLabel = Limits.cut(it, Limits.LABEL))) },
-            label = { Text("Etiqueta de las fotos (Foto, Registro, Imagen…)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            label = { Text("Etiqueta de las fotos") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(s.stationLabel, { vm.updateSettings(vm.settings.copy(stationLabel = Limits.cut(it, Limits.LABEL))) },
-            label = { Text("Nombre de la ubicación (Abscisa, PR, Ubicación…)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            label = { Text("Nombre de la ubicación") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Text("Marca sobre la foto", style = MaterialTheme.typography.titleSmall)
         MarkOptions(vm)
         Text("Seguimiento y hallazgos", style = MaterialTheme.typography.titleSmall)

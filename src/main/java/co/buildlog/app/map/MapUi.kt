@@ -26,15 +26,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardOptions
 import co.buildlog.app.ItemE
-import co.buildlog.app.Limits
 import co.buildlog.app.photos.DcimThumb
 import co.buildlog.app.ui.CoverThumb
-import co.buildlog.app.ui.TextBox
+import co.buildlog.app.ui.SearchLine
 
 /** Las piezas de la pantalla del Mapa (0.23): la barra de buscar, los chips, la tarjeta de la foto escogida, las capas y los filtros. */
 
@@ -51,9 +48,7 @@ fun MapSearchBar(query: String, onQuery: (String) -> Unit, onSearch: () -> Unit,
             if (back != null) IconButton(onClick = back, Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") }
             IconButton(onClick = onSearch, Modifier.size(48.dp), enabled = !busy) { Icon(Icons.Default.Search, "Buscar") }
             // La tecla «Buscar» del teclado hace lo mismo que la lupa (search() no corre dos veces a la vez).
-            TextBox(query, onQuery, "Buscar abscisa, dirección o foto", Limits.SEARCH, Modifier.weight(1f),
-                keyboard = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (!busy) onSearch() }))
+            SearchLine(query, onQuery, "Buscar en el mapa", Modifier.weight(1f)) { if (!busy) onSearch() }
             menu()
         }
     }

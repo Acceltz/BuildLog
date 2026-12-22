@@ -483,8 +483,8 @@ fun MapScreen(vm: MainVm, reportId: Long = 0L) {
                 when {
                     pins.isNotEmpty() && !(fromReport && onlyReport) -> "No hay fotos con estos filtros. Toca «Todos» para verlas todas."
                     fromReport && onlyReport -> "Las fotos de este informe no tienen GPS."
-                    else -> "Aún no hay fotos con GPS. Las de la cámara de BuildLog guardan dónde se tomaron si la ubicación está activa (Configuración › Cámara y marca)."
-                } + (if (meLl != null) " El punto azul es donde estás." else ""),
+                    else -> "Sin fotos con GPS. Activa la ubicación en Configuración › Cámara y marca."
+                },
                 Modifier.align(Alignment.Center).padding(24.dp).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)).padding(12.dp),
                 style = MaterialTheme.typography.bodyMedium)
             if (shots == null || taking || searching) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.BottomCenter))
@@ -519,11 +519,11 @@ fun MapScreen(vm: MainVm, reportId: Long = 0L) {
                     }
                     val why = when {
                         // Sin internet, con zonas descargadas: se ve su mapa.
-                        !online && bg == Background.ZONES -> "Sin internet: se ve el mapa de las zonas descargadas (fuera de ellas, solo los puntos)."
+                        !online && bg == Background.ZONES -> "Sin internet: mapa de las zonas descargadas."
                         problem != null && !online && bg == Background.PLAIN && problem != NO_NET -> problem + " Se ven los puntos sobre un fondo liso."
                         problem != null -> problem
-                        tilesBad -> "No se pudieron descargar las partes del mapa de fondo (revisa el internet). Los puntos se ven igual."
-                        online && offlineOnly && bg == Background.PLAIN -> "Fondo sin internet: aquí no hay una zona descargada, se ven solo los puntos. Cámbialo en Capas."
+                        tilesBad -> "El mapa de fondo no se descargó: revisa el internet."
+                        online && offlineOnly && bg == Background.PLAIN -> "Aquí no hay una zona descargada. Cambia el fondo en Capas."
                         else -> null
                     }
                     if (why != null) Surface(Modifier.padding(end = 56.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
@@ -589,7 +589,7 @@ fun MapScreen(vm: MainVm, reportId: Long = 0L) {
     }
 }
 
-private const val NO_NET = "Sin internet: se ven los puntos, sin el mapa de fondo. Para verlo sin internet, descarga la zona en ⋮ › Mapas sin internet."
+private const val NO_NET = "Sin internet: solo se ven los puntos. Descarga la zona en ⋮ › Mapas sin internet."
 
 /** Ícono de «Mi ubicación» (mira con punto), dibujado: la app no trae la librería grande de íconos. Lo usan el Mapa y el Esquema. */
 @Composable

@@ -589,7 +589,7 @@ private fun NewLayerDialog(ed: Ed, onClose: () -> Unit) {
     AlertDialog(onDismissRequest = onClose, title = { Text("Nueva capa") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextBox(name, { name = it }, "Nombre (por ejemplo REDES o OBSERVACIONES)", Limits.LABEL)
+                TextBox(name, { name = it }, "Nombre de la capa", Limits.LABEL)
                 if (taken) Text("Ya hay una capa con ese nombre", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Color", Modifier.weight(1f))

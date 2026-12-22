@@ -90,8 +90,12 @@ class PlanState {
     var missingSheet by mutableStateOf(false)
     /** Los planos que se le pegaron a sus referencias externas (0.24.0): se ven y se quitan en «Capas del plano». */
     var pasted by mutableStateOf<List<Pasted>>(emptyList())
-    /** Las hojas del plano, a pantalla completa (0.27.0). */
-    var hojas by mutableStateOf(false)
+    /** La hoja abierta a pantalla completa (0.27.0); nulo: se ve el modelo. */
+    var hoja by mutableStateOf<Int?>(null)
+    /** El dibujo (entero, sin recorte) del que salieron [lines]. */
+    var linesOf by mutableStateOf<DxfDrawing?>(null)
+    /** Las hojas que se pueden abrir: con las líneas de este dibujo ya listas, para no armarlas dos veces a la vez. */
+    val hojas get() = drawing?.takeIf { lines != null && it === linesOf }?.sheets.orEmpty()
     var system by mutableStateOf(false)
     /** Dos puntos: la semejanza salió con otra escala; se pregunta qué hacer. */
     var scaleAsk by mutableStateOf<Pair<Fit, Double>?>(null)
@@ -133,6 +137,8 @@ fun rememberPlan(ed: Ed): PlanState {
                 "seguridad: los planos no van en ella). Lo dibujado está completo; para ver el plano, ábrelo otra vez en «Plano › Cambiar el plano»."
             return@LaunchedEffect
         }
+        // Otro archivo: el de antes no se queda en pantalla con la ubicación de este (0.27.1).
+        if (st.drawingId?.substringBefore('#') != file) { st.drawing = null; st.drawingId = null; st.pasted = emptyList() }
         st.busy = "Leyendo el plano…"; st.cancel = false
         val len = f.length().coerceAtLeast(1L)
         val r = try {
@@ -156,6 +162,7 @@ fun rememberPlan(ed: Ed): PlanState {
     val clip = if (st.editingClip) null else base?.clip
     // Las líneas no dependen de dónde esté el plano: moverlo o girarlo es inmediato (antes se reescribía el GeoJSON entero).
     LaunchedEffect(d, clip, file) {
+        st.linesOf = null
         if (d == null || file == null) { st.lines = null; st.texts = null; st.shown = null; return@LaunchedEffect }
         val shown = if (clip == null) d else withContext(Dispatchers.Default) { PlanCut.cut(d, PlanCut.outline(clip)) }
         st.shown = shown
@@ -163,6 +170,7 @@ fun rememberPlan(ed: Ed): PlanState {
             // Sin memoria para las versiones de lejos: sin líneas (con aviso), pero la app sigue.
             try { PlanLines.of(shown) { !isActive } } catch (e: OutOfMemoryError) { st.error = "El plano es muy grande para la memoria de este teléfono: no se ven sus líneas."; null }
         }
+        st.linesOf = d
     }
     val shown = st.shown
     LaunchedEffect(shown, fit) {
@@ -481,8 +489,8 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
         }
         ed.attachPlan(PlanBase(id0, name, How.MANUAL, 0, Fit(c0, here, u, 0.0), box), ed.sk.epsg)
     }
-    if (d.sheets.isNotEmpty()) lines += (if (d.sheets.size == 1) "Trae una hoja (como sale impreso): mírala con el botón «Hojas»."
-        else "Trae ${d.sheets.size} hojas (como sale impreso): míralas con el botón «Hojas».")
+    if (d.sheets.isNotEmpty()) lines += (if (d.sheets.size == 1) "Trae una hoja de presentación (como sale impreso): ábrela en las pestañas de abajo."
+        else "Trae ${d.sheets.size} hojas de presentación (como sale impreso): ábrelas en las pestañas de abajo.")
     d.info.limit?.let { lines += it }
     for (p in pasted.take(5)) lines += "Se le pegó «${p.key}», el plano del esquema «${p.from ?: p.key}», porque se llama igual. " +
         "Si no es el que va, quítalo en «Capas del plano»."
@@ -632,10 +640,7 @@ fun PlanSheet(ed: Ed, st: PlanState, onReplace: () -> Unit) {
                 Text("Opacidad", Modifier.width(88.dp))
                 Slider(b.alpha, { ed.planLook(b.copy(alpha = it)) }, Modifier.weight(1f), valueRange = 0.15f..1f)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (shown != null) OutlinedButton(onClick = { st.layers = true }, Modifier.heightIn(min = 48.dp)) { Text("Capas del plano") }
-                if (d != null && d.sheets.isNotEmpty()) OutlinedButton(onClick = { st.sheet = false; st.hojas = true }, Modifier.heightIn(min = 48.dp)) { Text("Hojas") }
-            }
+            if (shown != null) OutlinedButton(onClick = { st.layers = true }, Modifier.heightIn(min = 48.dp)) { Text("Capas del plano") }
             TextButton(onClick = { st.sheet = false; onReplace() }) { Text("Cambiar el plano (abrir otro DWG, DXF o LandXML)") }
             Spacer(Modifier.height(8.dp))
         }

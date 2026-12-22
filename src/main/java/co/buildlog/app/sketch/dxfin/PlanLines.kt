@@ -52,6 +52,12 @@ interface PlanSink {
      * a la derecha y abajo a la izquierda (x, y…).
      */
     fun pic(p: PicData, c: FloatArray) {}
+
+    /** Desde aquí solo se pinta dentro del polígono [xy] (x, y… en la pantalla); nulo: se quita el último (0.27.1). */
+    fun clip(xy: FloatArray?) {}
+
+    /** Los rellenos tapan lo de abajo (una hoja): van en el orden del archivo (0.27.1). */
+    val solid: Boolean get() = false
 }
 
 /**
@@ -62,7 +68,7 @@ interface PlanSink {
  * curva de mil vértices son unos pocos) y de cada una solo se dibuja lo que cae en la pantalla. Todo se cuenta desde el centro del
  * plano ([cx], [cy]): con coordenadas de millones los Float no alcanzan.
  */
-class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, val cy: Double, private val levels: Array<Level>,
+class PlanLines private constructor(internal val d: DxfDrawing, val cx: Double, val cy: Double, private val levels: Array<Level>,
                                     private val fx: Fills?) {
 
     /**
@@ -125,6 +131,9 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
     var lastSegments = 0; private set
     var lastVertices = 0; private set
 
+    /** Las imágenes pegadas, en el orden del archivo. */
+    private val pics = d.pics.sortedBy { it.order }
+
     // Uno por hilo (0.23): la imagen de la medida y la vista de la tarjeta se dibujan fuera del hilo de la pantalla mientras el
     // plano se dibuja en él; con uno solo se mezclaban líneas de los dos.
     private val bufs = ThreadLocal.withInitial { FloatArray(BUF) }
@@ -176,7 +185,6 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
         while (k + 1 < levels.size && count(levels[k], visible, u0, v0, u1, v1) > MAX_VERTICES) k++
         lastLevel = k
         fills(k, m, visible, u0, v0, u1, v1, sink)
-        for (g in d.pics) pic(g, m, visible, u0, v0, u1, v1, sink)
         // Un solo [Out] para el cuadro: el tope de trazos de los tipos de línea es uno, también para lo que va encima de las tapas.
         val o = Out(sink, dashK)
         val vs = segments(levels[k], o, m, visible, u0, v0, u1, v1, ppu)
@@ -279,7 +287,9 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
     /** La polilínea [i] con su ancho (0.27.0), si de aquí se nota y es continua; si no, como una línea ([poly]). */
     private fun line(o: Out, m: Homog, fxy: FloatArray?, s: Int, e: Int, i: Int, style: Int, ppu: Double, u0: Double, v0: Double, u1: Double, v1: Double) {
         val px = d.lines.wide(i) * ppu
-        if (px < MIN_WIDE_PX || o.wides <= 0) { poly(o, m, fxy, s, e, style, ppu, u0, v0, u1, v1); return }
+        // Una demarcación segmentada se ve segmentada: con sus trazos, aunque finos.
+        val dashed = d.linetype(style)?.let { it.length * o.dashK * ppu >= MIN_PATTERN_PX } == true
+        if (px < MIN_WIDE_PX || o.wides <= 0 || dashed) { poly(o, m, fxy, s, e, style, ppu, u0, v0, u1, v1); return }
         val dxy = d.lines.xy
         var b = wideBufs.get()!!
         if (b.size < 2 * (e - s)) { b = FloatArray(2 * (e - s)); wideBufs.set(b) }
@@ -297,11 +307,17 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
         o.total += e - s - 1
     }
 
+    private fun picShown(g: PlanPic, visible: BooleanArray, u0: Double, v0: Double, u1: Double, v1: Double): Boolean {
+        if (g.layer in visible.indices && !visible[g.layer]) return false
+        val x = g.ox - cx; val y = g.oy - cy
+        return x + max(0.0, g.ux) + max(0.0, g.vx) >= u0 && x + min(0.0, g.ux) + min(0.0, g.vx) <= u1 &&
+            y + max(0.0, g.uy) + max(0.0, g.vy) >= v0 && y + min(0.0, g.uy) + min(0.0, g.vy) <= v1
+    }
+
     /** Una imagen pegada, si se ve (0.27.0). */
     private fun pic(g: PlanPic, m: Homog, visible: BooleanArray, u0: Double, v0: Double, u1: Double, v1: Double, sink: PlanSink) {
-        if (g.layer in visible.indices && !visible[g.layer]) return
+        if (!picShown(g, visible, u0, v0, u1, v1)) return
         val x = doubleArrayOf(g.ox + g.vx, g.ox + g.vx + g.ux, g.ox + g.ux, g.ox); val y = doubleArrayOf(g.oy + g.vy, g.oy + g.vy + g.uy, g.oy + g.uy, g.oy)
-        if (x.max() - cx < u0 || x.min() - cx > u1 || y.max() - cy < v0 || y.min() - cy > v1) return
         val c = FloatArray(8)
         for (k in 0 until 4) {
             val u = x[k] - cx; val w = y[k] - cy
@@ -404,48 +420,59 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
     }
 
     /**
-     * Los rellenos que se ven (sin las tapas de fondo), con las coordenadas de la versión [k]: los que tienen islas, en su orden; los
-     * de un solo anillo, de a un color por vez en una sola llamada (revisión final: antes era una por relleno y por cuadro). A lo
-     * sumo [MAX_FILLS] por cuadro.
+     * Los rellenos que se ven (sin las tapas de fondo) y las imágenes pegadas, con las coordenadas de la versión [k]. Si el relleno tapa
+     * ([PlanSink.solid]: una hoja) o se ve una imagen, en el orden del archivo (0.27.1: el fondo de un logo tapaba sus letras, y una foto, las
+     * flechas de encima). Si no, primero los que tienen islas y luego los de un solo anillo, de a un color por vez en una sola llamada (revisión
+     * final: antes era una por relleno y por cuadro). A lo sumo [MAX_FILLS] por cuadro.
      */
     private fun fills(k: Int, m: Homog, visible: BooleanArray, u0: Double, v0: Double, u1: Double, v1: Double, sink: PlanSink) {
-        val f = fx ?: return
-        val map = qMap(f, k)
-        var left = MAX_FILLS
-        for (g in 0 until f.n) {
-            if (f.wipe[g] || f.end[g] - f.head[g] == 1 || !groupShown(f, g, visible, u0, v0, u1, v1)) continue
-            if (--left < 0) return
-            fillGroup(f, g, k, m, sink, map)
-        }
-        val lv = levels[k]; val ls = d.lines
-        val dxy = ls.xy; val fxy = lv.xy
-        val fb = fillBufs.get()!!
-        var n = 0; var rings = 0; var rgb = Int.MIN_VALUE
-        fun flush() { if (rings > 0) { fb.ring[rings] = n / 2; sink.fills(rgb, fb.xy, fb.ring, rings) }; n = 0; rings = 0 }
-        for (g in f.batch) {
-            if (!groupShown(f, g, visible, u0, v0, u1, v1)) continue
-            val q = map[f.first[g]]
-            if (q < 0) continue
-            val s = lv.from(q, ls); val e = lv.to(q, ls)
-            if (e - s < 3) continue
-            if (--left < 0) break
-            val c = ls.rgb[f.head[g]]
-            if (c != rgb || n + 2 * (e - s) > BATCH) { flush(); rgb = c }
-            if (n + 2 * (e - s) > fb.xy.size) fb.xy = fb.xy.copyOf(maxOf(fb.xy.size * 2, n + 2 * (e - s)))
-            if (rings + 2 > fb.ring.size) fb.ring = fb.ring.copyOf(fb.ring.size * 2)
-            val n0 = n
-            var behind = false
-            for (j in s until e) {
-                val u: Double; val w: Double
-                if (fxy == null) { u = dxy[2 * j] - cx; w = dxy[2 * j + 1] - cy } else { u = fxy[2 * j].toDouble(); w = fxy[2 * j + 1].toDouble() }
-                val den = m.g * u + m.h * w + m.i
-                if (den <= 1e-6) { behind = true; break } // detrás de la cámara: ese relleno no se pinta
-                fb.xy[n++] = ((m.a * u + m.b * w + m.c) / den).toFloat(); fb.xy[n++] = ((m.d * u + m.e * w + m.f) / den).toFloat()
+        var np = 0
+        fun picsTo(order: Int) { while (np < pics.size && pics[np].order <= order) pic(pics[np++], m, visible, u0, v0, u1, v1, sink) }
+        val f = fx
+        if (f != null) {
+            val map = qMap(f, k)
+            var left = MAX_FILLS
+            val lv = levels[k]; val ls = d.lines
+            val dxy = ls.xy; val fxy = lv.xy
+            val fb = fillBufs.get()!!
+            var n = 0; var rings = 0; var rgb = Int.MIN_VALUE
+            fun flush() { if (rings > 0) { fb.ring[rings] = n / 2; sink.fills(rgb, fb.xy, fb.ring, rings) }; n = 0; rings = 0 }
+            // Uno de un solo anillo: se junta con los que van de su color.
+            fun one(g: Int) {
+                val q = map[f.first[g]]
+                if (q < 0) return
+                val s = lv.from(q, ls); val e = lv.to(q, ls)
+                if (e - s < 3) return
+                val c = ls.rgb[f.head[g]]
+                if (c != rgb || n + 2 * (e - s) > BATCH) { flush(); rgb = c }
+                if (n + 2 * (e - s) > fb.xy.size) fb.xy = fb.xy.copyOf(maxOf(fb.xy.size * 2, n + 2 * (e - s)))
+                if (rings + 2 > fb.ring.size) fb.ring = fb.ring.copyOf(fb.ring.size * 2)
+                val n0 = n
+                for (j in s until e) {
+                    val u: Double; val w: Double
+                    if (fxy == null) { u = dxy[2 * j] - cx; w = dxy[2 * j + 1] - cy } else { u = fxy[2 * j].toDouble(); w = fxy[2 * j + 1].toDouble() }
+                    val den = m.g * u + m.h * w + m.i
+                    if (den <= 1e-6) { n = n0; return } // detrás de la cámara: ese relleno no se pinta
+                    fb.xy[n++] = ((m.a * u + m.b * w + m.c) / den).toFloat(); fb.xy[n++] = ((m.d * u + m.e * w + m.f) / den).toFloat()
+                }
+                fb.ring[rings++] = n0 / 2
             }
-            if (behind) { n = n0; continue }
-            fb.ring[rings++] = n0 / 2
+            val inOrder = sink.solid || pics.any { picShown(it, visible, u0, v0, u1, v1) }
+            for (g in 0 until f.n) {
+                val single = f.end[g] - f.head[g] == 1
+                if (f.wipe[g] || single && !inOrder || !groupShown(f, g, visible, u0, v0, u1, v1)) continue
+                if (--left < 0) break
+                if (np < pics.size && pics[np].order <= f.head[g]) { flush(); picsTo(f.head[g]) }
+                if (single) one(g) else { flush(); fillGroup(f, g, k, m, sink, map) }
+            }
+            if (!inOrder) for (g in f.batch) {
+                if (!groupShown(f, g, visible, u0, v0, u1, v1)) continue
+                if (--left < 0) break
+                one(g)
+            }
+            flush()
         }
-        flush()
+        picsTo(Int.MAX_VALUE)
     }
 
     /**
@@ -476,7 +503,8 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
     private class FillBuf { var xy = FloatArray(4096); var ring = IntArray(64) }
     private val fillBufs = ThreadLocal.withInitial { FillBuf() }
 
-    private fun fillGroup(f: Fills, g: Int, k: Int, m: Homog, sink: PlanSink, map: IntArray) {
+    /** Pinta el grupo [g]. Con [ring], devuelve su borde en la pantalla (nulo: no se pintó). */
+    private fun fillGroup(f: Fills, g: Int, k: Int, m: Homog, sink: PlanSink, map: IntArray, ring: Boolean = false): FloatArray? {
         val lv = levels[k]; val ls = d.lines
         val fb = fillBufs.get()!!
         var n = 0; var rings = 0
@@ -493,20 +521,21 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
                 val u: Double; val w: Double
                 if (fxy == null) { u = dxy[2 * j] - cx; w = dxy[2 * j + 1] - cy } else { u = fxy[2 * j].toDouble(); w = fxy[2 * j + 1].toDouble() }
                 val den = m.g * u + m.h * w + m.i
-                if (den <= 1e-6) return // detrás de la cámara: el relleno no se pinta
+                if (den <= 1e-6) return null // detrás de la cámara: el relleno no se pinta
                 fb.xy[n++] = ((m.a * u + m.b * w + m.c) / den).toFloat(); fb.xy[n++] = ((m.d * u + m.e * w + m.f) / den).toFloat()
             }
         }
-        if (rings == 0) return
+        if (rings == 0) return null
         fb.ring[rings] = n / 2
         sink.fill(ls.rgb[f.head[g]], f.wipe[g], fb.xy, fb.ring, rings)
+        return if (ring) fb.xy.copyOf(2 * fb.ring[1]) else null
     }
 
     /**
      * Cada tapa de fondo que se ve y, encima, lo que va después de ella en el archivo y la cruza: de la versión [k] (de lejos, la
      * simplificada), solo lo que cae en la pantalla, a [o] (el mismo del resto del cuadro) y sin pasar de [budget] vértices (revisión
      * final: antes era todo con su detalle completo, en cada tapa, y un plano con 54 tapas y miles de curvas largas no alcanzaba a
-     * dibujarse). Una tapa cuyo «encima» ya no cabe no se pinta: mejor sin tapa que tapando lo que va encima. Devuelve cuántos
+     * dibujarse). Lo que se repinta no se sale de la tapa (0.27.1: un relleno grande que la tocaba escondía las líneas de toda su zona). Una tapa cuyo «encima» ya no cabe no se pinta: mejor sin tapa que tapando lo que va encima. Devuelve cuántos
      * vértices dibujó.
      */
     private fun wipeouts(k: Int, o: Out, m: Homog, visible: BooleanArray, u0: Double, v0: Double, u1: Double, v1: Double, ppu: Double,
@@ -527,11 +556,12 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
                 if (q >= 0 && shown(lv, q, visible, u0, v0, u1, v1)) cost += lv.to(q, ls) - lv.from(q, ls)
             }
             if (cost > 0 && cost > left) continue
+            val edge = fillGroup(f, g, k, m, sink, map, ring = true) ?: continue
             left -= cost
-            fillGroup(f, g, k, m, sink, map)
+            sink.clip(edge)
             f.afterFills?.get(g)?.let { for (h in it) if (groupShown(f, h, visible, u0, v0, u1, v1)) fillGroup(f, h, k, m, sink, map) }
             // Las imágenes que van después de la tapa y la cruzan (0.27.0).
-            for (p in d.pics) if (p.order > f.head[g]) pic(p, m, visible, max(u0, f.box[4 * g].toDouble()), max(v0, f.box[4 * g + 1].toDouble()),
+            for (p in pics) if (p.order > f.head[g]) pic(p, m, visible, max(u0, f.box[4 * g].toDouble()), max(v0, f.box[4 * g + 1].toDouble()),
                 min(u1, f.box[4 * g + 2].toDouble()), min(v1, f.box[4 * g + 3].toDouble()), sink)
             for (a in a0 until a1) {
                 val q = map[base + a]
@@ -542,6 +572,7 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
                 line(o, m, lv.xy, lv.from(q, ls), lv.to(q, ls), i, st, ppu, u0, v0, u1, v1)
             }
             o.flush()
+            sink.clip(null)
         }
         return budget - left
     }
@@ -612,10 +643,13 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
             val rb = PlanPlace.robustBox(d)
             val cx = rb?.let { (it[0] + it[2]) / 2 } ?: 0.0
             val cy = rb?.let { (it[1] + it[3]) / 2 } ?: 0.0
-            // De a un color y grosor (y los patrones de sombreado aparte): los índices ordenados así (sin crear un objeto por línea).
+            // Primero las que tienen ancho, en el orden del archivo: de cerca son una franja maciza y taparían lo que va encima (0.27.1).
+            // shortcut: de lejos, cada cambio de color entre ellas es una llamada de dibujo (en 217 planos reales, 50 a lo sumo); si un plano trae
+            // miles alternadas y se traba, ordenarlas así solo cuando se ven anchas.
+            // Las demás, de a un color y grosor (y los patrones de sombreado aparte): los índices ordenados así (sin crear un objeto por línea).
             val keys = LongArray(ls.count) {
                 val st = ls.style(it)
-                (LineStyle.lw(st).toLong() shl 56) or ((ls.rgb[it].toLong() and 0xFFFFFFL) shl 32) or
+                if (ls.wide(it) > 0f) Long.MIN_VALUE or it.toLong() else (LineStyle.lw(st).toLong() shl 56) or ((ls.rgb[it].toLong() and 0xFFFFFFL) shl 32) or
                     (if (LineStyle.has(st, LineStyle.PATTERN)) 1L shl 31 else 0L) or it.toLong()
             }
             keys.sort()
@@ -710,10 +744,13 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
                 for (i in end.a[g] until ls.count) {
                     if (pBox[4 * i] > bx1 || pBox[4 * i + 2] < bx0 || pBox[4 * i + 1] > by1 || pBox[4 * i + 3] < by0) continue
                     val h = groupOf[i]
-                    if (h >= 0) { if (h != lastGroup && !wipe[h]) { fl.add(h); lastGroup = h } }
-                    else if (!LineStyle.has(st[i], LineStyle.NOLINE)) { afterAll.add(i); lines++ }
-                    if (lines + fl.size >= MAX_AFTER || total + lines + fl.size >= MAX_AFTER_ALL) break
+                    if (if (h >= 0) h == lastGroup || wipe[h] else LineStyle.has(st[i], LineStyle.NOLINE)) continue
+                    // Ya no cabe lo que va encima: esa tapa no se pinta (0.27.1: se pintaba y escondía lo que faltaba).
+                    if (lines + fl.size >= MAX_AFTER || total + lines + fl.size >= MAX_AFTER_ALL) { (skip ?: BooleanArray(n).also { skip = it })[g] = true; break }
+                    if (h >= 0) { fl.add(h); lastGroup = h } else { afterAll.add(i); lines++ }
                 }
+                // La que no se pinta no gasta el cupo de las demás.
+                if (skip?.get(g) == true) { afterAll.cut(afterStart[g]); continue }
                 total += lines + fl.size
                 if (fl.size > 0) afterFills[g] = fl.toArray()
                 // Textos de antes de la tapa con su punto adentro.
@@ -797,5 +834,7 @@ internal class IntArrayBuilder {
     private var a = IntArray(1024)
     var size = 0; private set
     fun add(v: Int) { if (size == a.size) a = a.copyOf(a.size * 2); a[size++] = v }
+    /** Quita lo último, hasta quedar en [n]. */
+    fun cut(n: Int) { size = n }
     fun toArray(): IntArray = a.copyOf(size)
 }

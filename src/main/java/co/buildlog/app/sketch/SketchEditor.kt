@@ -507,7 +507,6 @@ fun SketchEditor(vm: MainVm, id: String) {
     // el dibujo sobre el mapa (Estilo visual › Fondo: mapa) y el sistema de coordenadas (Configuración).
     val planMenu: @Composable ColumnScope.(() -> Unit) -> Unit = { close ->
         DropdownMenuItem(text = { Text("Datos del plano") }, onClick = { close(); ui.sheetOpen = true })
-        if (plan.drawing?.sheets?.isNotEmpty() == true) DropdownMenuItem(text = { Text("Hojas del plano") }, onClick = { close(); ed.cancel(); plan.hojas = true })
         if (plan.drawing != null) DropdownMenuItem(text = { Text("Ver en 3D") }, onClick = { close(); ed.cancel(); three = true })
         if (ed.sk.base != null) DropdownMenuItem(text = { Text("Ubicar el plano") }, onClick = { close(); plan.system = true })
         DropdownMenuItem(text = { Text("Exportar") }, onClick = { close(); ed.cancel(); ui.exportOpen = true })
@@ -541,7 +540,7 @@ fun SketchEditor(vm: MainVm, id: String) {
             onClose = { closeMeasure() }, onCopy = { copyMeasure() }, onReport = { sendMeasure() }, modifier = modifier)
     }
 
-    if (plan.hojas) plan.drawing?.let { d -> HojasDialog(ed, plan, d) { plan.hojas = false } }
+    if (plan.hoja != null) plan.drawing?.let { d -> HojasDialog(ed, plan, d) }
     if (three) plan.drawing?.let { d -> co.buildlog.app.sketch.three.View3Dialog(ed.sk, d, me.takeIf { co.buildlog.app.sketch.landxml.LandAxes.located(ed.sk) }) { three = false } }
 
     Scaffold(topBar = {
@@ -642,8 +641,10 @@ fun SketchEditor(vm: MainVm, id: String) {
                         }
                         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { bottomH = it.height }
                             .navigationBarsPadding().imePadding()) {
+                            // Buscando, abajo no va nada: tapaba los resultados con el teclado abierto.
+                            if (!measure.open && !searching && plan.hojas.isNotEmpty()) HojaTabs(plan.hojas, null) { plan.hoja = it }
                             if (measure.open) card(null, Modifier.padding(bottom = 6.dp))
-                            else ViewTray(onMeasure = { ui.measure(measure.tool) },
+                            else if (!searching) ViewTray(onMeasure = { ui.measure(measure.tool) },
                                 onLayers = {
                                     // Sin el archivo en el teléfono la hoja de capas saldría vacía: el panel del plano dice por qué y trae
                                     // «Cambiar el plano» (revisión final 0.23).
@@ -654,22 +655,23 @@ fun SketchEditor(vm: MainVm, id: String) {
                                 photos = if (ed.showMap) ui.sitePhotos else null, onPhotos = { ui.sitePhotos = !ui.sitePhotos },
                                 onShare = { ed.cancel(); ui.exportOpen = true })
                         }
-                        if (!measure.open) {
+                        if (!measure.open && !searching) {
                             // Abajo a la derecha: Mi ubicación, Pantalla completa y Buscar.
-                            Column(Modifier.align(Alignment.BottomEnd).padding(bottom = bottomDp + if (credit) 22.dp else 4.dp, end = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (plan.drawing?.sheets?.isNotEmpty() == true)
-                                    RoundAction("Hojas", { plan.hojas = true }) { SketchGlyph("layouts", Modifier.size(22.dp), LocalContentColor.current) }
+                            // Con el teléfono acostado, en fila: en columna tapaban ⋮ y el cubo.
+                            val low = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
+                            val at = Modifier.align(Alignment.BottomEnd).padding(bottom = bottomDp + if (credit) 22.dp else 4.dp, end = 8.dp)
+                            val buttons: @Composable () -> Unit = {
                                 if (plan.drawing != null) RoundAction("Ver en 3D", { three = true }) { SketchGlyph("cube", Modifier.size(22.dp), LocalContentColor.current) }
                                 if (ed.showMap) RoundAction("Mi ubicación", { goMe() }) { co.buildlog.app.map.MeIcon() }
                                 RoundAction("Pantalla completa", { fullScreen = true; searching = false
                                     vm.message = "Toca dos veces el plano para volver" }) { FullscreenGlyph() }
                                 RoundAction("Buscar en el plano", { searching = true }, on = searching) { SearchIcon() }
                             }
+                            if (low) Row(at, Arrangement.spacedBy(8.dp)) { buttons() } else Column(at, Arrangement.spacedBy(8.dp)) { buttons() }
                             // Abajo a la izquierda: E, N y la escala (X e Y en metros locales).
                             val xdpi = ctx.resources.displayMetrics.xdpi.toDouble()
                             FloatChip(PlanMode.coordsLine(ed.center(), ed.sk.geo, PlanMode.scale(ed.view.ppm, xdpi)),
-                                Modifier.align(Alignment.BottomStart).padding(bottom = bottomDp + if (credit) 22.dp else 4.dp, start = 8.dp, end = 72.dp))
+                                Modifier.align(Alignment.BottomStart).padding(bottom = bottomDp + if (credit) 22.dp else 4.dp, start = 8.dp, end = if (low) 232.dp else 72.dp))
                         }
                     }
                     // Crédito del fondo: siempre a la vista cuando se ve el mapa (lo piden OpenStreetMap y OpenFreeMap), también en
@@ -713,8 +715,9 @@ fun SketchEditor(vm: MainVm, id: String) {
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { tilesH = it.height }.imePadding()) {
                         if (measure.open) card(measureHead, Modifier.padding(bottom = 6.dp))
                         RibbonTiles(ui)
+                        if (!measure.open && plan.hojas.isNotEmpty()) HojaTabs(plan.hojas, null) { plan.hoja = it }
                     }
-                    val above = with(dens) { (if (ui.cat == null && !measure.open) 0 else tilesH).toDp() }
+                    val above = with(dens) { (if (ui.cat == null && !measure.open && plan.hojas.isEmpty()) 0 else tilesH).toDp() }
                     // Flotando a la derecha: el cubo de vista (girar e inclinar), «Mover» (un dedo mueve la vista) y «Mi ubicación».
                     Column(Modifier.align(Alignment.TopEnd).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1244,9 +1247,9 @@ private fun ExportSheet(s: Sketch, onSheet: () -> Unit, onClose: () -> Unit, onR
         Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Exportar", style = MaterialTheme.typography.titleLarge)
-            Text(if (s.geo) "El DXF va en ${s.crs.label()}, en metros, y lleva ese sistema de coordenadas asignado: al abrirlo, " +
+            Hint(if (s.geo) "El DXF va en ${s.crs.label()}, en metros, y lleva ese sistema de coordenadas asignado: al abrirlo, " +
                 "AutoCAD y Civil 3D ya saben dónde está. El LandXML trae los ejes como alineamientos y los puntos."
-                else "Sin mapa: el DXF va en metros, con coordenadas locales (sin ubicación real).", style = MaterialTheme.typography.bodyMedium)
+                else "Sin mapa: el DXF va en metros, con coordenadas locales (sin ubicación real).")
             Box(Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 340.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant).background(Color.White),
                 contentAlignment = Alignment.Center) {
                 val b = preview

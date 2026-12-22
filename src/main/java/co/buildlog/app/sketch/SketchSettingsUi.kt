@@ -185,7 +185,7 @@ fun SnapsSection() {
     fun up(f: (SketchPrefs.Opts) -> SketchPrefs.Opts) = SketchPrefs.update(ctx, f)
     Column(Modifier.fillMaxWidth()) {
         Text("Imanes a objetos", Modifier.padding(top = 16.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-        Text("A qué se pega el punto cuando el dedo pasa cerca (con «Imán a objetos» puesto). Una marca verde dice a cuál se pegó.",
+        Text("A qué se pega el punto con «Imán a objetos». La marca verde dice a cuál.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         for (s in Snap.entries) {
             val on = s.key in o.snaps
@@ -197,7 +197,6 @@ fun SnapsSection() {
         }
         Sw("También a las líneas del plano de fondo", o.planSnap) { v -> up { it.copy(planSnap = v) } }
         Sw("Cursor separado del dedo", o.aim) { v -> up { it.copy(aim = v) } }
-        Text("Al arrastrar, la mira va un poco arriba del dedo para que no la tape: se suelta para poner el punto. Un toque sin " +
-            "arrastrar lo pone donde se tocó.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Al arrastrar, la mira va arriba del dedo; suelta para poner el punto.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

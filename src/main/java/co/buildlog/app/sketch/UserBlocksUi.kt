@@ -187,7 +187,7 @@ fun BlockNameDialog(onOk: (String) -> Unit, onCancel: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 TextBox(n, { n = it }, "Nombre del bloque", Limits.LABEL)
-                Text("Lo escogido pasa a ser un solo bloque y queda en la biblioteca («Bloques › Biblioteca») para ponerlo en otros planos.",
+                Text("Queda como un solo bloque en «Bloques › Biblioteca», para usarlo en otros planos.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
