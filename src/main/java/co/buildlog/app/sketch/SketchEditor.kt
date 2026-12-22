@@ -656,7 +656,7 @@ fun SketchEditor(vm: MainVm, id: String) {
                             // Abajo a la derecha: Mi ubicación, Pantalla completa y Buscar.
                             Column(Modifier.align(Alignment.BottomEnd).padding(bottom = bottomDp + if (credit) 22.dp else 4.dp, end = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (plan.drawing != null) RoundAction("Ver en 3D", { three = true }) { co.buildlog.app.sketch.three.CubeGlyph() }
+                                if (plan.drawing != null) RoundAction("Ver en 3D", { three = true }) { SketchGlyph("cube", Modifier.size(22.dp), LocalContentColor.current) }
                                 if (ed.showMap) RoundAction("Mi ubicación", { goMe() }) { co.buildlog.app.map.MeIcon() }
                                 RoundAction("Pantalla completa", { fullScreen = true; searching = false
                                     vm.message = "Toca dos veces el plano para volver" }) { FullscreenGlyph() }

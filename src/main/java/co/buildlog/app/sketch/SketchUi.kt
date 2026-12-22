@@ -460,6 +460,9 @@ object SketchHelp {
             "undo" to "Deshacer y rehacer, arriba. Todo se guarda solo; para salir del plano, «Guardar».",
             "cube" to "El cubo: toca una cara (Arriba o un lado: N, S, E, O), una esquina o un borde y la vista va ahí. Dos dedos " +
                 "hacia arriba o abajo inclinan la vista.",
+            "cube" to "Ver en 3D (planos recibidos: LandXML, DWG o DXF): el cubo de la derecha en «solo ver», o en ⋮. Un dedo gira, dos mueven y " +
+                "acercan, un toque dice la cota y dos toques acercan a ese punto. «Altura» exagera el relieve; en «Capas», «Terreno transparente» " +
+                "deja ver las tuberías.",
             "target" to "Sobre el mapa: el dibujo queda con coordenadas reales (MAGNA-SIRGAS) y el DXF se monta directo en Civil 3D. " +
                 "«Nuevo plano» pregunta si va sobre el mapa; «Estilo visual › Fondo: mapa» se lo pone a uno que no lo tenía.",
         ),

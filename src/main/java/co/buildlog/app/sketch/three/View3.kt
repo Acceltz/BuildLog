@@ -338,15 +338,6 @@ private fun Switched(name: String, sub: String?, value: Boolean, onChange: (Bool
     }
 }
 
-/** El ícono de «Ver en 3D»: un cubo. */
-@Composable
-fun CubeGlyph(color: Color = LocalContentColor.current) = Canvas(Modifier.size(22.dp)) {
-    val w = size.width; val sw = w * 0.085f
-    fun l(ax: Float, ay: Float, bx: Float, by: Float) = drawLine(color, Offset(ax * w, ay * w), Offset(bx * w, by * w), sw, StrokeCap.Round)
-    l(.5f, .06f, .9f, .28f); l(.9f, .28f, .9f, .72f); l(.9f, .72f, .5f, .94f); l(.5f, .94f, .1f, .72f); l(.1f, .72f, .1f, .28f); l(.1f, .28f, .5f, .06f)
-    l(.1f, .28f, .5f, .5f); l(.9f, .28f, .5f, .5f); l(.5f, .5f, .5f, .94f)
-}
-
 /** El ícono de «Altura»: un relieve con una flecha hacia arriba y hacia abajo. */
 @Composable
 private fun TallGlyph(color: Color) = Canvas(Modifier.size(22.dp)) {
