@@ -225,12 +225,14 @@ private fun Viewer(scene: Scene3, s: Sketch, me: Location?, onClose: () -> Unit,
                 }
                 txt.textSize = 11.5f * density
                 if (names) {
-                    val taken = ArrayList<RectF>()
+                    // Los de menor rango primero; ni muchos en pantalla ni miles de intentos por cuadro.
+                    val taken = ArrayList<RectF>(); var tries = 0
                     for (l in scene.labels) {
-                        if (taken.size >= 90) break
+                        if (taken.size >= 90 || tries >= 600) break
                         if (shown.getOrNull(l.layer) != true || !k.project(l.x.toDouble(), l.y.toDouble(), l.z.toDouble(), out)) continue
                         val x = out[0].toFloat() + 5 * density; val y = out[1].toFloat() - 5 * density
                         if (x < 0 || y < 0 || x > size.width || y > size.height) continue
+                        tries++
                         val r = RectF(x - 6 * density, y - 15 * density, x + txt.measureText(l.text) + 6 * density, y + 6 * density)
                         if (taken.any { RectF.intersects(it, r) }) continue
                         taken += r

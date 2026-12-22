@@ -17,6 +17,17 @@ import java.util.Base64
 class Muestra3Test {
     init { LandXmlReader.newParser = { org.kxml2.io.KXmlParser() } }
 
+    @Test fun superficieGrande_seArmaYSeTocaRapido() {
+        val f = File("build/tmp/landxml-muestra/superficie-grande.xml")
+        assumeTrue(f.exists())
+        val d = f.inputStream().use { LandXmlReader.read(it) }
+        val t0 = System.nanoTime(); val s = LandScene.build(d); val t1 = System.nanoTime()
+        assertTrue(s.triangles > 300_000)
+        val h = Pick3.at(s, Camera3.open(s, 1080, 2000), 540.0, 1000.0, 20.0) { true }; val t2 = System.nanoTime()
+        println("superficie grande: ${s.triangles} triángulos, escena ${(t1 - t0) / 1_000_000} ms, toque ${(t2 - t1) / 1_000_000} ms")
+        assertTrue(h != null); assertTrue((t2 - t0) / 1e9 < 10)
+    }
+
     @Test fun viaDePrueba() {
         val f = File("build/tmp/landxml-muestra/via-de-prueba.xml")
         assumeTrue(f.exists())
