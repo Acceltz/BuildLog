@@ -94,7 +94,7 @@ fun ViewTopBar(title: String, state: String, measuring: Boolean, onBack: () -> U
 
 /** Un botón de la bandeja de abajo: dibujo y nombre; apagado si no hay nada que mostrar. */
 @Composable
-private fun RowScope.TrayItem(label: String, enabled: Boolean = true, on: Boolean = false, onClick: () -> Unit, icon: @Composable (Color) -> Unit) {
+fun RowScope.TrayItem(label: String, enabled: Boolean = true, on: Boolean = false, onClick: () -> Unit, icon: @Composable (Color) -> Unit) {
     val fg = when {
         !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
         on -> MaterialTheme.colorScheme.primary

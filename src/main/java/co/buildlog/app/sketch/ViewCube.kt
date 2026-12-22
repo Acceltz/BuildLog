@@ -120,7 +120,8 @@ object Cube {
 
 /** El cubo de vista; [onOrient] gira e inclina la vista, [onHome] la deja desde arriba, con el norte arriba y todo a la vista. */
 @Composable
-fun ViewCube(bearing: Double, pitch: Double, onOrient: (Double, Double) -> Unit, onHome: () -> Unit, modifier: Modifier = Modifier, size: Dp = 84.dp) {
+fun ViewCube(bearing: Double, pitch: Double, onOrient: (Double, Double) -> Unit, onHome: () -> Unit, modifier: Modifier = Modifier, size: Dp = 84.dp,
+             maxPitch: Double = Ed.MAX_PITCH) {
     val fg = MaterialTheme.colorScheme.onSurface
     val faceColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
     val accent = MaterialTheme.colorScheme.primary
@@ -152,7 +153,7 @@ fun ViewCube(bearing: Double, pitch: Double, onOrient: (Double, Double) -> Unit,
             detectDragGestures(onDragStart = { drag[0] = now.first; drag[1] = now.second }) { ch, d ->
                 ch.consume()
                 drag[0] = (drag[0] - d.x * 0.6 + 360) % 360
-                drag[1] = (drag[1] + d.y * 0.4).coerceIn(0.0, Ed.MAX_PITCH)
+                drag[1] = (drag[1] + d.y * 0.4).coerceIn(0.0, maxPitch)
                 orient(drag[0], drag[1])
             }
         }) {

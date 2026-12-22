@@ -250,6 +250,8 @@ fun SketchEditor(vm: MainVm, id: String) {
     val view = mode == Mode.VER
     var fullScreen by rememberSaveable(id) { mutableStateOf(false) }
     var searching by rememberSaveable(id) { mutableStateOf(false) }
+    // «Ver en 3D» (0.26.0): encima del editor, sin tocar el plano.
+    var three by rememberSaveable(id) { mutableStateOf(false) }
     var query by rememberSaveable(id) { mutableStateOf("") }
     var mName by rememberSaveable(id) { mutableStateOf("") }
     var askCloseMeasure by remember { mutableStateOf(false) }
@@ -505,6 +507,7 @@ fun SketchEditor(vm: MainVm, id: String) {
     // el dibujo sobre el mapa (Estilo visual › Fondo: mapa) y el sistema de coordenadas (Configuración).
     val planMenu: @Composable ColumnScope.(() -> Unit) -> Unit = { close ->
         DropdownMenuItem(text = { Text("Datos del plano") }, onClick = { close(); ui.sheetOpen = true })
+        if (plan.drawing != null) DropdownMenuItem(text = { Text("Ver en 3D") }, onClick = { close(); ed.cancel(); three = true })
         if (ed.sk.base != null) DropdownMenuItem(text = { Text("Ubicar el plano") }, onClick = { close(); plan.system = true })
         DropdownMenuItem(text = { Text("Exportar") }, onClick = { close(); ed.cancel(); ui.exportOpen = true })
         DropdownMenuItem(text = { Text(if (pinned) "Desfijar" else "Fijar") }, onClick = {
@@ -536,6 +539,8 @@ fun SketchEditor(vm: MainVm, id: String) {
         MeasureCard(measure, mName, { mName = it }, mWhere, mFront, measureBusy, header,
             onClose = { closeMeasure() }, onCopy = { copyMeasure() }, onReport = { sendMeasure() }, modifier = modifier)
     }
+
+    if (three) plan.drawing?.let { d -> co.buildlog.app.sketch.three.View3Dialog(ed.sk, d, me.takeIf { co.buildlog.app.sketch.landxml.LandAxes.located(ed.sk) }) { three = false } }
 
     Scaffold(topBar = {
         // «Solo ver»: sin barra de arriba (las barras flotan sobre el plano).
@@ -651,6 +656,7 @@ fun SketchEditor(vm: MainVm, id: String) {
                             // Abajo a la derecha: Mi ubicación, Pantalla completa y Buscar.
                             Column(Modifier.align(Alignment.BottomEnd).padding(bottom = bottomDp + if (credit) 22.dp else 4.dp, end = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (plan.drawing != null) RoundAction("Ver en 3D", { three = true }) { co.buildlog.app.sketch.three.CubeGlyph() }
                                 if (ed.showMap) RoundAction("Mi ubicación", { goMe() }) { co.buildlog.app.map.MeIcon() }
                                 RoundAction("Pantalla completa", { fullScreen = true; searching = false
                                     vm.message = "Toca dos veces el plano para volver" }) { FullscreenGlyph() }

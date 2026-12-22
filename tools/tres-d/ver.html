@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<!-- Mira en el navegador lo que dibuja «Ver en 3D» (0.26.0), con los mismos programas y la misma cámara de la app (Muestra3Test deja
+     build/tmp/tres-d/escena.json). Uso: python -m http.server 8765 en la carpeta del proyecto y abrir /tools/tres-d/ver.html -->
+<meta charset="utf-8"><title>3D</title>
+<style>body{margin:0;background:#888;font:12px sans-serif;display:flex;flex-wrap:wrap;gap:6px}div{position:relative}span{position:absolute;font-weight:bold;white-space:nowrap}pre{width:100%}</style>
+<body><script>
+(async () => {
+  const s = await (await fetch('../../build/tmp/tres-d/escena.json')).json(), log = document.createElement('pre');
+  const bin = (b, T) => { const x = atob(b), u = new Uint8Array(x.length); for (let i = 0; i < x.length; i++) u[i] = x.charCodeAt(i); return new T(u.buffer) };
+  log.textContent = s.notes.join('\n') + '\n' + s.parts.map(p => p.layer + ' ' + p.kind + (p.on ? '' : ' (apagada)')).join('\n') + '\n';
+  for (const f of s.frames) {
+    const box = document.createElement('div'), c = document.createElement('canvas'); c.width = s.w; c.height = s.h; box.append(c); document.body.append(box);
+    const g = c.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true }), P = {};
+    for (const k in s.shaders) {
+      const p = g.createProgram();
+      s.shaders[k].forEach((src, i) => { const h = g.createShader(i ? g.FRAGMENT_SHADER : g.VERTEX_SHADER); g.shaderSource(h, src); g.compileShader(h); if (!g.getShaderParameter(h, g.COMPILE_STATUS)) log.textContent += k + i + ': ' + g.getShaderInfoLog(h); g.attachShader(p, h) });
+      g.linkProgram(p); if (!g.getProgramParameter(p, g.LINK_STATUS)) log.textContent += k + ': ' + g.getProgramInfoLog(p); P[k] = p;
+    }
+    const b = f.dark ? .06 : .97; g.clearColor(b, b, b, 1); g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT); g.enable(g.DEPTH_TEST); g.depthFunc(g.LEQUAL);
+    const pass = f.glass ? [['TRIS', false], ['LINES'], ['POINTS'], ['TRIS', true]] : [['TRIS'], ['LINES'], ['POINTS']];
+    for (const [kind, surf] of pass) for (const p of s.parts) if (p.kind === kind && p.on && (surf === undefined || p.ramp === surf)) {
+      const q = P[kind], u = n => g.getUniformLocation(q, n); g.useProgram(q); g.bindVertexArray(g.createVertexArray());
+      const v = bin(p.v, Float32Array); g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer()); g.bufferData(g.ARRAY_BUFFER, v, g.STATIC_DRAW);
+      g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 4, g.FLOAT, false, 16, 0);
+      g.uniformMatrix4fv(u('uMvp'), false, f.m); g.uniform3f(u('uT'), ...f.t); g.uniform1f(u('uEx'), f.ex); g.uniform1f(u('uPull'), f.pull * (p.width >= 3 && kind === 'LINES' ? 4 : 1)); g.uniform1f(u('uAlpha'), surf ? .4 : 1); g.uniform1f(u('uDark'), f.dark ? 1 : 0);
+      g.uniform1f(u('uWidth'), p.width * 1.5); g.uniform2f(u('uView'), s.w, s.h); g.uniform1f(u('uNear'), f.near);
+      g.uniform1f(u('uRampOn'), f.ramp && p.ramp ? 1 : 0); g.uniform1f(u('uStep'), p.ramp ? f.step : 0); g.uniform1f(u('uBase'), f.base); g.uniform2f(u('uRange'), ...s.range);
+      g.uniform3fv(u('uRamp'), s.colors.flatMap(x => [(x >> 16 & 255) / 255, (x >> 8 & 255) / 255, (x & 255) / 255]));
+      const n = v.length / 4;
+      if (kind === 'TRIS') { if (p.i) { const x = bin(p.i, Uint32Array); g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, g.createBuffer()); g.bufferData(g.ELEMENT_ARRAY_BUFFER, x, g.STATIC_DRAW); if (surf) { g.colorMask(false, false, false, false); g.drawElements(g.TRIANGLES, x.length, g.UNSIGNED_INT, 0); g.colorMask(true, true, true, true); g.enable(g.BLEND); g.blendFuncSeparate(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA, g.ONE, g.ONE) } g.drawElements(g.TRIANGLES, x.length, g.UNSIGNED_INT, 0); g.disable(g.BLEND) } else g.drawArrays(g.TRIANGLES, 0, n) }
+      else if (kind === 'LINES') { g.enableVertexAttribArray(1); g.vertexAttribPointer(1, 4, g.FLOAT, false, 16, 16); g.vertexAttribDivisor(0, 1); g.vertexAttribDivisor(1, 1); g.drawArraysInstanced(g.TRIANGLE_STRIP, 0, 4, n - 1) }
+      else g.drawArrays(g.POINTS, 0, n);
+    }
+    log.textContent += 'errores GL: ' + g.getError() + '\n';
+    for (const [x, y, t] of f.labels) if (x > 0 && y > 0 && x < s.w && y < s.h) { const l = document.createElement('span'); l.textContent = t; l.style.cssText = `left:${x}px;top:${y - 14}px;color:${f.dark ? '#fff' : '#000'}`; box.append(l) }
+  }
+  document.body.append(log); document.title = 'listo';
+})();
+</script>
