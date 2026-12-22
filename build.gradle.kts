@@ -13,8 +13,8 @@ android {
         applicationId = "co.buildlog.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 36
-        versionName = "0.25.2"
+        versionCode = 37
+        versionName = "0.26.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Solo las bibliotecas nativas de los teléfonos (ARM): el mapa trae una grande por cada tipo de procesador.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
