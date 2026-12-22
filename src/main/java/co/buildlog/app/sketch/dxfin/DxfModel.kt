@@ -26,6 +26,8 @@ data class DxfLimits(
     val spill: java.io.File? = null,
     /** Guardar también el dibujo de cada bloque del archivo ([DxfDrawing.blocks]), para traerlos a la biblioteca (0.19.0). */
     val blocks: Boolean = false,
+    /** Guardar también lo que tiene altura ([DxfDrawing.three]), para «Ver en 3D» (0.26.0). */
+    val three: Boolean = false,
 ) {
     companion object {
         /**
@@ -163,7 +165,9 @@ class DxfDrawing(val layers: List<DxfLayer>, val lines: Polys, val points: Pts, 
                   * Los datos de un LandXML (0.25.0): ejes con perfiles y secciones, superficies, tuberías… El dibujo de arriba sale de ellos
                   * ([co.buildlog.app.sketch.landxml.LandDrawing]); nulo en un DXF o un DWG. Recortar o pegar planos no los cambia.
                   */
-                 val land: co.buildlog.app.sketch.landxml.LandData? = null) {
+                 val land: co.buildlog.app.sketch.landxml.LandData? = null,
+                 /** Con [DxfLimits.three]: las caras y las líneas con su altura (0.26.0); nulo si no se pidió. */
+                 val three: Plan3? = null) {
     /** El tipo de línea de un estilo, o nulo si es continua. */
     fun linetype(style: Int): LineType? = LineStyle.lt(style).let { if (it == 0) null else linetypes.getOrNull(it - 1) }
     val isEmpty get() = lines.count == 0 && points.count == 0 && texts.isEmpty()
