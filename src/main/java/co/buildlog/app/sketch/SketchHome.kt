@@ -82,7 +82,7 @@ fun SketchListScreen(vm: MainVm) {
         }
     }
     // «Abrir archivo», una carpeta, «Abrir con…», «Compartir» o «Nuevo plano › Encima de un plano recibido»: si es un DXF, un DWG o un
-    // LandXML que se lee, un plano nuevo con el plano de fondo (lo abre el editor), en el proyecto escogido; si no (un DWG 2007 o un DXF binario,
+    // LandXML que se lee, un plano nuevo con el plano de fondo (lo abre el editor), en el proyecto escogido; si no (un DXF binario,
     // por ejemplo), se dice por qué sin crear nada.
     var planError by remember { mutableStateOf<String?>(null) }
     val incoming = vm.incomingPlan

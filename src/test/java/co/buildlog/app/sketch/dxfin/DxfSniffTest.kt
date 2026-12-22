@@ -23,11 +23,10 @@ class DxfSniffTest {
 
     @Test fun dwgQueSeLee_pasa() {
         assertNull(DxfReader.sniff("AC1032".toByteArray() + ByteArray(40) { 0 }))
-        for (v in listOf("AC1012", "AC1014", "AC1015", "AC1018", "AC1024", "AC1027")) assertNull(v, sniff("$v\u0000\u0000\u0000"))
+        for (v in listOf("AC1012", "AC1014", "AC1015", "AC1018", "AC1021", "AC1024", "AC1027")) assertNull(v, sniff("$v\u0000\u0000\u0000"))
     }
 
     @Test fun dwgQueNoSeLee_diceQueHacer() {
-        assertEquals(DwgReader.V2007, sniff("AC1021\u0000\u0000"))
         assertEquals(DwgReader.OLD, sniff("AC1009\u0000\u0000"))
         assertEquals(DwgReader.OLD, sniff("AC2.10\u0000\u0000"))
     }

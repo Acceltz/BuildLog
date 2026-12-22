@@ -31,7 +31,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 
 /**
- * Lector de planos DWG (R13 a 2018, menos 2007-2009): entrega lo mismo que el lector de DXF ([DxfDrawing]: el espacio modelo
+ * Lector de planos DWG (R13 a 2018; las de 2007 a 2009, desde la 0.27.0): entrega lo mismo que el lector de DXF ([DxfDrawing]: el espacio modelo
  * desarmado en polilíneas, puntos y textos), con las mismas entidades. Pasado a Kotlin de un lector propio anterior, hecho con la
  * especificación pública del formato. Desde la 0.24.0 también: tipos de línea, escalas y grosores; sombreados rellenos y con patrón;
  * SOLID relleno; líneas múltiples (MLINE); líneas sin fin (XLINE, RAY); mallas (polifaz y M × N) y la «foto guardada» de lo que la
@@ -39,8 +39,6 @@ import kotlin.math.atan2
  * toman como metros) ni la ubicación GEODATA.
  */
 object DwgReader {
-    const val V2007 = "Es un DWG de AutoCAD 2007-2009, una versión que la app todavía no lee. En el PC ábrelo y guárdalo como DWG 2010, " +
-        "2013 o 2018 (o como DXF) y compártelo otra vez."
     const val OLD = "Es un DWG de una versión muy vieja (anterior a AutoCAD R13) que la app no lee. En el PC ábrelo y guárdalo como DWG 2018 " +
         "o como DXF y compártelo otra vez."
 
@@ -56,7 +54,6 @@ object DwgReader {
         val v = Ver.of(String(head, 0, minOf(6, n, head.size), Charsets.ISO_8859_1))
         return when (v) {
             null -> OLD
-            Ver.R2007 -> V2007
             else -> null
         }
     }
@@ -714,9 +711,6 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
      */
     private fun photoOwner(i: Int, c: Int): Boolean {
         open(offs.a[i])
-        val at = r.pos
-        if (!r.b()) { probe?.hidden(name(c), "sin foto"); return false }
-        r.pos = at
         entHead()
         if (entmode == 2) { model.add(i); return true }
         if (entmode == 1) { paper++; probe?.hidden(name(c), "papel"); return true }

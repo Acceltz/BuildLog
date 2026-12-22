@@ -92,8 +92,8 @@ object Aci {
  * guardada (proxy graphics: 92 o 160 y sus 310). Lo demás se cuenta en [DxfInfo.skipped].
  *
  * Textos: ANSI_xxxx o UTF-8 según $ACADVER (2007 en adelante siempre UTF-8) y $DWGCODEPAGE; «\U+XXXX» de los 2000–2004. Lo
- * dañado se salta y se cuenta; un archivo cortado entrega lo que alcanzó a leer. Un DWG (2004 en adelante, y de R13 a 2000) lo lee
- * [DwgReader]; un DWG 2007-2009 o anterior a R13 y un DXF binario dan [DxfError] con lo que hay que hacer en el PC.
+ * dañado se salta y se cuenta; un archivo cortado entrega lo que alcanzó a leer. Un DWG (de R13 en adelante) lo lee
+ * [DwgReader]; un DWG anterior a R13 y un DXF binario dan [DxfError] con lo que hay que hacer en el PC.
  */
 object DxfReader {
     /**

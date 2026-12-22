@@ -21,7 +21,7 @@ class PlanIntakeTest {
     @Test fun loQueNoEsDxf_diceQueEs() {
         assertEquals(co.buildlog.app.sketch.landxml.LandXmlReader.NOT_LAND, PlanIntake.check(stream("%PDF-1.4\n")))
         assertNull(PlanIntake.check(stream("AC1032\u0000\u0000")))
-        assertEquals(co.buildlog.app.sketch.dwgin.DwgReader.V2007, PlanIntake.check(stream("AC1021\u0000\u0000")))
+        assertNull(PlanIntake.check(stream("AC1021\u0000\u0000")))
         assertEquals(DxfReader.EMPTY, PlanIntake.check(stream("")))
     }
 

@@ -32,7 +32,7 @@ object PlanIntake {
             ?: i.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
 
     /**
-     * Nulo si el archivo parece un DXF de texto, un DWG o un LandXML que se lee; si no, lo que se le dice al usuario (DWG 2007, DXF
+     * Nulo si el archivo parece un DXF de texto, un DWG o un LandXML que se lee; si no, lo que se le dice al usuario (un DWG muy viejo, un DXF
      * binario, un .zip sin LandXML, otra cosa).
      */
     fun check(c: Context, uri: Uri): String? = try {

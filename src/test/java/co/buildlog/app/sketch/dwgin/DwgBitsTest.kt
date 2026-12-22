@@ -117,21 +117,21 @@ class DwgBitsTest {
         assertTrue(DwgReader.isDwg("AC1032".toByteArray(), 6))
         assertTrue(!DwgReader.isDwg("AC10".toByteArray(), 4))
         assertNull(DwgReader.check("AC1018".toByteArray(), 6))
-        assertEquals(DwgReader.V2007, DwgReader.check("AC1021".toByteArray(), 6))
+        assertNull(DwgReader.check("AC1021".toByteArray(), 6))
         assertEquals(DwgReader.OLD, DwgReader.check("AC1009".toByteArray(), 6))
     }
 
     @Test fun archivosQueNoSonUnPlano_avisanSinCaerse() {
         assertTrue(message(file("AC1032", 100)).contains("pequeño"))
         assertTrue(message(file("AC1032", 4096)).contains("dañado"))
-        assertEquals(DwgReader.V2007, message(file("AC1021", 4096)))
+        assertTrue(message(file("AC1021", 4096)).contains("dañado"))
         assertTrue(message(file("AC1015", 4096)).contains("dañado"))
     }
 
     @Test fun basuraConFirmaDeDwg_siempreDxfErrorONada() {
         val rnd = Random(7)
         for (k in 0 until 300) {
-            val magic = listOf("AC1015", "AC1018", "AC1024", "AC1027", "AC1032", "AC1012")[k % 6]
+            val magic = listOf("AC1015", "AC1018", "AC1024", "AC1027", "AC1032", "AC1012", "AC1021")[k % 7]
             val b = file(magic, rnd.nextInt(0x100, 20_000)) { a -> for (i in 6 until a.size) a[i] = rnd.nextInt(256).toByte() }
             try { DxfReader.read(ByteArrayInputStream(b)) } catch (e: DxfError) { } catch (e: Throwable) { fail("$magic caso $k: $e") }
         }

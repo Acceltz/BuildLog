@@ -61,8 +61,7 @@ internal class ChannelSrc(private val ch: java.nio.channels.FileChannel) : Src()
 
 /**
  * El contenedor del DWG: el localizador de secciones de R13 a 2000 y las páginas cifradas y comprimidas de 2004 en adelante
- * (también 2010, 2013 y 2018). Pasado a Kotlin de un lector propio anterior. La 2007 tiene otro contenedor
- * (Reed-Solomon) y no se lee.
+ * (también 2010, 2013 y 2018). Pasado a Kotlin de un lector propio anterior. La 2007 tiene otro contenedor: [Dwg2007].
  */
 internal object DwgFile {
     /** [spill]: carpeta para los objetos que pasan de [maxSection] (no caben en la memoria); nula = se rechazan. */
@@ -79,7 +78,7 @@ internal object DwgFile {
                 if (src.size > cap) throw tooBig(cap)
                 r2000(src.all(), ver)
             }
-            Ver.R2007 -> throw DxfError(DwgReader.V2007)
+            Ver.R2007 -> r2007(src, head, maxSection, spill, cancelled)
             else -> r2004(src, head, ver, maxSection, spill, cancelled)
         }
     }
@@ -202,38 +201,56 @@ internal object DwgFile {
             pagesOf(d, size) { start, data, n -> System.arraycopy(data, 0, out, start.toInt(), n) }
             return out
         }
-        // Los objetos que no caben en la memoria van a un archivo temporal mapeado (se borra al terminar; Android lo deja leer mientras
-        // siga mapeado). Hasta 2 GB descomprimidos: el mapa de objetos guarda las posiciones en Int.
-        fun spillTo(d: Desc, dir: java.io.File): Bytes {
-            val size = sizeOf(d)
-            val max = Int.MAX_VALUE.toLong() - 8
-            if (size < 0 || size > max) throw tooBig(max)
-            dir.mkdirs()
-            // Lo que quedó de una lectura que se cortó (la app se cerró a la mitad) se borra: eran hasta 2 GB para siempre (hallazgo 18).
-            dir.listFiles()?.forEach { it.delete() }
-            if (dir.usableSpace in 1 until size + (64L shl 20)) throw DxfError("No hay espacio en el teléfono para abrir este plano: necesita " +
-                "unos ${(size shr 20) + 64} MB libres.")
-            val f = java.io.File.createTempFile("dwg-objetos", ".tmp", dir)
-            try {
-                java.io.RandomAccessFile(f, "rw").use { raf ->
-                    raf.setLength(size)
-                    pagesOf(d, size) { start, data, n -> raf.seek(start); raf.write(data, 0, n) }
-                    val ch = raf.channel
-                    val parts = Array(((size + (1L shl 30) - 1) ushr 30).toInt()) { k ->
-                        val at = k.toLong() shl 30
-                        ch.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, at, minOf(1L shl 30, size - at))
-                    }
-                    return MappedBytes(parts, size)
-                }
-            } finally { if (!f.delete()) f.deleteOnExit() }
-        }
         val handles = read("AcDb:Handles")
         val classes = read("AcDb:Classes")
         val header = read("AcDb:Header")
         val od = descs.firstOrNull { it.name == "AcDb:AcDbObjects" }
-        val objects: Bytes = if (od != null && spill != null && sizeOf(od) > maxSection) spillTo(od, spill) else ArrayBytes(read("AcDb:AcDbObjects"))
+        val objects: Bytes = if (od != null && spill != null && sizeOf(od) > maxSection) spillTo(sizeOf(od), spill) { use -> pagesOf(od, sizeOf(od), use) } else ArrayBytes(read("AcDb:AcDbObjects"))
         if (handles.isEmpty() || objects.size == 0L) throw DxfError("El DWG está dañado: faltan sus objetos.")
         return DwgSections(ver, head[0x0b].toInt() and 0xFF, header, classes, handles, objects)
+    }
+
+    // Los objetos que no caben en la memoria van a un archivo temporal mapeado (se borra al terminar; Android lo deja leer mientras
+    // siga mapeado). Hasta 2 GB descomprimidos: el mapa de objetos guarda las posiciones en Int. [pages] entrega cada página con su lugar.
+    private fun spillTo(size: Long, dir: java.io.File, pages: ((Long, ByteArray, Int) -> Unit) -> Unit): Bytes {
+        val max = Int.MAX_VALUE.toLong() - 8
+        if (size < 0 || size > max) throw tooBig(max)
+        dir.mkdirs()
+        // Lo que quedó de una lectura que se cortó (la app se cerró a la mitad) se borra: eran hasta 2 GB para siempre (hallazgo 18).
+        dir.listFiles()?.forEach { it.delete() }
+        if (dir.usableSpace in 1 until size + (64L shl 20)) throw DxfError("No hay espacio en el teléfono para abrir este plano: necesita " +
+            "unos ${(size shr 20) + 64} MB libres.")
+        val f = java.io.File.createTempFile("dwg-objetos", ".tmp", dir)
+        try {
+            java.io.RandomAccessFile(f, "rw").use { raf ->
+                raf.setLength(size)
+                pages { start, data, n -> raf.seek(start); raf.write(data, 0, n) }
+                val ch = raf.channel
+                val parts = Array(((size + (1L shl 30) - 1) ushr 30).toInt()) { k ->
+                    val at = k.toLong() shl 30
+                    ch.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, at, minOf(1L shl 30, size - at))
+                }
+                return MappedBytes(parts, size)
+            }
+        } finally { if (!f.delete()) f.deleteOnExit() }
+    }
+
+    // ---------- 2007 a 2009 (0.27.0) ----------
+    private fun r2007(src: Src, head: ByteArray, maxSection: Long, spill: java.io.File?, cancelled: () -> Boolean): DwgSections {
+        val f = Dwg2007.open(src, cancelled)
+        fun desc(name: String) = f.descs.firstOrNull { it.name == name }
+        fun read(name: String): ByteArray {
+            val d = desc(name) ?: return ByteArray(0)
+            if (d.size < 0 || d.size > maxSection) throw tooBig(maxSection)
+            val out = ByteArray(d.size.toInt())
+            f.each(d) { start, data, n -> System.arraycopy(data, 0, out, start.toInt(), n) }
+            return out
+        }
+        val handles = read("AcDb:Handles")
+        val od = desc("AcDb:AcDbObjects")
+        val objects: Bytes = if (od != null && spill != null && od.size > maxSection) spillTo(od.size, spill) { use -> f.each(od, use) } else ArrayBytes(read("AcDb:AcDbObjects"))
+        if (handles.isEmpty() || objects.size == 0L) throw DxfError("El DWG está dañado: faltan sus objetos.")
+        return DwgSections(Ver.R2007, head[0x0b].toInt() and 0xFF, read("AcDb:Header"), read("AcDb:Classes"), handles, objects)
     }
 
     /** Una sección del sistema (mapa de páginas o de secciones): encabezado de 20 bytes y datos, comprimidos si el tipo es 2. */
