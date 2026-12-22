@@ -20,9 +20,20 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     private val layerIdx = HashMap<String, Int>()
     val blocks = HashMap<String, BlockDef>()
     private var blockVertices = 0
+    private var blockCap = lim.maxVertices
+    private var paperVertices = 0
+    /** Algo de las hojas no cupo. */
+    private var paperCut = false
     val scratch = Bag()
-    private val out = Bag()
-    private val texts = ArrayList<DxfText>()
+    private var out = Bag()
+    private var texts = ArrayList<DxfText>()
+    private var pics = ArrayList<PlanPic>()
+    /** Los topes de lo que se arma ahora: los del plano o, en las hojas, los suyos (0.27.0). */
+    private var maxEntities = lim.maxEntities
+    private var maxVertices = lim.maxVertices
+    private var maxTexts = lim.maxTexts
+    /** Lo que se dibuja va al papel de una hoja, no al espacio modelo (0.27.0). */
+    private var onPaper = false
 
     val counts = HashMap<String, Int>()
     val skipped = HashMap<String, Int>()
@@ -31,6 +42,8 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     var leftOut = 0
     private var limitMsg: String? = null
     var full = false
+    /** Los bloques ya no caben: se sigue con lo que hay (0.27.0; antes no se dibujaba nada del plano). */
+    var blocksFull = false
     private var hitNow = false
     val warnings = LinkedHashSet<String>()
     /**
@@ -56,6 +69,8 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     /** Tolerancia de los arcos: 2 cm en las unidades del dibujo, y nunca más de 0,02 unidades (hay programas que declaran
      * pulgadas con las coordenadas en metros: GDAL, por ejemplo). */
     fun setUnits(insUnits: Int) { tol = minOf(0.02, 0.02 / DxfReader.unitToMeters(insUnits)) }
+
+    private fun tally(lay: Int) { if (!onPaper) layers[lay].count++ }
 
     fun layer(name: String): Int {
         val key = name.uppercase()
@@ -305,7 +320,13 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
      */
     fun blockRoom(bag: Bag, k: Int): Boolean {
         if (bag === scratch) return true
-        if (blockVertices + k > lim.maxVertices) { setLimit("Los bloques del plano tienen demasiados vértices, textos o inserciones: se dejó por fuera una parte."); return false }
+        if (bag.paper) { if (paperVertices + k > lim.maxVertices / 4) { paperCut = true; return false }; paperVertices += k; return true }
+        if (blockVertices + k > blockCap) {
+            blocksFull = true
+            if (onPaper) paperCut = true
+            else if (limitMsg == null) limitMsg = "Los bloques del plano tienen demasiados vértices, textos o inserciones: se dejó por fuera una parte."
+            return false
+        }
         blockVertices += k
         return true
     }
@@ -363,9 +384,10 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         polyFrom(bag, xs, bs, closed, xf, lay, col, st, lts, null, null)
 
     /** Lo mismo con su altura (0.26.0): su plano en el espacio [m3], o la de cada punto [zs] (en el mundo). */
-    fun polyFrom(bag: Bag, xs: DArr, bs: DArr, closed: Boolean, xf: Xf, lay: Int, col: Int, st: Int, lts: Double, m3: Xf3?, zs: DArr?) {
+    fun polyFrom(bag: Bag, xs: DArr, bs: DArr, closed: Boolean, xf: Xf, lay: Int, col: Int, st: Int, lts: Double, m3: Xf3?, zs: DArr?, ws: DArr? = null) {
         val m = xs.n / 2
         if (m < 2) return
+        val w = widths(bag, xs, bs, closed, xf, lay, col, st, ws)
         val up = acc3 != null && zs != null && zs.n == m
         if (up) { tz.clear(); tz.add(zs!!.a[0]) }
         tmp.clear()
@@ -377,8 +399,51 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             bulgeTo(xs.a[2 * s], xs.a[2 * s + 1], xs.a[2 * j], xs.a[2 * j + 1], bs.a[s])
             if (up) { val c = (tmp.n - n0) / 2; for (k in 1..c) tz.add(if (k == c) zs!!.a[j] else zs!!.a[s] + (zs.a[j] - zs.a[s]) * k / c) }
         }
+        val was = bag.layer.n
         addPoly(bag, xf, lay, col, st, lts)
+        if (w > 0 && bag.layer.n > was) bag.setWide(w * sqrt(abs(xf.a * xf.d - xf.b * xf.c)))
         if (up) line3(bag, lay, col, null, tz) else if (m3 != null) line3(bag, lay, col, m3)
+    }
+
+    /**
+     * Los anchos [ws] de una polilínea (0.27.0; dos por vértice: al comenzar y al terminar su tramo): si es uno solo se devuelve (la línea se
+     * dibuja con él); si cambia (las flechas hechas con polilíneas) cada tramo con ancho va como un relleno y se devuelve 0.
+     */
+    private fun widths(bag: Bag, xs: DArr, bs: DArr, closed: Boolean, xf: Xf, lay: Int, col: Int, st: Int, ws: DArr?): Double {
+        val m = xs.n / 2
+        if (ws == null || ws.n < 2 * m) return 0.0
+        val segs = if (closed) m else m - 1
+        val w0 = ws.a[0]
+        var same = true; var any = false
+        for (k in 0 until 2 * segs) { val v = ws.a[k]; if (!v.isFinite() || v < 0) return 0.0; if (v != w0) same = false; if (v > 0) any = true }
+        if (!any) return 0.0
+        if (same) return w0
+        val fill = LineStyle.of(0, LineStyle.lw(st), LineStyle.FILL or LineStyle.NOLINE)
+        val pts = DArr(16)
+        for (k in 0 until segs) {
+            val a = ws.a[2 * k]; val b = ws.a[2 * k + 1]
+            if (a <= 0 && b <= 0) continue
+            val j = (k + 1) % m
+            tmp.clear(); tmp.add(xs.a[2 * k]); tmp.add(xs.a[2 * k + 1])
+            bulgeTo(xs.a[2 * k], xs.a[2 * k + 1], xs.a[2 * j], xs.a[2 * j + 1], bs.a[k])
+            pts.clear(); for (q in 0 until tmp.n) pts.add(tmp.a[q])
+            val c = pts.n / 2
+            tmp.clear()
+            // Un lado de ida y el otro de vuelta, a la mitad del ancho de cada punto.
+            for (side in 0..1) for (q0 in 0 until c) {
+                val q = if (side == 0) q0 else c - 1 - q0
+                val i0 = maxOf(0, q - 1); val i1 = minOf(c - 1, q + 1)
+                val dx = pts.a[2 * i1] - pts.a[2 * i0]; val dy = pts.a[2 * i1 + 1] - pts.a[2 * i0 + 1]
+                val l = hypot(dx, dy)
+                if (!(l > 0)) continue
+                val h = (a + (b - a) * q / (c - 1).coerceAtLeast(1)) / 2 * (if (side == 0) 1 else -1)
+                tmp.add(pts.a[2 * q] - dy / l * h); tmp.add(pts.a[2 * q + 1] + dx / l * h)
+            }
+            if (tmp.n < 6) continue
+            tmp.add(tmp.a[0]); tmp.add(tmp.a[1])
+            addPoly(bag, xf, lay, col, fill, 1.0)
+        }
+        return 0.0
     }
 
     /**
@@ -469,12 +534,14 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     }
 
     /** Un texto en [bag], con su punto y su giro pasados por [o]. */
-    fun text(bag: Bag, o: Xf, x: Double, y: Double, h: Double, rot: Double, s: String, ha: Int, va: Int, lay: Int, col: Int) {
+    fun text(bag: Bag, o: Xf, x: Double, y: Double, h: Double, rot: Double, s: String, ha: Int, va: Int, lay: Int, col: Int, wf: Double = 1.0, span: Double = 0.0, line: Float = 1.6f) {
         if (!blockRoom(bag, 1)) return
-        if (o.identity) { bag.texts += RawText(fin(x), fin(y), fin(h), fin(rot), s, lay, col, ha, va); return }
+        val f = if (wf.isFinite() && wf in 0.05..20.0) wf.toFloat() else 1f
+        val sp = if (span.isFinite() && span > 0) span else 0.0
+        if (o.identity) { bag.texts += RawText(fin(x), fin(y), fin(h), fin(rot), s, lay, col, ha, va, f, sp, line); return }
         val r = Math.toRadians(rot)
         val dx = o.x(cos(r), sin(r)) - o.e; val dy = o.y(cos(r), sin(r)) - o.f
-        bag.texts += RawText(fin(o.x(x, y)), fin(o.y(x, y)), fin(h), Math.toDegrees(atan2(dy, dx)), s, lay, col, ha, va)
+        bag.texts += RawText(fin(o.x(x, y)), fin(o.y(x, y)), fin(h), Math.toDegrees(atan2(dy, dx)), s, lay, col, ha, va, f, sp, line)
     }
 
     /** Primer punto de un borde: si es el mismo con que terminó el anterior, no se repite. */
@@ -498,7 +565,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
      * dibujada).
      */
     fun ray(bag: Bag, x: Double, y: Double, dx: Double, dy: Double, both: Boolean, lay: Int, col: Int, st: Int, lts: Double): Boolean {
-        if (bag !== scratch) return false
+        if (bag !== scratch || onPaper) return false
         fin(x); fin(y); fin(dx); fin(dy)
         if (dx == 0.0 && dy == 0.0) throw Bad()
         if (rays.size < MAX_RAYS) rays += Ray(x, y, dx, dy, both, lay, col, st, lts)
@@ -518,7 +585,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         val m = maxOf(x1 - x0, y1 - y0, 1.0) * 0.1
         x0 -= m; y0 -= m; x1 += m; y1 += m
         for (r in rays) {
-            if (entities() + 1 > lim.maxEntities && !makeRoom(1, 2)) { setLimit("El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."); return }
+            if (entities() + 1 > maxEntities && !makeRoom(1, 2)) { setLimit("El plano tiene más de ${fmt(maxEntities)} entidades: se muestran las primeras."); return }
             // Liang-Barsky: el tramo de la recta dentro del recuadro.
             var lo = if (r.both) -Double.MAX_VALUE else 0.0; var hi = Double.MAX_VALUE
             fun cut(p: Double, q: Double): Boolean {
@@ -531,7 +598,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             out.xy.add(r.x + lo * r.dx); out.xy.add(r.y + lo * r.dy); out.xy.add(r.x + hi * r.dx); out.xy.add(r.y + hi * r.dy)
             out.start.add(out.xy.n / 2); out.layer.add(r.lay); out.color.add(resolve(r.col, r.lay, -1))
             out.style.add(resolveStyle(r.st, r.lts, r.lay, -1, 1.0, -1, 1.0))
-            layers[r.lay].count++
+            tally(r.lay)
         }
     }
 
@@ -541,10 +608,10 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
      * capa (número en [layers]) de cada número de capa de la foto, en el orden de la tabla de capas del archivo; [ltOrder]: lo mismo
      * con los tipos de línea (números de [linetype], [LT_BYLAYER] o [LT_BYBLOCK]); nulos = los de la entidad. [wipeout]: es una
      * tapa de fondo (sus polígonos tapan lo de antes y no tienen borde). Devuelve cuántas cosas se dibujaron (0 = nada: el lector la
-     * cuenta como no dibujada). Datos que no cuadran: [Bad]. [up]: si lo suyo va también al 3D (las tapas de fondo y las notas no).
+     * cuenta como no dibujada). Datos que no cuadran: [Bad]. [note]: es una nota con flecha (su relleno negro de color verdadero es la máscara). [up]: si lo suyo va también al 3D (las tapas de fondo y las notas no).
      */
     fun proxy(bag: Bag, data: ByteArray, off: Int, len: Int, xf: Xf, lay: Int, col: Int, st: Int, lts: Double,
-              layerOrder: IntArray?, ltOrder: IntArray?, wipeout: Boolean, up: Boolean = true): Int {
+              layerOrder: IntArray?, ltOrder: IntArray?, wipeout: Boolean, up: Boolean = true, note: Boolean = false): Int {
         val a3 = if (up && !wipeout) acc3 else null
         // Lo del 3D no pasa por lo guardado aparte (contaría en [MARKER_OPS]): si la foto es un marcador, se quita.
         val had3 = a3?.mark(soup(bag))
@@ -567,14 +634,14 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
                     for (v in o.xy) tmp.add(v)
                     val before = bag.layer.n
                     addPoly(bag, xf, o.l, o.c, o.st, lts)
-                    if (bag.layer.n > before) n++ else if (full) throw ProxyStop // sin lugar en los bloques (ya avisado)
+                    if (bag.layer.n > before) n++ else if (full || blocksFull) throw ProxyStop // sin lugar en los bloques (ya avisado)
                 }
                 is ProxyText -> {
                     if (bag === scratch) limit = roomInScratch(1, 0, 1)
                     if (limit != null) throw ProxyStop
                     val before = bag.texts.size
                     this@PlanBuilder.text(bag, xf, o.x, o.y, o.h, o.rot, o.s, o.ha, o.va, o.l, o.c)
-                    if (bag.texts.size > before) n++ else if (full) throw ProxyStop
+                    if (bag.texts.size > before) n++ else if (full || blocksFull) throw ProxyStop
                 }
             }
         }
@@ -614,7 +681,8 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             }
             // «Por bloque» dentro de la foto es lo del objeto mismo, no lo del bloque que lo contiene.
             override fun color(c: Int) { this.c = if (c == BYBLOCK) col else c; white = false }
-            override fun trueColor(rgb: Int) { c = rgb; white = rgb == 0xFFFFFF }
+            // En una nota la máscara va con el color del fondo de la pantalla de quien la guardó: blanco o negro (0.27.0).
+            override fun trueColor(rgb: Int) { c = rgb; white = rgb == 0xFFFFFF || note && rgb == 0 }
             // Una capa que el lector no pudo leer (−1) o un número fuera de la tabla: la de la entidad.
             override fun layer(index: Int) { l = layerOrder?.getOrNull(index)?.takeIf { it in layers.indices } ?: lay }
             override fun linetype(index: Int) {
@@ -662,9 +730,9 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     private fun roomInScratch(e: Int, v: Int, t: Int): String? {
         val se = scratch.layer.n + scratch.play.n + scratch.texts.size + e
         val sv = scratch.xy.n / 2 + v
-        if (texts.size + scratch.texts.size + t > lim.maxTexts) return "El plano tiene más de ${fmt(lim.maxTexts)} textos: se muestran los primeros."
-        if (entities() + se > lim.maxEntities && !makeRoom(se, sv)) return "El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."
-        if (out.xy.n / 2 + sv > lim.maxVertices && !makeRoom(se, sv)) return "El plano tiene más de ${fmt(lim.maxVertices)} vértices: se muestra la primera parte."
+        if (texts.size + scratch.texts.size + t > maxTexts) return "El plano tiene más de ${fmt(maxTexts)} textos: se muestran los primeros."
+        if (entities() + se > maxEntities && !makeRoom(se, sv)) return "El plano tiene más de ${fmt(maxEntities)} entidades: se muestran las primeras."
+        if (out.xy.n / 2 + sv > maxVertices && !makeRoom(se, sv)) return "El plano tiene más de ${fmt(maxVertices)} vértices: se muestra la primera parte."
         return null
     }
 
@@ -702,7 +770,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             if (got >= 0 && segs.n / 4 <= cap) {
                 hatchBudget -= segs.n / 4
                 for ((k, lp) in loops.withIndex()) loop(lp, LineStyle.PATTERN or LineStyle.NOLINE or (if (k > 0) LineStyle.JOIN else 0))
-                if (full) return
+                if (full || blocksFull && bag !== scratch) return
                 val lineSt = LineStyle.of(0, LineStyle.lw(st), LineStyle.PATTERN)
                 for (k in 0 until segs.n / 4) {
                     tmp.clear()
@@ -724,7 +792,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     /** Ya se quitaron los patrones (hizo falta su lugar): los sombreados que siguen van con sus bordes. */
     private var patternsOff = false
 
-    private fun entities() = out.layer.n + out.play.n + texts.size
+    private fun entities() = out.layer.n + out.play.n + texts.size + pics.size
 
     /**
      * Sin lugar para [e] entidades y [v] vértices más: si hay tramos de patrón en el dibujo se quitan ([dropPatterns]) y se dice si
@@ -733,7 +801,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     private fun makeRoom(e: Int, v: Int): Boolean {
         if (patOut == 0) return false
         dropPatterns()
-        return entities() + e <= lim.maxEntities && out.xy.n / 2 + v <= lim.maxVertices
+        return entities() + e <= maxEntities && out.xy.n / 2 + v <= maxVertices
     }
 
     /**
@@ -754,16 +822,19 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             if (wv != s) System.arraycopy(out.xy.a, 2 * s, out.xy.a, 2 * wv, 2 * (e - s))
             wv += e - s
             out.layer.a[w] = out.layer.a[i]; out.color.a[w] = out.color.a[i]
+            out.wide?.let { if (i < it.n) it.a[w] = it.a[i] }
             out.style.a[w] = if (LineStyle.has(st, LineStyle.PATTERN)) st and LineStyle.FLAGS.inv() else st
             w++
             out.start.a[w] = wv
             s = e
         }
         before[n] = w
+        out.wide?.let { it.n = minOf(it.n, w) }
         out.layer.n = w; out.color.n = w; out.style.n = w; out.start.n = w + 1; out.xy.n = 2 * wv
+        for (k in pics.indices) pics[k] = pics[k].let { if (it.order in 0..n) PlanPic(it.data, it.ox, it.oy, it.ux, it.uy, it.vx, it.vy, it.layer, before[it.order]) else it }
         for (k in texts.indices) {
             val t = texts[k]
-            if (t.order in 0..n && before[t.order] != t.order) texts[k] = DxfText(t.x, t.y, t.h, t.rot, t.s, t.layer, t.rgb, t.ha, t.va, before[t.order])
+            if (t.order in 0..n && before[t.order] != t.order) texts[k] = DxfText(t.x, t.y, t.h, t.rot, t.s, t.layer, t.rgb, t.ha, t.va, before[t.order], t.wf, t.span, t.line)
         }
     }
 
@@ -796,8 +867,8 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         // Polilíneas.
         fun poly(i: Int): Boolean {
             val s = bag.start.a[i]; val e = bag.start.a[i + 1]
-            if (entities() + 1 > lim.maxEntities && !makeRoom(1, 0)) { setLimit("El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."); return false }
-            if (out.xy.n / 2 + (e - s) > lim.maxVertices && !makeRoom(1, e - s)) { setLimit("El plano tiene más de ${fmt(lim.maxVertices)} vértices: se muestra la primera parte."); return false }
+            if (entities() + 1 > maxEntities && !makeRoom(1, 0)) { setLimit("El plano tiene más de ${fmt(maxEntities)} entidades: se muestran las primeras."); return false }
+            if (out.xy.n / 2 + (e - s) > maxVertices && !makeRoom(1, e - s)) { setLimit("El plano tiene más de ${fmt(maxVertices)} vértices: se muestra la primera parte."); return false }
             val lay = if (bag.layer.a[i] == 0 && pLayer >= 0) pLayer else bag.layer.a[i]
             val col = resolve(bag.color.a[i], lay, pColor)
             for (k in s until e) {
@@ -806,7 +877,8 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             }
             out.start.add(out.xy.n / 2); out.layer.add(lay); out.color.add(col)
             out.style.add(resolveStyle(bag.style.a[i], bag.lts.a[i], lay, pLt, pLts, pLw, xfScale))
-            layers[lay].count++
+            out.setWide(bag.wide(i) * xfScale)
+            tally(lay)
             return true
         }
         val pn = bag.layer.n
@@ -824,30 +896,39 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             for (q in p until j) if (!poly(q)) return
             // Los tramos, solo si caben en lo que queda y en su parte: nunca llegan al tope (si no, quedan los bordes a la vista).
             val m = k - j
-            val show = !patternsOff && patOut + m <= patternShare && entities() + m <= lim.maxEntities && out.xy.n / 2 + v <= lim.maxVertices
+            val show = !patternsOff && patOut + m <= patternShare && entities() + m <= maxEntities && out.xy.n / 2 + v <= maxVertices
             if (show) { for (q in j until k) poly(q); patOut += m }
             else for (q in out.layer.n - (j - p) until out.layer.n) out.style.a[q] = out.style.a[q] and LineStyle.FLAGS.inv()
             p = k
         }
+        // Imágenes.
+        for (g in bag.pics) {
+            if (pics.size >= MAX_PICS) break
+            val lay = if (g.layer == 0 && pLayer >= 0) pLayer else g.layer
+            pics += PlanPic(g.data, xf.x(g.ox, g.oy), xf.y(g.ox, g.oy), xf.a * g.ux + xf.b * g.uy, xf.c * g.ux + xf.d * g.uy, xf.a * g.vx + xf.b * g.vy, xf.c * g.vx + xf.d * g.vy,
+                lay, out.layer.n - pn + minOf(g.at, pn))
+            tally(lay)
+        }
         // Puntos.
         for (i in 0 until bag.play.n) {
-            if (entities() + 1 > lim.maxEntities && !makeRoom(1, 0)) { setLimit("El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."); return }
+            if (entities() + 1 > maxEntities && !makeRoom(1, 0)) { setLimit("El plano tiene más de ${fmt(maxEntities)} entidades: se muestran las primeras."); return }
             val lay = if (bag.play.a[i] == 0 && pLayer >= 0) pLayer else bag.play.a[i]
             val x = bag.pxy.a[2 * i]; val y = bag.pxy.a[2 * i + 1]
             out.point(xf.x(x, y), xf.y(x, y), lay, resolve(bag.pcol.a[i], lay, pColor))
-            layers[lay].count++
+            tally(lay)
         }
         // Textos.
         for (t in bag.texts) {
-            if (texts.size + 1 > lim.maxTexts) { setLimit("El plano tiene más de ${fmt(lim.maxTexts)} textos: se muestran los primeros."); return }
-            if (entities() + 1 > lim.maxEntities && !makeRoom(1, 0)) { setLimit("El plano tiene más de ${fmt(lim.maxEntities)} entidades: se muestran las primeras."); return }
+            if (texts.size + 1 > maxTexts) { setLimit("El plano tiene más de ${fmt(maxTexts)} textos: se muestran los primeros."); return }
+            if (entities() + 1 > maxEntities && !makeRoom(1, 0)) { setLimit("El plano tiene más de ${fmt(maxEntities)} entidades: se muestran las primeras."); return }
             val lay = if (t.layer == 0 && pLayer >= 0) pLayer else t.layer
             val r = Math.toRadians(t.rot)
             val dx = xf.a * cos(r) + xf.b * sin(r); val dy = xf.c * cos(r) + xf.d * sin(r)
             val px = -xf.a * sin(r) + xf.b * cos(r); val py = -xf.c * sin(r) + xf.d * cos(r)
             texts += DxfText(xf.x(t.x, t.y), xf.y(t.x, t.y), t.h * hypot(px, py), if (xf.identity) t.rot else Math.toDegrees(atan2(dy, dx)), t.s, lay,
-                resolve(t.color, lay, pColor), t.ha, t.va, order = out.layer.n)
-            layers[lay].count++
+                resolve(t.color, lay, pColor), t.ha, t.va, order = out.layer.n, wf = (t.wf * hypot(dx, dy) / hypot(px, py)).toFloat().let { if (it.isFinite() && it > 0f) it else 1f },
+                span = t.span * hypot(dx, dy), line = t.line)
+            tally(lay)
         }
         // Bloques insertados.
         for (ins in bag.inserts) {
@@ -864,7 +945,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
                 val base = Xf.move(-def.bx, -def.by)
                 val sc = Xf.scale(ins.sx, ins.sy)
                 for (r in 0 until ins.rows) for (c in 0 until ins.cols) {
-                    if (xrefUses.size >= MAX_XREF_USES) break
+                    if (onPaper || xrefUses.size >= MAX_XREF_USES) break
                     val m = xf.after(ins.xf).after(Xf.move(c * ins.colSp, r * ins.rowSp)).after(sc).after(base)
                     if (listOf(m.a, m.b, m.c, m.d, m.e, m.f).all { it.isFinite() })
                         xrefUses += XrefUse(PlanXref.key(shown), shown.take(80), m.a, m.b, m.c, m.d, m.e, m.f, lay)
@@ -919,20 +1000,208 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     private var missingShown = 0
     private var missingMore = 0L
 
+    // ---------- hojas (0.27.0) ----------
+    private class RawHoja(val name: String, val out: Bag, val texts: ArrayList<DxfText>, val pics: ArrayList<PlanPic>, val views: List<HojaVista>, val cut: Boolean)
+    private val hojas = ArrayList<RawHoja>()
+    private var paperEntities = 0; private var paperOut = 0; private var paperTexts = 0
+
+    /**
+     * Arma una hoja: lo que [draw] dibuje (con [flush] o con [paperBag]) va a su papel y no al espacio modelo. Va después del modelo y con sus
+     * propios topes (la cuarta parte de los del plano, entre todas las hojas), así nunca le quita lugar.
+     */
+    fun sheet(name: String, views: List<HojaVista>, draw: () -> Unit) {
+        if (hojas.size >= MAX_SHEETS) return
+        val o = out; val t = texts; val g = pics; val f = full; val off = patternsOff; val po = patOut; val hn = hitNow
+        if (!onPaper) blockCap = maxOf(blockCap, blockVertices + lim.maxVertices / 4)
+        val bf = blocksFull; val cutWas = paperCut
+        out = Bag(); texts = ArrayList(); pics = ArrayList(); full = false; blocksFull = false; paperCut = false; patOut = 0; onPaper = true
+        maxEntities = lim.maxEntities / 4 - paperEntities; maxVertices = lim.maxVertices / 4 - paperOut; maxTexts = lim.maxTexts / 4 - paperTexts
+        try {
+            draw()
+            paperEntities += entities(); paperOut += out.xy.n / 2; paperTexts += texts.size
+            if (!out.isEmpty || texts.isNotEmpty() || pics.isNotEmpty() || views.any { it.on })
+                hojas += RawHoja(name.trim().take(120).ifBlank { "Hoja ${hojas.size + 1}" }, out, texts, pics, views, full || paperCut)
+        } finally {
+            out = o; texts = t; pics = g; full = f; blocksFull = bf; paperCut = cutWas; patternsOff = off; patOut = po; onPaper = false; hitNow = hn
+            maxEntities = lim.maxEntities; maxVertices = lim.maxVertices; maxTexts = lim.maxTexts
+        }
+    }
+
+    /** Lo de un bloque [bag] (el del papel de una hoja) al dibujo de ahora. */
+    fun paperBag(bag: Bag) = expand(bag, Xf.ID, -1, BYLAYER, 0, -1, 1.0, -1, null)
+
+    /**
+     * Una ventana: su centro ([cx], [cy]) y su tamaño [w] × [h] en el papel, la vista (centro [vx], [vy] en la vista, alto [vh], punto de mira
+     * [tx], [ty] y giro [twist] en radianes), su borde [clip] si no es un rectángulo y las capas congeladas en ella. Nula si no cuadra.
+     */
+    fun view(cx: Double, cy: Double, w: Double, h: Double, vx: Double, vy: Double, vh: Double, tx: Double, ty: Double, twist: Double,
+             clip: DoubleArray?, frozen: IntArray, on: Boolean): HojaVista? {
+        if (doubleArrayOf(cx, cy, w, h, vx, vy, vh, tx, ty, twist).any { !it.isFinite() } || w <= 0 || h <= 0 || vh <= 0) return null
+        val s = h / vh
+        val c = cos(twist); val q = sin(twist)
+        // El centro de la vista en el modelo: del sistema de la vista (girado [twist]) al mundo.
+        val m = P(tx + c * vx + q * vy, ty - q * vx + c * vy)
+        val box = doubleArrayOf(cx - w / 2, cy - h / 2, cx + w / 2, cy - h / 2, cx + w / 2, cy + h / 2, cx - w / 2, cy + h / 2)
+        return HojaVista(clip?.takeIf { it.size >= 6 && it.all { v -> v.isFinite() } } ?: box, Fit(m, P(cx, cy), s * c, s * q), frozen, on)
+    }
+
+    // ---------- lo que comparten el DXF y el DWG (0.27.0) ----------
+    /**
+     * Tapa de fondo (WIPEOUT): el borde de recorte [pts] va en el espacio de la imagen: en píxeles, con el (0, 0) en el centro del píxel
+     * de arriba a la izquierda y la Y hacia abajo; la imagen mide [w] × [h] píxeles (1 × 1 en las tapas). Al dibujo: el origen + U·(x + ½)
+     * + V·(alto − ½ − y), con U y V el lado de un píxel en el mundo. Dos puntos son esquinas opuestas; sin borde, la imagen entera.
+     * [flags]: con qué marcas va. Falso si no queda nada.
+     */
+    fun wipeoutInto(bag: Bag, ox: Double, oy: Double, ux: Double, uy: Double, vx: Double, vy: Double, w: Double, h: Double, pts: DArr, lay: Int, col: Int, st: Int,
+                    lts: Double, flags: Int = LineStyle.WIPEOUT or LineStyle.FILL or LineStyle.NOLINE): Boolean {
+        if (!(w > 0) || !(h > 0) || w > 1e9 || h > 1e9) throw Bad()
+        val src = DArr(16)
+        val k = pts.n / 2
+        when {
+            k >= 3 -> for (q in 0 until pts.n) src.add(pts.a[q])
+            k == 2 -> { // dos esquinas opuestas (71 = 1)
+                val x0 = pts.a[0]; val y0 = pts.a[1]; val x1 = pts.a[2]; val y1 = pts.a[3]
+                for (v in doubleArrayOf(x0, y0, x1, y0, x1, y1, x0, y1)) src.add(v)
+            }
+            else -> for (v in doubleArrayOf(-0.5, -0.5, w - 0.5, -0.5, w - 0.5, h - 0.5, -0.5, h - 0.5)) src.add(v)
+        }
+        tmp.clear()
+        for (q in 0 until src.n / 2) {
+            val px = src.a[2 * q] + 0.5; val py = h - 0.5 - src.a[2 * q + 1]
+            tmp.add(fin(ox + ux * px + vx * py)); tmp.add(fin(oy + uy * px + vy * py))
+        }
+        if (tmp.a[0] != tmp.a[tmp.n - 2] || tmp.a[1] != tmp.a[tmp.n - 1]) { tmp.add(tmp.a[0]); tmp.add(tmp.a[1]) }
+        val before = bag.layer.n
+        addPoly(bag, Xf.ID, lay, col, st or flags, lts)
+        return bag.layer.n > before
+    }
+
+    /** La flecha cerrada y rellena de AutoCAD: punta en ([x0], [y0]), hacia ([x1], [y1]); largo [size], ancho un tercio. */
+    fun arrowHead(bag: Bag, x0: Double, y0: Double, x1: Double, y1: Double, size: Double, lay: Int, col: Int, st: Int) {
+        val l = hypot(x1 - x0, y1 - y0)
+        if (!(l > 1e-12) || !size.isFinite()) return
+        val ux = (x1 - x0) / l; val uy = (y1 - y0) / l
+        val bx = x0 + ux * size; val by = y0 + uy * size; val w = size / 6
+        tmp.clear()
+        tmp.add(x0); tmp.add(y0); tmp.add(bx - uy * w); tmp.add(by + ux * w); tmp.add(bx + uy * w); tmp.add(by - ux * w); tmp.add(x0); tmp.add(y0)
+        addPoly(bag, Xf.ID, lay, col, LineStyle.of(0, LineStyle.lw(st), LineStyle.FILL or LineStyle.NOLINE), 1.0)
+    }
+
+    /**
+     * Una nota con flecha (MULTILEADER) sin foto guardada, con lo que trae: las líneas de cada directriz hasta su último punto, el
+     * «dogleg», la flecha (triángulo relleno en la punta, del tamaño del contexto), el texto (MTEXT del contexto) o el bloque (como un
+     * INSERT). Falso si no queda nada.
+     */
+    fun mleadInto(bag: Bag, m: MLead, lay: Int, col: Int, est: Int, elts: Double): Boolean {
+        val before = bag.layer.n + bag.texts.size + bag.inserts.size
+        val lst = LineStyle.of(m.lt, m.lw)
+        // El tamaño de la flecha del contexto ya viene con la escala de la nota; sin él, el de la nota por la escala.
+        val aSize = when {
+            m.arrow.isFinite() && m.arrow > 0 -> m.arrow
+            m.mainArrow.isFinite() && m.mainArrow > 0 -> m.mainArrow * m.scale
+            else -> 0.0
+        }
+        if (m.lineType != 0) for (l in m.leaders) {
+            val hasLast = l.lx.isFinite() && l.ly.isFinite() && l.hasLast != 0.0
+            for (line in l.lines) {
+                tmp.clear()
+                for (k in 0 until line.n) tmp.add(line.a[k])
+                if (hasLast) { tmp.add(l.lx); tmp.add(l.ly) }
+                if (tmp.n < 4) continue
+                val x0 = tmp.a[0]; val y0 = tmp.a[1]
+                var k = 2
+                while (k < tmp.n && tmp.a[k] == x0 && tmp.a[k + 1] == y0) k += 2
+                val x1 = if (k < tmp.n) tmp.a[k] else Double.NaN; val y1 = if (k < tmp.n) tmp.a[k + 1] else Double.NaN
+                if (m.lineType == 2) smooth()
+                addPoly(bag, Xf.ID, lay, m.lcol, lst, elts)
+                if (aSize > 0 && !m.noArrow && x1.isFinite()) arrowHead(bag, x0, y0, x1, y1, aSize, lay, m.lcol, lst)
+            }
+            // El «dogleg»: del último punto, en su dirección, su largo.
+            if (hasLast && m.landing && m.dogleg) {
+                val len = if (l.len.isFinite() && l.len > 0) l.len else if (m.mainDog.isFinite() && m.mainDog > 0) m.mainDog * m.scale else 0.0
+                val dl = hypot(l.dx, l.dy)
+                if (len > 0 && dl.isFinite() && dl > 1e-12) {
+                    tmp.clear(); tmp.add(l.lx); tmp.add(l.ly); tmp.add(l.lx + l.dx / dl * len); tmp.add(l.ly + l.dy / dl * len)
+                    addPoly(bag, Xf.ID, lay, m.lcol, lst, elts)
+                }
+            }
+        }
+        // El texto (2) o el bloque (1); sin el tipo de contenido, lo que diga el contexto.
+        val t = m.txt
+        if ((m.content == 2 || (m.content < 0 && m.hasText)) && t != null && m.tx.isFinite() && m.ty.isFinite()) {
+            val s = TextCodes.mtext(t).take(2000)
+            if (s.isNotBlank()) {
+                val h = if (m.th.isFinite() && m.th > 0) m.th else 1.0
+                val a = if (m.att in 1..9) m.att else 1
+                text(bag, Xf.ID, m.tx, m.ty, h, Math.toDegrees(if (m.rot.isFinite()) m.rot else 0.0), TextWrap.wrap(s, h, m.width), (a - 1) % 3, 3 - (a - 1) / 3, lay, m.tcol, line = DxfText.line(m.space))
+            }
+        }
+        if ((m.content == 1 || (m.content < 0 && m.hasBlock)) && m.bx.isFinite() && m.by.isFinite()) {
+            val name = m.block
+            if (name != null && blockRoom(bag, 1)) {
+                val sx = if (m.bsx.isFinite() && m.bsx != 0.0) m.bsx else 1.0
+                val sy = if (m.bsy.isFinite() && m.bsy != 0.0) m.bsy else 1.0
+                val r = if (m.brot.isFinite()) Math.toDegrees(m.brot) else 0.0
+                bag.inserts += RawInsert(name, Xf.move(m.bx, m.by).after(Xf.rot(r)), 1, 1, 0.0, 0.0, sx, sy, lay, m.bcol, est, elts, Up3.NONE)
+            }
+        }
+        return bag.layer.n + bag.texts.size + bag.inserts.size > before
+    }
+
+    /** Los puntos de [tmp] como una curva suave que pasa por todos (las directrices curvas, 0.27.0). */
+    fun smooth() {
+        val n = tmp.n / 2
+        if (n < 3 || n > 2000) return
+        val p = tmp.a.copyOf(tmp.n)
+        fun x(k: Int) = p[2 * k.coerceIn(0, n - 1)]
+        fun y(k: Int) = p[2 * k.coerceIn(0, n - 1) + 1]
+        tmp.clear(); tmp.add(p[0]); tmp.add(p[1])
+        for (k in 0 until n - 1) for (q in 1..12) {
+            val t = q / 12.0; val t2 = t * t; val t3 = t2 * t
+            fun c(a: Double, b: Double, d: Double, e: Double) = 0.5 * (2 * b + (d - a) * t + (2 * a - 5 * b + 4 * d - e) * t2 + (3 * b - a - 3 * d + e) * t3)
+            tmp.add(c(x(k - 1), x(k), x(k + 1), x(k + 2))); tmp.add(c(y(k - 1), y(k), y(k + 1), y(k + 2)))
+        }
+    }
+
+    // ---------- imágenes pegadas (0.27.0) ----------
+    private val picSeen = HashMap<Long, PicData?>()
+    /** Los píxeles que caben en todas; cada una toma a lo sumo la octava parte de lo que queda: con muchas, salen con menos detalle, no por fuera. */
+    private var picRoom = (lim.maxVertices * 3L / 2).coerceAtMost(8_000_000L)
+
+    /**
+     * Una imagen pegada a [bag] con sus cuatro esquinas [c] ([OlePic.corners]). [key]: con qué se reconoce la misma imagen repetida (el mismo
+     * logo en cien sitios se lee y se guarda una vez); [data] la saca. Falso si no trae una imagen que se entienda o ya no cabe.
+     */
+    fun picture(bag: Bag, c: DoubleArray, key: Long, lay: Int, data: (maxPx: Int) -> PicData?): Boolean {
+        val d = if (picSeen.containsKey(key)) picSeen[key] else {
+            val px = minOf(OlePic.MAX_PX.toLong(), picRoom / 8).toInt()
+            (if (px < 4096 || picSeen.size > 5000) null else data(px)).also { picSeen[key] = it; if (it != null) picRoom -= it.px.size }
+        } ?: return false
+        if (!blockRoom(bag, 4)) return false
+        bag.pics += RawPic(d, fin(c[6]), fin(c[7]), fin(c[4] - c[6]), fin(c[5] - c[7]), fin(c[0] - c[6]), fin(c[1] - c[7]), lay, bag.layer.n)
+        return true
+    }
+
     /** El dibujo final. */
     fun build(version: String, charset: String, insUnits: Int, extMin: P?, extMax: P?, truncated: Boolean, geo: DxfGeo?): DxfDrawing {
         clipRays(extMin, extMax)
         if (missingMore > 0) warnings += "Y faltan otros $missingMore bloques o referencias externas (no se nombran todos)."
         if (damaged > 0) warnings += "Se saltaron $damaged partes dañadas del archivo."
         val ls = layers.map { DxfLayer(it.name, it.rgb, it.off, it.frozen).also { d -> d.count = it.count } }
-        val lines = Polys(out.xy.a, out.start.a, out.layer.a, out.color.a, out.layer.n, out.style.a)
+        val lines = polys(out)
         val pts = Pts(out.pxy.a, out.play.a, out.pcol.a, out.play.n)
         val info = DxfInfo(version, charset, insUnits, extMin, extMax, counts, skipped, paper, damaged, leftOut, limitMsg, truncated, warnings.toList(),
             xrefs = xrefNames.values.toList(), missingBlocks = blockNames.values.toList(), missingMore = blockMore.size,
-            xrefsMore = xrefMore.size, readMs = (System.nanoTime() - t0) / 1_000_000)
+            xrefsMore = xrefMore.size, readMs = (System.nanoTime() - t0) / 1_000_000, sheets = hojas.size)
         return DxfDrawing(ls, lines, pts, texts, info, geo, if (lim.blocks) fileBlocks() else emptyList(), ltOut.toList(), xrefUses.toList(),
-            three = acc3?.build())
+            three = acc3?.build(), pics = pics, sheets = hojas.map { h ->
+                PlanHoja(h.name, DxfDrawing(ls, polys(h.out), Pts(h.out.pxy.a, h.out.play.a, h.out.pcol.a, h.out.play.n), h.texts,
+                    DxfInfo(version, charset, insUnits, null, null, emptyMap(), emptyMap(), 0, 0, 0, null, false, emptyList()), null, linetypes = ltOut.toList(), pics = h.pics), h.views, h.cut)
+            })
     }
+
+    private fun polys(b: Bag) = Polys(b.xy.a, b.start.a, b.layer.a, b.color.a, b.layer.n, b.style.a,
+        b.wide?.let { w -> if (w.n == 0) null else FloatArray(b.layer.n) { if (it < w.n) w.a[it].toFloat() else 0f } })
 
     /** Los bloques con nombre, cada uno desarmado y con su punto base en (0, 0) (0.19.0). A lo sumo [MAX_FILE_BLOCKS]. */
     private fun fileBlocks(): List<FileBlock> {
@@ -996,10 +1265,82 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         const val MAX_HATCH_SEGMENTS = 20_000
         /** Lo primero de una foto guardada que se guarda aparte para saber si es solo un marcador; lo demás va directo al plano. */
         const val MARKER_OPS = 64
+        /** Imágenes pegadas que se dibujan, y hojas del plano (0.27.0). */
+        const val MAX_PICS = 5000
+        const val MAX_SHEETS = 100
         /** Inserciones de referencias externas que se recuerdan para pegarles otro plano (0.24.0). */
         const val MAX_XREF_USES = 500
         /** El nombre técnico de una clase de AutoCAD o Civil 3D: el texto de una foto que es solo un marcador. */
         // Con el nombre de la clase entre paréntesis, como lo escribe AutoCAD: «AcDbMLeader (ACDB_MLEADER_CLASS)» (revisión final 0.24.0).
         private val CLASS_NAME = Regex("^(AcDb|AcAd|Acad|AecDb|AeccDb|Aecc)[A-Za-z0-9_]+( *\\([A-Za-z0-9_ ]+\\))?$")
+    }
+}
+
+/** Una directriz de una nota con flecha: su último punto (10), el «dogleg» (11 y su largo 40) y sus líneas (vértices desde la flecha). */
+internal class MlLeader {
+    var lx = Double.NaN; var ly = Double.NaN; var hasLast = 1.0; var dx = Double.NaN; var dy = Double.NaN; var len = Double.NaN
+    val lines = ArrayList<DArr>()
+}
+
+/** Lo que trae una nota con flecha (MULTILEADER), del DXF o del DWG (0.27.0), con los colores y el estilo ya entendidos; ángulos en radianes. */
+internal class MLead {
+    var scale = 1.0; var arrow = Double.NaN; var mainArrow = Double.NaN; var noArrow = false
+    var txt: String? = null; var hasText = true; var tx = Double.NaN; var ty = Double.NaN; var rot = 0.0; var th = Double.NaN; var att = 1; var tcol = BYBLOCK
+    /** El ancho del texto, para partir sus renglones (0: sin partir). */
+    var width = 0.0
+    /** El factor del espacio entre renglones. */
+    var space = 1.0
+    var hasBlock = false; var block: String? = null; var bx = Double.NaN; var by = Double.NaN; var bsx = 1.0; var bsy = 1.0; var brot = 0.0; var bcol = BYBLOCK
+    /** 0 sin línea, 1 rectas, 2 curva. */
+    var lineType = 1; var lcol = BYBLOCK; var lt = LT_BYLAYER; var lw = LW_BYLAYER; var landing = true; var dogleg = true; var mainDog = Double.NaN
+    /** 1 bloque, 2 texto; −1 no se sabe. */
+    var content = -1
+    val leaders = ArrayList<MlLeader>()
+}
+
+/** Partir un MTEXT en renglones por el ancho de su cuadro, como AutoCAD (0.27.0). */
+internal object TextWrap {
+    /** Lo que mide [s] aproximadamente, en altos de letra mayúscula (Arial). */
+    fun measure(s: String): Double { var w = 0.0; for (c in s) w += width(c); return w }
+
+    private fun width(c: Char): Double = when (c) {
+        'i', 'l', 'j', 'I', '|', '!', '.', ',', ':', ';', '\'' -> 0.36
+        ' ', 'f', 't', 'r', '(', ')', '-', '/' -> 0.44
+        'm', 'M', 'W', 'w', '%', '@' -> 1.18
+        in 'A'..'Z', 'Á', 'É', 'Í', 'Ó', 'Ú', 'Ñ', '&' -> 0.96
+        else -> 0.77
+    }
+
+    /**
+     * [s] con saltos de línea donde pasa del ancho [w] de su cuadro (letra de alto [h]). [lines]: cuántos renglones tiene según el archivo
+     * (0 = no se sabe): se busca el tamaño de letra con el que da eso, porque las letras de los planos no miden todas igual.
+     */
+    fun wrap(s: String, h: Double, w: Double, lines: Int = 0): String {
+        if (!(w > 0) || !(h > 0) || !w.isFinite()) return s
+        val room = w / h
+        if (lines <= 0) return at(s, room)
+        if (s.count { it == '\n' } + 1 >= lines) return s
+        var best = at(s, room)
+        var off = kotlin.math.abs(best.count { it == '\n' } + 1 - lines)
+        for (k in doubleArrayOf(0.95, 1.05, 0.9, 1.1, 0.85, 1.18, 0.8, 1.27, 0.72, 1.4, 1.6)) {
+            if (off == 0) break
+            val t = at(s, room * k); val d = kotlin.math.abs(t.count { it == '\n' } + 1 - lines)
+            if (d < off) { best = t; off = d }
+        }
+        return best
+    }
+
+    private fun at(s: String, room: Double): String {
+        val sb = StringBuilder(s.length + 8)
+        for ((k, par) in s.split('\n').withIndex()) {
+            if (k > 0) sb.append('\n')
+            var x = 0.0
+            for ((j, word) in par.split(' ').withIndex()) {
+                val ww = measure(word)
+                if (j > 0) { if (x + 0.44 + ww > room && x > 0) { sb.append('\n'); x = 0.0 } else { sb.append(' '); x += 0.44 } }
+                sb.append(word); x += ww
+            }
+        }
+        return sb.toString()
     }
 }

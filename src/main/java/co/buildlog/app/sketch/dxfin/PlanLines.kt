@@ -36,6 +36,22 @@ interface PlanSink {
         val one = IntArray(2)
         for (k in 0 until rings) { one[0] = ring[k]; one[1] = ring[k + 1]; fill(rgb, false, xy, one, 1) }
     }
+
+    /**
+     * Una polilínea con ancho propio (0.27.0): sus [n] números (x, y…) en [xy] y su ancho [px] en la pantalla; [closed]: vuelve al
+     * comienzo. Si no se distingue, sus tramos con [lines].
+     */
+    fun wide(rgb: Int, px: Float, xy: FloatArray, n: Int, closed: Boolean) {
+        val s = FloatArray(maxOf(0, 2 * n - 4))
+        for (k in 0 until n / 2 - 1) for (j in 0 until 4) s[4 * k + j] = xy[2 * k + j]
+        if (s.isNotEmpty()) lines(rgb, 0, s, s.size)
+    }
+
+    /**
+     * Una imagen pegada en el plano (0.27.0), con sus cuatro esquinas en la pantalla: arriba a la izquierda, arriba a la derecha, abajo
+     * a la derecha y abajo a la izquierda (x, y…).
+     */
+    fun pic(p: PicData, c: FloatArray) {}
 }
 
 /**
@@ -112,6 +128,7 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
     // Uno por hilo (0.23): la imagen de la medida y la vista de la tarjeta se dibujan fuera del hilo de la pantalla mientras el
     // plano se dibuja en él; con uno solo se mezclaban líneas de los dos.
     private val bufs = ThreadLocal.withInitial { FloatArray(BUF) }
+    private val wideBufs = ThreadLocal.withInitial { FloatArray(BUF) }
 
     /**
      * Dibuja lo que se ve con la vista [v] (del sistema del esquema a la pantalla de [w] × [h]) y el plano puesto con [fit]: de a
@@ -133,12 +150,18 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
      * en la pantalla al menos [MIN_PATTERN_PX]; si no, continua, como AutoCAD), puntos y, al final, las tapas de fondo con lo que
      * va después de ellas pintado otra vez encima.
      */
-    fun draw(v: View2D, fit: Fit, w: Float, h: Float, visible: BooleanArray, sink: PlanSink): Int {
-        if (w <= 0f || h <= 0f) return 0
+    fun draw(v: View2D, fit: Fit, w: Float, h: Float, visible: BooleanArray, sink: PlanSink): Int = draw(v, fit, 0f, 0f, w, h, visible, sink, 1.0)
+
+    /**
+     * Lo mismo, solo en el rectángulo de la pantalla de ([x0], [y0]) a ([w], [h]) (0.27.0: la ventana de una hoja). [dashK]: por cuánto se
+     * agrandan los trazos de los tipos de línea (en las hojas se miden en el papel).
+     */
+    fun draw(v: View2D, fit: Fit, x0: Float, y0: Float, w: Float, h: Float, visible: BooleanArray, sink: PlanSink, dashK: Double): Int {
+        if (w <= x0 || h <= y0) return 0
         val m = Homog.of(v, fit, cx, cy)
         // Lo que se ve, en el plano: las cuatro esquinas de la pantalla llevadas al plano (con un margen).
         var u0 = Double.MAX_VALUE; var v0 = Double.MAX_VALUE; var u1 = -Double.MAX_VALUE; var v1 = -Double.MAX_VALUE
-        for ((px, py) in arrayOf(0f to 0f, w to 0f, w to h, 0f to h, w / 2 to 0f)) {
+        for ((px, py) in arrayOf(x0 to y0, w to y0, w to h, x0 to h, (x0 + w) / 2 to y0)) {
             val p = fit.inverse(v.world(px, py))
             val u = p.x - cx; val q = p.y - cy
             if (!u.isFinite() || !q.isFinite()) return 0
@@ -153,8 +176,9 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
         while (k + 1 < levels.size && count(levels[k], visible, u0, v0, u1, v1) > MAX_VERTICES) k++
         lastLevel = k
         fills(k, m, visible, u0, v0, u1, v1, sink)
+        for (g in d.pics) pic(g, m, visible, u0, v0, u1, v1, sink)
         // Un solo [Out] para el cuadro: el tope de trazos de los tipos de línea es uno, también para lo que va encima de las tapas.
-        val o = Out(sink)
+        val o = Out(sink, dashK)
         val vs = segments(levels[k], o, m, visible, u0, v0, u1, v1, ppu)
         val n = o.total
         lastSegments = n
@@ -207,7 +231,9 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
     }
 
     /** Los tramos que salen hacia [sink], de a un color y grosor (y aparte los de los patrones de sombreado). */
-    private inner class Out(val sink: PlanSink) {
+    private inner class Out(val sink: PlanSink, val dashK: Double) {
+        /** Polilíneas con ancho que aún caben en este cuadro (0.27.0). */
+        var wides = MAX_WIDE
         val buf = bufs.get()!!
         var n = 0; var rgb = Int.MIN_VALUE; var lw = -1; var pat = false; var total = 0
         /** Trazos de tipos de línea que aún caben en este cuadro. */
@@ -243,11 +269,47 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
             if (LineStyle.has(st, LineStyle.NOLINE)) continue
             o.use(ls.rgb[i], LineStyle.lw(st), LineStyle.has(st, LineStyle.PATTERN))
             val s = lv.from(q, ls); val e = lv.to(q, ls)
-            poly(o, m, lv.xy, s, e, st, ppu, u0, v0, u1, v1)
+            line(o, m, lv.xy, s, e, i, st, ppu, u0, v0, u1, v1)
             vs += e - s
         }
         o.flush()
         return vs
+    }
+
+    /** La polilínea [i] con su ancho (0.27.0), si de aquí se nota y es continua; si no, como una línea ([poly]). */
+    private fun line(o: Out, m: Homog, fxy: FloatArray?, s: Int, e: Int, i: Int, style: Int, ppu: Double, u0: Double, v0: Double, u1: Double, v1: Double) {
+        val px = d.lines.wide(i) * ppu
+        if (px < MIN_WIDE_PX || o.wides <= 0) { poly(o, m, fxy, s, e, style, ppu, u0, v0, u1, v1); return }
+        val dxy = d.lines.xy
+        var b = wideBufs.get()!!
+        if (b.size < 2 * (e - s)) { b = FloatArray(2 * (e - s)); wideBufs.set(b) }
+        var n = 0
+        for (k in s until e) {
+            val u: Double; val w: Double
+            if (fxy == null) { u = dxy[2 * k] - cx; w = dxy[2 * k + 1] - cy } else { u = fxy[2 * k].toDouble(); w = fxy[2 * k + 1].toDouble() }
+            val den = m.g * u + m.h * w + m.i
+            if (den <= 1e-6) { poly(o, m, fxy, s, e, style, ppu, u0, v0, u1, v1); return }
+            b[n++] = ((m.a * u + m.b * w + m.c) / den).toFloat(); b[n++] = ((m.d * u + m.e * w + m.f) / den).toFloat()
+        }
+        o.flush(); o.wides--
+        val closed = n > 6 && b[0] == b[n - 2] && b[1] == b[n - 1]
+        o.sink.wide(d.lines.rgb[i], px.toFloat(), b, if (closed) n - 2 else n, closed)
+        o.total += e - s - 1
+    }
+
+    /** Una imagen pegada, si se ve (0.27.0). */
+    private fun pic(g: PlanPic, m: Homog, visible: BooleanArray, u0: Double, v0: Double, u1: Double, v1: Double, sink: PlanSink) {
+        if (g.layer in visible.indices && !visible[g.layer]) return
+        val x = doubleArrayOf(g.ox + g.vx, g.ox + g.vx + g.ux, g.ox + g.ux, g.ox); val y = doubleArrayOf(g.oy + g.vy, g.oy + g.vy + g.uy, g.oy + g.uy, g.oy)
+        if (x.max() - cx < u0 || x.min() - cx > u1 || y.max() - cy < v0 || y.min() - cy > v1) return
+        val c = FloatArray(8)
+        for (k in 0 until 4) {
+            val u = x[k] - cx; val w = y[k] - cy
+            val den = m.g * u + m.h * w + m.i
+            if (den <= 1e-6) return
+            c[2 * k] = ((m.a * u + m.b * w + m.c) / den).toFloat(); c[2 * k + 1] = ((m.d * u + m.e * w + m.f) / den).toFloat()
+        }
+        sink.pic(g.data, c)
     }
 
     /**
@@ -259,7 +321,7 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
                      u0: Double, v0: Double, u1: Double, v1: Double) {
         val dxy = d.lines.xy
         val lt = d.linetype(style)
-        if (lt == null || !(lt.length > 0) || lt.length * ppu < MIN_PATTERN_PX || o.dashes <= 0) {
+        if (lt == null || !(lt.length > 0) || lt.length * o.dashK * ppu < MIN_PATTERN_PX || o.dashes <= 0) {
             var px = 0f; var py = 0f; var ok = false
             for (k in s until e) {
                 val u: Double; val w: Double
@@ -273,8 +335,8 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
             }
             return
         }
-        val ds = lt.dashes
-        val per = lt.length
+        val ds = if (o.dashK == 1.0) lt.dashes else DoubleArray(lt.dashes.size) { lt.dashes[it] * o.dashK }
+        val per = lt.length * o.dashK
         val dot = 1.5 / ppu
         // Dónde va el patrón: el elemento [j] y lo que le falta [left].
         var j = 0
@@ -468,13 +530,16 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
             left -= cost
             fillGroup(f, g, k, m, sink, map)
             f.afterFills?.get(g)?.let { for (h in it) if (groupShown(f, h, visible, u0, v0, u1, v1)) fillGroup(f, h, k, m, sink, map) }
+            // Las imágenes que van después de la tapa y la cruzan (0.27.0).
+            for (p in d.pics) if (p.order > f.head[g]) pic(p, m, visible, max(u0, f.box[4 * g].toDouble()), max(v0, f.box[4 * g + 1].toDouble()),
+                min(u1, f.box[4 * g + 2].toDouble()), min(v1, f.box[4 * g + 3].toDouble()), sink)
             for (a in a0 until a1) {
                 val q = map[base + a]
                 if (q < 0 || !shown(lv, q, visible, u0, v0, u1, v1)) continue
                 val i = lv.src[q]
                 val st = ls.style(i)
                 o.use(ls.rgb[i], LineStyle.lw(st), LineStyle.has(st, LineStyle.PATTERN))
-                poly(o, m, lv.xy, lv.from(q, ls), lv.to(q, ls), st, ppu, u0, v0, u1, v1)
+                line(o, m, lv.xy, lv.from(q, ls), lv.to(q, ls), i, st, ppu, u0, v0, u1, v1)
             }
             o.flush()
         }
@@ -522,6 +587,9 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
         const val MIN_PATTERN_PX = 6.0
         /** Trazos de tipos de línea en un cuadro; los que pasen, continuos. */
         const val MAX_DASHES = 400_000
+        /** El ancho de una polilínea se nota desde estos píxeles (0.27.0), y cuántas se pintan así en un cuadro. */
+        const val MIN_WIDE_PX = 1.6
+        const val MAX_WIDE = 15_000
         /** Lo que se vuelve a pintar encima de cada tapa de fondo, y de todas juntas. */
         const val MAX_AFTER = 10_000
         const val MAX_AFTER_ALL = 50_000
@@ -560,6 +628,8 @@ class PlanLines private constructor(private val d: DxfDrawing, val cx: Double, v
                     val u = ls.xy[2 * k] - cx; val v = ls.xy[2 * k + 1] - cy
                     if (u < a) a = u; if (u > c) c = u; if (v < b) b = v; if (v > e) e = v
                 }
+                val half = ls.wide(i) / 2.0
+                a -= half; b -= half; c += half; e += half
                 box0[4 * q] = a.toFloat(); box0[4 * q + 1] = b.toFloat(); box0[4 * q + 2] = c.toFloat(); box0[4 * q + 3] = e.toFloat()
             }
             val levels = arrayListOf(Level(0.0, null, null, order, box0, ls.count))

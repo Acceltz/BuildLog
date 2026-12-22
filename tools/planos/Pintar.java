@@ -31,28 +31,31 @@ public class Pintar {
                     if (n > 0) p.closePath();
                     g.setClip(n == 0 ? null : p); continue;
                 }
-                if (k == 6) { // imagen: esquinas y archivo
-                    float[] m = new float[6]; for (int i = 0; i < 6; i++) m[i] = in.readFloat();
-                    byte[] b = new byte[in.readInt()]; in.readFully(b);
-                    BufferedImage im = ImageIO.read(new ByteArrayInputStream(b));
-                    if (im != null) { AffineTransform t = new AffineTransform(m); t.scale(1.0 / im.getWidth(), 1.0 / im.getHeight()); g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR); g.drawImage(im, t, null); }
+                if (k == 6) { // imagen: esquinas (arriba izq., arriba der., abajo der., abajo izq.) y puntos
+                    float[] q = new float[8]; for (int i = 0; i < 8; i++) q[i] = in.readFloat();
+                    int iw = in.readInt(), ih = in.readInt(); byte[] raw = new byte[4 * iw * ih]; in.readFully(raw); int[] px = new int[iw * ih];
+                    java.nio.ByteBuffer.wrap(raw).asIntBuffer().get(px); BufferedImage im = new BufferedImage(iw, ih, BufferedImage.TYPE_INT_ARGB); im.setRGB(0, 0, iw, ih, px, 0, iw);
+                    AffineTransform t = new AffineTransform(q[2] - q[0], q[3] - q[1], q[6] - q[0], q[7] - q[1], q[0], q[1]); t.scale(1.0 / iw, 1.0 / ih);
+                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR); g.drawImage(im, t, null);
                     continue;
                 }
                 int c = in.readInt() & 0xFFFFFF;
                 if (k == 4) {
-                    float x = in.readFloat(), y = in.readFloat(), px = in.readFloat(), rot = in.readFloat(), sx = in.readFloat(); int ha = in.readByte(), va = in.readByte();
+                    float x = in.readFloat(), y = in.readFloat(), px = in.readFloat(), rot = in.readFloat(), sx = in.readFloat(), span = in.readFloat(), line = in.readFloat(); int ha = in.readByte(), va = in.readByte();
                     byte[] b = new byte[in.readInt()]; in.readFully(b); String s = new String(b, StandardCharsets.UTF_8);
                     AffineTransform at = g.getTransform();
                     g.setColor(new Color(c)); g.setFont(new Font("SansSerif", Font.PLAIN, 12).deriveFont(px / 0.7f));
-                    g.translate(x, y); g.rotate(-Math.toRadians(rot)); g.scale(sx, 1);
-                    String[] ls = s.split("\n"); float lh = px * 1.6f, tot = (ls.length - 1) * lh;
+                    g.translate(x, y); g.rotate(-Math.toRadians(rot)); String[] ls = s.split("\n");
+                    if (span > 0) { double m = 0; for (String q : ls) m = Math.max(m, g.getFontMetrics().getStringBounds(q, g).getWidth()); if (m > 0) sx = (float) Math.max(.3, Math.min(2.5, span / m)); }
+                    g.scale(sx, 1); float lh = px * line, tot = (ls.length - 1) * lh;
                     float yy = va == 3 ? px : va == 2 ? px - (px + tot) / 2 : va == 1 ? -tot : 0;
                     for (int i = 0; i < ls.length; i++) { double n = g.getFontMetrics().getStringBounds(ls[i], g).getWidth(); g.drawString(ls[i], (float) (ha == 1 ? -n / 2 : ha == 2 ? -n : 0), yy + i * lh); }
                     g.setTransform(at); continue;
                 }
                 float lw = in.readFloat(); int n = in.readInt(); byte[] raw = new byte[4 * n]; in.readFully(raw);
                 java.nio.FloatBuffer p = java.nio.ByteBuffer.wrap(raw).asFloatBuffer();
-                if (k == 1) {
+                if (k == 7) { Path2D.Float q = new Path2D.Float(); for (int i = 0; i + 1 < n; i += 2) if (i == 0) q.moveTo(p.get(0), p.get(1)); else q.lineTo(p.get(i), p.get(i + 1)); if (in.readByte() == 1) q.closePath(); g.setColor(new Color(c)); g.setStroke(new BasicStroke(lw, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER)); g.draw(q); }
+                else if (k == 1) {
                     g.setColor(new Color(c)); g.setStroke(new BasicStroke(lw, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER));
                     for (int i = 0; i + 3 < n; i += 4) { l.setLine(p.get(i), p.get(i + 1), p.get(i + 2), p.get(i + 3)); g.draw(l); }
                 } else if (k == 2) { g.setColor(new Color(c)); for (int i = 0; i + 1 < n; i += 2) g.fill(new Ellipse2D.Float(p.get(i) - 1.5f, p.get(i + 1) - 1.5f, 3, 3)); }

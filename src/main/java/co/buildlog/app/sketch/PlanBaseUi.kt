@@ -1,7 +1,6 @@
 package co.buildlog.app.sketch
 
 import android.content.Context
-import android.graphics.Paint
 import android.location.Location
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -91,6 +90,8 @@ class PlanState {
     var missingSheet by mutableStateOf(false)
     /** Los planos que se le pegaron a sus referencias externas (0.24.0): se ven y se quitan en «Capas del plano». */
     var pasted by mutableStateOf<List<Pasted>>(emptyList())
+    /** Las hojas del plano, a pantalla completa (0.27.0). */
+    var hojas by mutableStateOf(false)
     var system by mutableStateOf(false)
     /** Dos puntos: la semejanza salió con otra escala; se pregunta qué hacer. */
     var scaleAsk by mutableStateOf<Pair<Fit, Double>?>(null)
@@ -139,7 +140,7 @@ fun rememberPlan(ed: Ed): PlanState {
                 runCatching {
                     val lim = DxfLimits.forDevice(java.io.File(ctx.cacheDir, "planos-tmp"))
                     val d0 = f.inputStream().use { DxfReader.read(it, lim, progress = { b -> st.progress = b.toFloat() / len }, cancelled = { st.cancel }) }
-                    withXrefs(ctx, d0, file, ed.sk.project, base.xrefs, lim) { st.cancel }
+                    withXrefs(ctx, d0, file, ed.sk.project, base.xrefs, lim) { st.cancel }.let { (dd, p) -> dd.orSheet() to p }
                 }
             }
         } finally { st.busy = null; st.progress = -1f }
@@ -296,8 +297,8 @@ suspend fun attachXref(c: Context, uri: Uri, key: String, ed: Ed, st: PlanState,
 fun planColor(rgb: Int, dark: Boolean): Int = if (dark) Aci.onDark(rgb) else Aci.onMap(rgb)
 
 /**
- * El plano de fondo (sus líneas, 0.18.1, y sus textos) y las marcas de los dos puntos, encima del mapa o del papel. A lo sumo 400
- * textos a la vez, los que se alcanzan a leer. [dark]: fondo negro.
+ * El plano de fondo (sus líneas, 0.18.1, y sus textos) y las marcas de los dos puntos, encima del mapa o del papel. Los
+ * textos que no se alcanzan a leer van como rayas ([PlanTexter]). [dark]: fondo negro.
  */
 @Composable
 fun PlanOverlay(ed: Ed, st: PlanState, dark: Boolean) {
@@ -305,7 +306,7 @@ fun PlanOverlay(ed: Ed, st: PlanState, dark: Boolean) {
     val d = st.drawing
     val tw = st.texts
     val visible = remember(d, base.vis, base.freeze) { d?.let { dd -> BooleanArray(dd.layers.size) { base.visible(dd.layers[it].name, dd.layers[it].visible) } } }
-    val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val texter = remember { PlanTexter() }
     val painter = remember { PlanCanvas(1f, 1f, { it }, 0) }
     val pl = st.lines
     val v = ed.view
@@ -329,29 +330,18 @@ fun PlanOverlay(ed: Ed, st: PlanState, dark: Boolean) {
         if (tw != null && visible != null) drawIntoCanvas { c ->
             val cv = c.nativeCanvas
             val ppm = v.ppm
-            var drawn = 0
+            texter.start()
             for (i in tw.x.indices) {
                 val t = tw.t[i]
                 if (t.layer !in visible.indices || !visible[t.layer]) continue
                 if (pl != null && pl.textHidden(i, visible)) continue
                 val px = (tw.h[i] * ppm).toFloat()
-                if (px < 6f || px > 400f) continue
+                if (px < PlanTexter.TINY || px > 400f) continue
                 val p = P(tw.x[i], tw.y[i])
                 val sx = v.sx(p); val sy = v.sy(p)
-                val reach = px * (minOf(t.s.length, 60) + 2)
+                val reach = PlanTexter.reach(t, px)
                 if (sx < -reach || sy < -reach || sx > size.width + reach || sy > size.height + reach) continue
-                paint.textSize = px / 0.7f
-                paint.color = col(tw.rgb[i])
-                paint.textAlign = when (t.ha) { 1 -> Paint.Align.CENTER; 2 -> Paint.Align.RIGHT; else -> Paint.Align.LEFT }
-                val lines = t.s.split('\n')
-                val lh = px * 1.6f
-                val total = (lines.size - 1) * lh
-                val y0 = when (t.va) { 3 -> px; 2 -> px - (px + total) / 2; 1 -> -total; else -> 0f }
-                cv.save()
-                cv.rotate(v.screenDeg(tw.rot[i]), sx, sy)
-                for ((k, s) in lines.withIndex()) cv.drawText(s, sx, sy + y0 + k * lh, paint)
-                cv.restore()
-                if (++drawn >= 400) break
+                if (!texter.draw(cv, t, sx, sy, px, v.screenDeg(tw.rot[i]), col(tw.rgb[i]), 6f)) break
             }
         }
         val red = Color(0xFFD32F2F)
@@ -425,7 +415,7 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
         val r = withContext(Dispatchers.IO) {
             val d0 = f.inputStream().use { DxfReader.read(it, limits, progress = { b -> st.progress = b.toFloat() / len }, cancelled = { st.cancel }) }
             // Sus referencias externas, si en la app hay planos que se llamen igual (0.24.0).
-            withXrefs(c, d0, id!!, ed.sk.project, emptyMap(), limits) { st.cancel }.let { (dd, p) -> pasted = p; dd }
+            withXrefs(c, d0, id!!, ed.sk.project, emptyMap(), limits) { st.cancel }.let { (dd, p) -> pasted = p; dd.orSheet() }
         }
         if (r.isEmpty) throw DxfError(when {
             r.xrefUses.isNotEmpty() -> "«$name» solo trae otros planos pegados (referencias externas) que no vinieron con él. Abre primero " +
@@ -491,6 +481,8 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
         }
         ed.attachPlan(PlanBase(id0, name, How.MANUAL, 0, Fit(c0, here, u, 0.0), box), ed.sk.epsg)
     }
+    if (d.sheets.isNotEmpty()) lines += (if (d.sheets.size == 1) "Trae una hoja (como sale impreso): mírala con el botón «Hojas»."
+        else "Trae ${d.sheets.size} hojas (como sale impreso): míralas con el botón «Hojas».")
     d.info.limit?.let { lines += it }
     for (p in pasted.take(5)) lines += "Se le pegó «${p.key}», el plano del esquema «${p.from ?: p.key}», porque se llama igual. " +
         "Si no es el que va, quítalo en «Capas del plano»."
@@ -640,7 +632,10 @@ fun PlanSheet(ed: Ed, st: PlanState, onReplace: () -> Unit) {
                 Text("Opacidad", Modifier.width(88.dp))
                 Slider(b.alpha, { ed.planLook(b.copy(alpha = it)) }, Modifier.weight(1f), valueRange = 0.15f..1f)
             }
-            if (shown != null) OutlinedButton(onClick = { st.layers = true }, Modifier.heightIn(min = 48.dp)) { Text("Capas del plano") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (shown != null) OutlinedButton(onClick = { st.layers = true }, Modifier.heightIn(min = 48.dp)) { Text("Capas del plano") }
+                if (d != null && d.sheets.isNotEmpty()) OutlinedButton(onClick = { st.sheet = false; st.hojas = true }, Modifier.heightIn(min = 48.dp)) { Text("Hojas") }
+            }
             TextButton(onClick = { st.sheet = false; onReplace() }) { Text("Cambiar el plano (abrir otro DWG, DXF o LandXML)") }
             Spacer(Modifier.height(8.dp))
         }

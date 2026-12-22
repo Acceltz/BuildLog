@@ -20,7 +20,8 @@ class AciTest {
         assertEquals(rgb(255, 127, 0), Aci.rgb(30)); assertEquals(rgb(255, 191, 127), Aci.rgb(31))
         assertEquals(rgb(76, 38, 0), Aci.rgb(36)); assertEquals(rgb(38, 19, 0), Aci.rgb(38))
         assertEquals(rgb(0, 0, 255), Aci.rgb(170))
-        assertEquals(rgb(51, 51, 51), Aci.rgb(250)); assertEquals(rgb(255, 255, 255), Aci.rgb(255))
+        assertEquals(rgb(51, 51, 51), Aci.rgb(250)); // El 255 es blanco de verdad (0.27.0): un punto menos que el 7, que sobre el papel se ve negro.
+        assertEquals(rgb(254, 254, 254), Aci.rgb(255))
         // Fuera de rango: el de fábrica (blanco/negro).
         assertEquals(Aci.rgb(7), Aci.rgb(0)); assertEquals(Aci.rgb(7), Aci.rgb(999))
     }

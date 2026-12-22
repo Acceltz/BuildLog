@@ -56,7 +56,10 @@ class DxfLayer(val name: String, val rgb: Int, val off: Boolean, val frozen: Boo
  * Polilíneas: los vértices de todas en [xy] (x, y, x, y…); la i-ésima va del vértice [start] [i] al [start] [i+1]. Una cerrada repite el primero.
  * [styles] (0.24.0): el estilo de cada una ([LineStyle]: tipo de línea, grosor y si es relleno o tapa de fondo); nulo = todas continuas.
  */
-class Polys(val xy: DoubleArray, val start: IntArray, val layer: IntArray, val rgb: IntArray, val count: Int, val styles: IntArray? = null) {
+class Polys(val xy: DoubleArray, val start: IntArray, val layer: IntArray, val rgb: IntArray, val count: Int, val styles: IntArray? = null,
+            /** El ancho de cada una en unidades del dibujo (0.27.0: la polilínea con ancho de AutoCAD); 0 = una línea; nulo = ninguna tiene. */
+            val wide: FloatArray? = null) {
+    fun wide(i: Int) = wide?.get(i) ?: 0f
     fun style(i: Int) = styles?.get(i) ?: LineStyle.DEFAULT
     val vertices get() = start[count]
     fun size(i: Int) = start[i + 1] - start[i]
@@ -76,7 +79,22 @@ class Pts(val xy: DoubleArray, val layer: IntArray, val rgb: IntArray, val count
  */
 class DxfText(val x: Double, val y: Double, val h: Double, val rot: Double, val s: String, val layer: Int, val rgb: Int, val ha: Int = 0, val va: Int = 0,
               /** Cuántas polilíneas del plano van antes que este texto (0.24.0: una tapa de fondo posterior lo tapa). */
-              val order: Int = Int.MAX_VALUE)
+              val order: Int = Int.MAX_VALUE,
+              /** Lo ancho de la letra respecto a la normal (0.27.0). */
+              val wf: Float = 1f,
+              /** Lo que mide su renglón más largo en unidades del dibujo, si el archivo lo dice (0.27.0; 0 = no se sabe): se ajusta a eso. */
+              val span: Double = 0.0,
+              /** De un renglón al siguiente, en altos de letra (0.27.0; [MTEXT_LINE] por el factor de la nota en las notas de AutoCAD). */
+              val line: Float = 1.6f) {
+    /** Lo ancho que hay que dibujarla para que mida [span] (lo mide quien la dibuja, una vez). */
+    @JvmField @Volatile var scaleX = 0f
+
+    companion object {
+        const val MTEXT_LINE = 5f / 3
+        /** Lo de un renglón a otro con el factor [f] de la nota (los que no cuadran: 1). */
+        fun line(f: Double) = MTEXT_LINE * (if (f.isFinite() && f in 0.25..4.0) f.toFloat() else 1f)
+    }
+}
 
 /**
  * Un tipo de línea ya con su escala (0.24.0): [dashes] en unidades del dibujo, positivo = trazo, negativo = hueco, 0 = punto.
@@ -151,6 +169,8 @@ class DxfInfo(
     val missingMore: Int = 0,
     val xrefsMore: Int = 0,
     val readMs: Long = 0,
+    /** Cuántas hojas se pueden ver (0.27.0): si hay, lo de las presentaciones ya no es algo que falte. */
+    val sheets: Int = 0,
 )
 
 /** El plano leído. */
@@ -167,10 +187,35 @@ class DxfDrawing(val layers: List<DxfLayer>, val lines: Polys, val points: Pts, 
                   */
                  val land: co.buildlog.app.sketch.landxml.LandData? = null,
                  /** Con [DxfLimits.three]: las caras y las líneas con su altura (0.26.0); nulo si no se pidió. */
-                 val three: Plan3? = null) {
+                 val three: Plan3? = null,
+                 /** Las imágenes pegadas que vienen dentro del archivo (0.27.0). */
+                 val pics: List<PlanPic> = emptyList(),
+                 /** Sus hojas (las presentaciones de AutoCAD), en su orden (0.27.0). */
+                 val sheets: List<PlanHoja> = emptyList()) {
     /** El tipo de línea de un estilo, o nulo si es continua. */
     fun linetype(style: Int): LineType? = LineStyle.lt(style).let { if (it == 0) null else linetypes.getOrNull(it - 1) }
-    val isEmpty get() = lines.count == 0 && points.count == 0 && texts.isEmpty()
+    val isEmpty get() = lines.count == 0 && points.count == 0 && texts.isEmpty() && pics.isEmpty()
+
+    /**
+     * El plano que no tiene nada en el espacio modelo (0.27.0): lo que trae su primera hoja con algo, para que se pueda abrir; los
+     * demás, tal cual.
+     */
+    fun orSheet(): DxfDrawing {
+        if (!isEmpty) return this
+        val h = sheets.firstOrNull { !it.paper.isEmpty } ?: return this
+        val p = h.paper
+        val i = info
+        val ls = layers.map { DxfLayer(it.name, it.rgb, it.off, it.frozen) }
+        for (k in 0 until p.lines.count) ls[p.lines.layer[k]].count++
+        for (k in 0 until p.points.count) ls[p.points.layer[k]].count++
+        for (t in p.texts) ls[t.layer].count++
+        for (g in p.pics) ls[g.layer].count++
+        return DxfDrawing(ls, p.lines, p.points, p.texts, DxfInfo(i.version, i.charset, i.insUnits, null, null, i.counts, i.skipped, i.paperSpace, i.damaged, i.leftOut,
+            i.limit, i.truncated, i.warnings + "El plano no tiene nada en el espacio modelo: se muestra su hoja «${h.name}».", i.xrefs, i.missingBlocks,
+            i.missingMore, i.xrefsMore, i.readMs, i.sheets), null, blocks, p.linetypes, xrefUses, land, three, p.pics,
+            // Sus ventanas miran un espacio modelo vacío.
+            sheets.map { PlanHoja(it.name, it.paper, emptyList(), it.cut) })
+    }
 
     /** Rectángulo de todo lo dibujado (nulo si no hay nada). */
     fun box(): Box? {
@@ -179,6 +224,7 @@ class DxfDrawing(val layers: List<DxfLayer>, val lines: Polys, val points: Pts, 
         for (k in 0 until lines.vertices) add(lines.xy[2 * k], lines.xy[2 * k + 1])
         for (k in 0 until points.count) add(points.xy[2 * k], points.xy[2 * k + 1])
         for (t in texts) add(t.x, t.y)
+        for (g in pics) { add(g.ox, g.oy); add(g.ox + g.ux, g.oy + g.uy); add(g.ox + g.vx, g.oy + g.vy); add(g.ox + g.ux + g.vx, g.oy + g.uy + g.vy) }
         return if (x0 > x1) null else Box(x0, y0, x1, y1)
     }
 }
@@ -198,3 +244,25 @@ class XrefUse(val key: String, val shown: String, val a: Double, val b: Double, 
 class FileBlock(val name: String, val lines: List<DoubleArray>, val texts: List<DxfText>) {
     val vertices get() = lines.sumOf { it.size / 2 }
 }
+
+/**
+ * Una hoja del plano (0.27.0; una presentación de AutoCAD): lo dibujado en el papel ([paper]: rótulo, notas, tablas; con las mismas
+ * capas del plano) y sus ventanas [views], por las que se ve el espacio modelo. [cut]: no cupo todo.
+ */
+class PlanHoja(val name: String, val paper: DxfDrawing, val views: List<HojaVista>, val cut: Boolean = false) {
+    /** Rectángulo de la hoja: lo dibujado en el papel y sus ventanas. */
+    fun box(): Box? {
+        var b = paper.box()
+        for (v in views) if (v.on) for (k in 0 until v.clip.size / 2) {
+            val x = v.clip[2 * k]; val y = v.clip[2 * k + 1]
+            b = b?.let { Box(minOf(it.x0, x), minOf(it.y0, y), maxOf(it.x1, x), maxOf(it.y1, y)) } ?: Box(x, y, x, y)
+        }
+        return b
+    }
+}
+
+/**
+ * Una ventana de una hoja (0.27.0; VIEWPORT): [clip] su borde en el papel (x, y…), [fit] cómo pasa el espacio modelo al papel (escala
+ * y giro) y [frozen] las capas congeladas solo en ella. [on]: está encendida y mira el plano desde arriba (una vista 3D no se dibuja).
+ */
+class HojaVista(val clip: DoubleArray, val fit: Fit, val frozen: IntArray, val on: Boolean)

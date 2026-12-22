@@ -507,6 +507,7 @@ fun SketchEditor(vm: MainVm, id: String) {
     // el dibujo sobre el mapa (Estilo visual › Fondo: mapa) y el sistema de coordenadas (Configuración).
     val planMenu: @Composable ColumnScope.(() -> Unit) -> Unit = { close ->
         DropdownMenuItem(text = { Text("Datos del plano") }, onClick = { close(); ui.sheetOpen = true })
+        if (plan.drawing?.sheets?.isNotEmpty() == true) DropdownMenuItem(text = { Text("Hojas del plano") }, onClick = { close(); ed.cancel(); plan.hojas = true })
         if (plan.drawing != null) DropdownMenuItem(text = { Text("Ver en 3D") }, onClick = { close(); ed.cancel(); three = true })
         if (ed.sk.base != null) DropdownMenuItem(text = { Text("Ubicar el plano") }, onClick = { close(); plan.system = true })
         DropdownMenuItem(text = { Text("Exportar") }, onClick = { close(); ed.cancel(); ui.exportOpen = true })
@@ -540,6 +541,7 @@ fun SketchEditor(vm: MainVm, id: String) {
             onClose = { closeMeasure() }, onCopy = { copyMeasure() }, onReport = { sendMeasure() }, modifier = modifier)
     }
 
+    if (plan.hojas) plan.drawing?.let { d -> HojasDialog(ed, plan, d) { plan.hojas = false } }
     if (three) plan.drawing?.let { d -> co.buildlog.app.sketch.three.View3Dialog(ed.sk, d, me.takeIf { co.buildlog.app.sketch.landxml.LandAxes.located(ed.sk) }) { three = false } }
 
     Scaffold(topBar = {
@@ -656,6 +658,8 @@ fun SketchEditor(vm: MainVm, id: String) {
                             // Abajo a la derecha: Mi ubicación, Pantalla completa y Buscar.
                             Column(Modifier.align(Alignment.BottomEnd).padding(bottom = bottomDp + if (credit) 22.dp else 4.dp, end = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (plan.drawing?.sheets?.isNotEmpty() == true)
+                                    RoundAction("Hojas", { plan.hojas = true }) { SketchGlyph("layouts", Modifier.size(22.dp), LocalContentColor.current) }
                                 if (plan.drawing != null) RoundAction("Ver en 3D", { three = true }) { SketchGlyph("cube", Modifier.size(22.dp), LocalContentColor.current) }
                                 if (ed.showMap) RoundAction("Mi ubicación", { goMe() }) { co.buildlog.app.map.MeIcon() }
                                 RoundAction("Pantalla completa", { fullScreen = true; searching = false

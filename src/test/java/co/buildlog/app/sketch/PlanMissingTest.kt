@@ -54,7 +54,9 @@ class PlanMissingTest {
         assertEquals(listOf("TOPO"), m.xrefs)
         assertEquals(2, m.item("Notas con flecha")!!.count)
         assertEquals(1, m.item("Tapas de fondo")!!.count)
-        assertEquals(2, m.item("Hojas")!!.count)
+        // 0.27.0: lo de la presentación ya se ve en «Hojas»: no falta.
+        assertNull(m.item("Hojas"))
+        assertEquals(2, d.info.paperSpace); assertEquals(1, d.sheets.size)
     }
 
     @Test fun elDxfSinFaltantesNoAvisa() {

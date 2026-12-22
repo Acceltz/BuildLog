@@ -435,6 +435,42 @@ class DwgLector024Test {
         assertTrue(d.on("FOTO").none { d.lines.x(it, 0) == 80.0 })
     }
 
+    /** 0.27.0: una hoja con su ventana girada en cero, a 1:10, y una tapa de fondo sin foto guardada, dibujada con sus propios datos. */
+    @Test fun hojaConVentana_yTapaPropia() {
+        val dwg = Dwg().apply {
+            classes += 500 to "WIPEOUT"
+            layer(0x10, "0", 0x1C); layer(0x11, "COTAS", 0x1C); layer(0x12, "TAPA", 0x1C)
+            ltype(0x1C, "Continuous", 0.0)
+            block(0x1F, "*Model_Space"); block(0x20, "*Paper_Space")
+            ent(19, 0x30, 0x10) { bit(1); rd(500.0); dd(600.0); rd(400.0); dd(400.0) }
+            // Origen (10, 10), lados de 4 × 2, sin recorte.
+            ent(500, 0x31, 0x12) { bl(0); bd3(10.0, 10.0); bd3(4.0, 0.0); bd3(0.0, 2.0); rd(1.0); rd(1.0); bs(7); bit(0); rc(50); rc(50); rc(0); bs(1); rd(-0.5); rd(-0.5); rd(0.5); rd(0.5) }
+            ent(19, 0x40, 0x10, paper = true) { bit(1); rd(0.0); dd(100.0); rd(0.0); dd(0.0) }
+            fun view(handle: Long, cx: Double, cy: Double, w: Double, h: Double, vx: Double, vy: Double, vh: Double, frozen: Long = 0) =
+                ent(34, handle, 0x10, paper = true, refs = { if (frozen != 0L) h(5, frozen) }) {
+                    bd3(cx, cy); bd(w); bd(h); bd3(0.0, 0.0); bd3(0.0, 0.0, 1.0); bd(0.0); bd(vh); bd(50.0); bd(0.0); bd(0.0); bd(0.0)
+                    rd(vx); rd(vy); repeat(6) { rd(0.0) }; bs(1000); bl(if (frozen != 0L) 1 else 0); bl(32800); tv(""); rc(0)
+                }
+            view(0x41, 50.0, 40.0, 100.0, 80.0, 50.0, 40.0, 80.0)
+            view(0x42, 60.0, 50.0, 80.0, 40.0, 500.0, 400.0, 400.0, frozen = 0x11)
+        }
+        val d = DwgReader.parse(dwg.sections(header(Ver.R2000, 1.0)))
+        assertEquals(1, d.on("0").size)
+        val tapa = d.on("TAPA").single()
+        assertTrue("es una tapa", d.lines.style(tapa) and LineStyle.WIPEOUT != 0)
+        val ps = d.lines.pts(tapa)
+        assertEquals(10.0, ps.minOf { it.x }, 1e-9); assertEquals(14.0, ps.maxOf { it.x }, 1e-9)
+        assertEquals(10.0, ps.minOf { it.y }, 1e-9); assertEquals(12.0, ps.maxOf { it.y }, 1e-9)
+        val h = d.sheets.single()
+        assertEquals(1, h.paper.lines.count)
+        val v = h.views.single()
+        assertTrue(v.on)
+        assertEquals(0.1, v.fit.scale, 1e-12)
+        assertEquals("COTAS", d.layers[v.frozen.single()].name)
+        assertEquals(70.0, v.fit.map(co.buildlog.app.sketch.P(600.0, 400.0)).x, 1e-9)
+        assertEquals(0, d.info.damaged)
+    }
+
     @Test fun encabezadoQueNoCuadra_escalaUno() {
         val seen = Seen()
         val d = DwgReader.parse(sample().sections(header(Ver.R2000, 2.0, shadedge = 9)), probe = seen)
@@ -459,5 +495,16 @@ class DwgLector024Test {
             catch (e: Throwable) { throw AssertionError("caso $k: $e", e) }
         }
         assertTrue("tardó demasiado", (System.nanoTime() - t0) / 1_000_000 < 60_000)
+    }
+
+    /** El orden de dibujo de un plano enorme (0.27.0): lo mismo que un mapa de siempre, sin un objeto por número. */
+    @Test fun longMap_igualQueUnMapa_yCabeEnPocaMemoria() {
+        val r = kotlin.random.Random(27); val m = LongMap(); val h = HashMap<Long, Long>()
+        assertTrue(m.isEmpty()); assertEquals(7L, m.get(5, 7))
+        repeat(40_000) { val k = if (it % 3 == 0) r.nextLong() else r.nextLong(1, 30_000); val v = r.nextLong(); if (k != 0L) { m.put(k, v); h[k] = v } }
+        assertEquals(h.size, m.size)
+        for ((k, v) in h) assertEquals(v, m.get(k, v + 1))
+        for (k in 30_000L..40_000L) assertEquals(h[k] ?: -1L, m.get(k, -1L))
+        m.clear(); assertEquals(0, m.size); assertEquals(3L, m.get(h.keys.first(), 3))
     }
 }

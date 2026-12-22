@@ -88,7 +88,8 @@ object PlanMissing {
         }
         val items = ArrayList<Item>()
         for ((name, n) in grouped.entries.sortedByDescending { it.value }) items += Item(name, n)
-        if (info.paperSpace > 0) items += Item(SHEETS, info.paperSpace, "Cosas dibujadas en las presentaciones; el plano muestra solo el espacio modelo.")
+        // Desde la 0.27.0 se ven en «Hojas»: solo cuentan si no se pudo armar ninguna.
+        if (info.paperSpace > 0 && info.sheets == 0) items += Item(SHEETS, info.paperSpace, "Cosas dibujadas en las presentaciones; el plano muestra solo el espacio modelo.")
         if (civil > 0) items += Item(CIVIL, civil, CIVIL_TIP)
         if (others > 0) items += Item(OTHERS, others)
         // Bloques que se usan y no vienen en el archivo; los nombres de más (tope) se cuentan aparte: «y N más». Lo mismo con las

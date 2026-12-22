@@ -72,6 +72,7 @@ object PlanCut {
         val counts = IntArray(d.layers.size)
         val ls = d.lines
         val xy = DArr(); val start = IArr(); val lay = IArr(); val rgb = IArr(); val sty = IArr()
+        val wide = if (ls.wide == null) null else FloatArrayBuilder()
         // Cuántos pedazos van antes de cada polilínea (para el orden de los textos).
         val before = IntArray(ls.count + 1)
         // El relleno de ahora: dónde empiezan sus pedazos y si el borde lo cortó.
@@ -96,7 +97,7 @@ object PlanCut {
                     if (g.inside(ax + (bx - ax) * m, ay + (by - ay) * m)) {
                         val ex = ax + (bx - ax) * t; val ey = ay + (by - ay) * t
                         if (!open) {
-                            start.add(xy.n / 2); lay.add(ls.layer[i]); rgb.add(ls.rgb[i]); sty.add(st)
+                            start.add(xy.n / 2); lay.add(ls.layer[i]); rgb.add(ls.rgb[i]); sty.add(st); wide?.add(ls.wide(i))
                             if (ls.layer[i] in counts.indices) counts[ls.layer[i]]++
                             xy.add(ax + (bx - ax) * prev); xy.add(ay + (by - ay) * prev)
                             open = true
@@ -131,11 +132,14 @@ object PlanCut {
             if (ps.layer[i] in counts.indices) counts[ps.layer[i]]++
         }
         val texts = d.texts.filter { t -> g.inside(t.x, t.y).also { if (it && t.layer in counts.indices) counts[t.layer]++ } }
-            .map { t -> if (t.order !in 0..ls.count) t else DxfText(t.x, t.y, t.h, t.rot, t.s, t.layer, t.rgb, t.ha, t.va, before[t.order]) }
+            .map { t -> if (t.order !in 0..ls.count) t else DxfText(t.x, t.y, t.h, t.rot, t.s, t.layer, t.rgb, t.ha, t.va, before[t.order], t.wf, t.span, t.line) }
+        // Las imágenes, enteras, si su centro queda adentro (0.27.0).
+        val pics = d.pics.filter { q -> g.inside(q.ox + (q.ux + q.vx) / 2, q.oy + (q.uy + q.vy) / 2).also { if (it && q.layer in counts.indices) counts[q.layer]++ } }
+            .map { q -> if (q.order !in 0..ls.count) q else PlanPic(q.data, q.ox, q.oy, q.ux, q.uy, q.vx, q.vy, q.layer, before[q.order]) }
         val layers = d.layers.mapIndexed { i, l -> DxfLayer(l.name, l.rgb, l.off, l.frozen).also { it.count = counts[i] } }
         return DxfDrawing(layers, Polys(xy.a.copyOf(xy.n), start.a.copyOf(start.n), lay.a.copyOf(lay.n), rgb.a.copyOf(rgb.n), lay.n,
-            if (ls.styles == null) null else sty.a.copyOf(sty.n)),
-            Pts(pxy.a.copyOf(pxy.n), play.a.copyOf(play.n), prgb.a.copyOf(prgb.n), play.n), texts, d.info, d.geo, linetypes = d.linetypes, land = d.land)
+            if (ls.styles == null) null else sty.a.copyOf(sty.n), wide?.toArray()),
+            Pts(pxy.a.copyOf(pxy.n), play.a.copyOf(play.n), prgb.a.copyOf(prgb.n), play.n), texts, d.info, d.geo, linetypes = d.linetypes, land = d.land, pics = pics, sheets = d.sheets)
     }
 
     /** Si algo de [d] queda dentro de [poly] (para no aceptar un recorte vacío). Sale con lo primero que encuentra. */

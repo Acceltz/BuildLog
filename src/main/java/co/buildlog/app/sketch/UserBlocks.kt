@@ -138,7 +138,8 @@ object BlockImport {
                 val s = ls.start[i]; val e = ls.start[i + 1]
                 DoubleArray(2 * (e - s)) { k -> if (k % 2 == 0) ls.xy[2 * s + k] - bx else ls.xy[2 * s + k] - by }
             }
-            val texts = d.texts.map { t -> co.buildlog.app.sketch.dxfin.DxfText(t.x - bx, t.y - by, t.h, t.rot, t.s, t.layer, t.rgb, t.ha, t.va) }
+            val texts = d.texts.map { t -> co.buildlog.app.sketch.dxfin.DxfText(t.x - bx, t.y - by, t.h, t.rot, t.s, t.layer, t.rgb, t.ha, t.va,
+                wf = t.wf, span = t.span, line = t.line) }
             out.add(0, Found(WHOLE, lines, texts, whole = true))
         }
         return out

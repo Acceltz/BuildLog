@@ -79,7 +79,7 @@ object PlanShot {
         return bmp
     }
 
-    /** Las líneas y los textos del plano recibido (como [PlanOverlay]: a lo sumo 400 textos, los que se alcanzan a leer). */
+    /** Las líneas y los textos del plano recibido (como [PlanOverlay]). */
     private fun drawPlan(cv: Canvas, w: Int, h: Int, v: View2D, dp: Float, dark: Boolean, pl: PlanPaint) {
         val a = (pl.alpha * 255).toInt().coerceIn(0, 255)
         fun col(rgb: Int) = (if (pl.gray) 0x8A8A8A else planColor(rgb, dark)) or (a shl 24)
@@ -88,31 +88,19 @@ object PlanShot {
         painter.cv = cv
         pl.lines?.draw(v, pl.fit, w.toFloat(), h.toFloat(), pl.visible, painter)
         val tw = pl.texts ?: return
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val tx = PlanTexter().apply { start() }
         val ppm = v.ppm
-        var drawn = 0
         for (i in tw.x.indices) {
             val t = tw.t[i]
             if (t.layer !in pl.visible.indices || !pl.visible[t.layer]) continue
             if (pl.lines?.textHidden(i, pl.visible) == true) continue
             val px = (tw.h[i] * ppm).toFloat()
-            if (px < 2.2f * dp || px > 400f) continue
+            if (px < PlanTexter.TINY || px > 400f) continue
             val p = P(tw.x[i], tw.y[i])
             val sx = v.sx(p); val sy = v.sy(p)
-            val reach = px * (minOf(t.s.length, 60) + 2)
+            val reach = PlanTexter.reach(t, px)
             if (sx < -reach || sy < -reach || sx > w + reach || sy > h + reach) continue
-            paint.textSize = px / 0.7f
-            paint.color = col(tw.rgb[i])
-            paint.textAlign = when (t.ha) { 1 -> Paint.Align.CENTER; 2 -> Paint.Align.RIGHT; else -> Paint.Align.LEFT }
-            val lines = t.s.split('\n')
-            val lh = px * 1.6f
-            val total = (lines.size - 1) * lh
-            val y0 = when (t.va) { 3 -> px; 2 -> px - (px + total) / 2; 1 -> -total; else -> 0f }
-            cv.save()
-            cv.rotate(v.screenDeg(tw.rot[i]), sx, sy)
-            for ((k, s) in lines.withIndex()) cv.drawText(s, sx, sy + y0 + k * lh, paint)
-            cv.restore()
-            if (++drawn >= 400) break
+            if (!tx.draw(cv, t, sx, sy, px, v.screenDeg(tw.rot[i]), col(tw.rgb[i]), 2.2f * dp)) break
         }
     }
 
