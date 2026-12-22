@@ -67,6 +67,134 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
 
     fun fin(v: Double): Double { if (!v.isFinite()) throw Bad(); return v }
 
+    // ---------- lo que tiene altura (0.26.0) ----------
+    /** Las caras y las líneas con su altura; nulo si no se pidieron ([DxfLimits.three]): entonces nada de esto corre. */
+    val acc3 = if (lim.three) Acc3(lim.maxVertices) else null
+    /** La altura de cada punto de [tmp], cuando no es la misma para todos (solo con [acc3]). */
+    val tz = DArr(0)
+
+    /** Dónde se guarda: lo del espacio modelo va directo al resultado; lo de un bloque, con él (sin capa ni color resueltos). */
+    private fun soup(bag: Bag): Soup3 = if (bag === scratch) acc3!!.out else bag.up3 ?: Soup3(Acc3.FAR).also { bag.up3 = it }
+    private fun rgb3(bag: Bag, lay: Int, col: Int) = if (bag === scratch) resolve(col, lay, -1) else col
+
+    /** La línea de [tmp] con su altura: cada punto a la de [zs] (uno por punto; nulo = 0) y pasado por [m] (nulo = ya está en el mundo). */
+    fun line3(bag: Bag, lay: Int, col: Int, m: Xf3?, zs: DArr? = null) {
+        val a = acc3 ?: return
+        val n = tmp.n / 2
+        if (n < 2 || (zs != null && zs.n != n) || !a.begin(soup(bag))) return
+        for (k in 0 until n) {
+            val x = tmp.a[2 * k]; val y = tmp.a[2 * k + 1]; val z = if (zs != null) zs.a[k] else 0.0
+            if (m == null) a.pt(x, y, z) else a.pt(m.x(x, y, z), m.y(x, y, z), m.z(x, y, z))
+        }
+        a.end(lay, rgb3(bag, lay, col))
+    }
+
+    /** Un triángulo con sus puntas pasadas por [m] (nulo = ya están en el mundo). */
+    fun face3(bag: Bag, lay: Int, col: Int, m: Xf3?, ax: Double, ay: Double, az: Double, bx: Double, by: Double, bz: Double,
+              cx: Double, cy: Double, cz: Double) {
+        val a = acc3 ?: return
+        val s = soup(bag); val c = rgb3(bag, lay, col)
+        if (m == null) a.face(s, lay, c, ax, ay, az, bx, by, bz, cx, cy, cz)
+        else a.face(s, lay, c, m.x(ax, ay, az), m.y(ax, ay, az), m.z(ax, ay, az), m.x(bx, by, bz), m.y(bx, by, bz), m.z(bx, by, bz),
+            m.x(cx, cy, cz), m.y(cx, cy, cz), m.z(cx, cy, cz))
+    }
+
+    /** El triángulo de los vértices [i], [j] y [k] (desde 0) de la lista [xy] con sus alturas [zs]; con uno que no está, no va. */
+    fun face3(bag: Bag, lay: Int, col: Int, xy: DArr, zs: DArr, i: Int, j: Int, k: Int) {
+        val nv = min(xy.n / 2, zs.n)
+        if (i !in 0 until nv || j !in 0 until nv || k !in 0 until nv) return
+        face3(bag, lay, col, null, xy.a[2 * i], xy.a[2 * i + 1], zs.a[i], xy.a[2 * j], xy.a[2 * j + 1], zs.a[j], xy.a[2 * k], xy.a[2 * k + 1], zs.a[k])
+    }
+
+    /**
+     * Una cara de una malla de caras (POLYLINE): sus [c] números de vértice en [q] (desde 1; el signo solo dice si la arista se ve). Con
+     * dos es una línea.
+     */
+    fun polyface3(bag: Bag, lay: Int, col: Int, xy: DArr, zs: DArr, q: IntArray, c: Int) {
+        if (acc3 == null) return
+        fun v(j: Int) = abs(q[j]) - 1
+        if (c == 2) {
+            val i = v(0); val j = v(1)
+            if (i !in 0 until zs.n || j !in 0 until zs.n || 2 * max(i, j) + 1 >= xy.n) return
+            tmp.clear(); tmp.add(xy.a[2 * i]); tmp.add(xy.a[2 * i + 1]); tmp.add(xy.a[2 * j]); tmp.add(xy.a[2 * j + 1])
+            tz.clear(); tz.add(zs.a[i]); tz.add(zs.a[j])
+            line3(bag, lay, col, null, tz)
+        }
+        for (j in 2 until c) face3(bag, lay, col, xy, zs, v(0), v(j - 1), v(j))
+    }
+
+    /** Las caras de una malla de [m] × [n] vértices ([xy] y [zs], fila por fila), con la tira que la cierra en cada dirección. */
+    fun grid3(bag: Bag, lay: Int, col: Int, xy: DArr, zs: DArr, m: Int, n: Int, closedM: Boolean, closedN: Boolean) {
+        if (acc3 == null) return
+        for (r in 0 until if (closedM && m > 2) m else m - 1) for (c in 0 until if (closedN && n > 2) n else n - 1) {
+            val r1 = (r + 1) % m; val c1 = (c + 1) % n
+            face3(bag, lay, col, xy, zs, r * n + c, r * n + c1, r1 * n + c1)
+            face3(bag, lay, col, xy, zs, r * n + c, r1 * n + c1, r1 * n + c)
+        }
+    }
+
+    /** Un SOLID o TRACE: su contorno está en [tmp] (cuatro puntas y otra vez la primera), en el plano de [m]; [thick]: su grosor (39). */
+    fun solid3(bag: Bag, lay: Int, col: Int, m: Xf3, thick: Double) {
+        if (acc3 == null || tmp.n < 8) return
+        fun x(k: Int) = tmp.a[2 * (k % 4)]
+        fun y(k: Int) = tmp.a[2 * (k % 4) + 1]
+        val th = if (thick.isFinite()) thick else 0.0
+        for (z in if (th == 0.0) doubleArrayOf(0.0) else doubleArrayOf(0.0, th)) {
+            face3(bag, lay, col, m, x(0), y(0), z, x(1), y(1), z, x(2), y(2), z)
+            face3(bag, lay, col, m, x(0), y(0), z, x(2), y(2), z, x(3), y(3), z)
+        }
+        if (th != 0.0) for (k in 0 until 4) {
+            face3(bag, lay, col, m, x(k), y(k), 0.0, x(k + 1), y(k + 1), 0.0, x(k + 1), y(k + 1), th)
+            if (x(k) != x(k + 1) || y(k) != y(k + 1)) face3(bag, lay, col, m, x(k), y(k), 0.0, x(k + 1), y(k + 1), th, x(k), y(k), th)
+        }
+    }
+
+    /**
+     * La altura de un INSERT: su extrusión, su punto con [z], su giro (grados) y su escala [sz]. Nulo: no tiene nada especial (o no se
+     * pidió el 3D). Dentro de un bloque cuenta en el tope de las líneas; lo que no cabe, o con la altura dañada, no va al 3D.
+     */
+    fun insert3(bag: Bag, nx: Double, ny: Double, nz: Double, x: Double, y: Double, z: Double, deg: Double, sz: Double): Up3? {
+        val a = acc3 ?: return null
+        if (!a.ok(z) || !a.ok(sz)) return Up3.NONE
+        val k = if (sz == 0.0) 1.0 else sz
+        if (z == 0.0 && k == 1.0 && Xf3.up(nx, ny, nz)) return null
+        if (bag !== scratch && !a.keepInsert()) return Up3.NONE
+        return Up3(Xf3.insert(nx, ny, nz, x, y, z, deg), k)
+    }
+
+    /** Lo del bloque [s] con su altura, al resultado, pasado por [m]; la capa «0» y el color «por bloque» como en [expand]. */
+    private fun expand3(s: Soup3, m: Xf3, pLayer: Int, pColor: Int) {
+        val a = acc3 ?: return
+        fun lay(l: Int) = if (l == 0 && pLayer >= 0) pLayer else l
+        var q = -1
+        for (i in 0 until s.faces) {
+            if (a.faceFull) { a.leftOut += s.faces - i; break }
+            while (q + 1 < s.faceFrom.at.n && s.faceFrom.at.a[q + 1] <= i) q++
+            val ox = s.faceFrom.o.a[3 * q]; val oy = s.faceFrom.o.a[3 * q + 1]; val oz = s.faceFrom.o.a[3 * q + 2]
+            val f = s.face.a; val k = 9 * i
+            val ax = ox + f[k]; val ay = oy + f[k + 1]; val az = oz + f[k + 2]
+            val bx = ox + f[k + 3]; val by = oy + f[k + 4]; val bz = oz + f[k + 5]
+            val cx = ox + f[k + 6]; val cy = oy + f[k + 7]; val cz = oz + f[k + 8]
+            val l = lay(s.faceLayer.a[i])
+            a.face(a.out, l, resolve(s.faceRgb.a[i], l, pColor), m.x(ax, ay, az), m.y(ax, ay, az), m.z(ax, ay, az),
+                m.x(bx, by, bz), m.y(bx, by, bz), m.z(bx, by, bz), m.x(cx, cy, cz), m.y(cx, cy, cz), m.z(cx, cy, cz), charge = true)
+        }
+        q = -1
+        for (i in 0 until s.lines) {
+            if (a.lineFull) { a.leftOut += s.lines - i; break }
+            while (q + 1 < s.lineFrom.at.n && s.lineFrom.at.a[q + 1] <= i) q++
+            val ox = s.lineFrom.o.a[3 * q]; val oy = s.lineFrom.o.a[3 * q + 1]; val oz = s.lineFrom.o.a[3 * q + 2]
+            a.begin(a.out)
+            val from = s.start.a[i]; val to = s.start.a[i + 1]
+            for (k in from until to) {
+                val x = ox + s.line.a[3 * k]; val y = oy + s.line.a[3 * k + 1]; val z = oz + s.line.a[3 * k + 2]
+                a.pt(m.x(x, y, z), m.y(x, y, z), m.z(x, y, z))
+            }
+            val l = lay(s.lineLayer.a[i])
+            a.end(l, resolve(s.lineRgb.a[i], l, pColor), charge = to - from)
+        }
+    }
+
     // ---------- tipos de línea y grosores (0.24.0) ----------
     /** Los tipos de línea del archivo, a escala 1 (el número de cada uno es su posición + 1). */
     private val ltBase = ArrayList<LineType>()
@@ -231,24 +359,34 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     fun polyFrom(bag: Bag, xs: DArr, bs: DArr, closed: Boolean, xf: Xf, lay: Int, col: Int) = polyFrom(bag, xs, bs, closed, xf, lay, col, RAW_BYLAYER, 1.0)
 
     /** Lo mismo con su estilo sin resolver [st] y su escala de tipo de línea [lts] (0.24.0). */
-    fun polyFrom(bag: Bag, xs: DArr, bs: DArr, closed: Boolean, xf: Xf, lay: Int, col: Int, st: Int, lts: Double) {
+    fun polyFrom(bag: Bag, xs: DArr, bs: DArr, closed: Boolean, xf: Xf, lay: Int, col: Int, st: Int, lts: Double) =
+        polyFrom(bag, xs, bs, closed, xf, lay, col, st, lts, null, null)
+
+    /** Lo mismo con su altura (0.26.0): su plano en el espacio [m3], o la de cada punto [zs] (en el mundo). */
+    fun polyFrom(bag: Bag, xs: DArr, bs: DArr, closed: Boolean, xf: Xf, lay: Int, col: Int, st: Int, lts: Double, m3: Xf3?, zs: DArr?) {
         val m = xs.n / 2
         if (m < 2) return
+        val up = acc3 != null && zs != null && zs.n == m
+        if (up) { tz.clear(); tz.add(zs!!.a[0]) }
         tmp.clear()
         tmp.add(xs.a[0]); tmp.add(xs.a[1])
         val segs = if (closed) m else m - 1
         for (s in 0 until segs) {
             val j = (s + 1) % m
+            val n0 = tmp.n
             bulgeTo(xs.a[2 * s], xs.a[2 * s + 1], xs.a[2 * j], xs.a[2 * j + 1], bs.a[s])
+            if (up) { val c = (tmp.n - n0) / 2; for (k in 1..c) tz.add(if (k == c) zs!!.a[j] else zs!!.a[s] + (zs.a[j] - zs.a[s]) * k / c) }
         }
         addPoly(bag, xf, lay, col, st, lts)
+        if (up) line3(bag, lay, col, null, tz) else if (m3 != null) line3(bag, lay, col, m3)
     }
 
     /**
      * Elipse de centro ([cx], [cy]) y eje mayor ([mx], [my], [mz]) (los dos en el mundo), con su [ratio] y su extrusión, de [t0] a
-     * [t1] (rad), a [tmp].
+     * [t1] (rad), a [tmp]. [cz]: la altura del centro; la de cada punto queda en [tz] si se pidió el 3D.
      */
-    fun ellipse(cx: Double, cy: Double, mx: Double, my: Double, mz: Double, ratio: Double, t0: Double, t1: Double, nx: Double, ny: Double, nz: Double) {
+    fun ellipse(cx: Double, cy: Double, mx: Double, my: Double, mz: Double, ratio: Double, t0: Double, t1: Double, nx: Double, ny: Double, nz: Double,
+                cz: Double = 0.0) {
         val s0 = t0 % (2 * PI)
         val sw = sweep(s0, t1 % (2 * PI))
         // Eje menor = (N × M)·razón.
@@ -261,6 +399,10 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             val t = s0 + sw * i / k
             tmp.add(cx + cos(t) * mx + sin(t) * vx); tmp.add(cy + cos(t) * my + sin(t) * vy)
         }
+        if (acc3 == null) return
+        val vz = (nx * my - ny * mx) * ratio
+        tz.clear()
+        for (i in 0..k) { val t = s0 + sw * i / k; tz.add(cz + cos(t) * mz + sin(t) * vz) }
     }
 
     /**
@@ -276,6 +418,24 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         } else if (fit.n >= 4) for (i in 0 until fit.n) tmp.add(fit.a[i])
         else for (i in 0 until ctl.n) tmp.add(ctl.a[i])
         if (closed && tmp.n >= 4 && (tmp.a[0] != tmp.a[tmp.n - 2] || tmp.a[1] != tmp.a[tmp.n - 1])) { tmp.add(tmp.a[0]); tmp.add(tmp.a[1]) }
+    }
+
+    /**
+     * La curva que [spline] dejó en [tmp], con su altura: la misma cuenta con las alturas de sus puntos ([ctlZ], [fitZ]) en lugar de
+     * x, y (los puntos salen en los mismos lugares, porque dependen de los nudos y los pesos).
+     */
+    fun spline3(bag: Bag, lay: Int, col: Int, deg: Int, knots: DArr, ctl: DArr, w: DArr?, fit: DArr, ctlZ: DArr, fitZ: DArr) {
+        if (acc3 == null || 2 * ctlZ.n != ctl.n || 2 * fitZ.n != fit.n) return
+        fun pairs(z: DArr) = DArr(2 * z.n).also { for (k in 0 until z.n) { it.add(z.a[k]); it.add(0.0) } }
+        val xy = tmp.a.copyOf(tmp.n)
+        spline(deg, knots, pairs(ctlZ), w, pairs(fitZ), false)
+        tz.clear()
+        for (k in 0 until tmp.n / 2) tz.add(tmp.a[2 * k])
+        // La cerrada termina en su primer punto.
+        if (tz.n > 0 && tz.n + 1 == xy.size / 2) tz.add(tz.a[0])
+        tmp.clear()
+        for (v in xy) tmp.add(v)
+        line3(bag, lay, col, null, tz)
     }
 
     /** La curva NURBS por el algoritmo de De Boor: 16 puntos por tramo de nudos (a lo sumo 4.000). */
@@ -381,10 +541,14 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
      * capa (número en [layers]) de cada número de capa de la foto, en el orden de la tabla de capas del archivo; [ltOrder]: lo mismo
      * con los tipos de línea (números de [linetype], [LT_BYLAYER] o [LT_BYBLOCK]); nulos = los de la entidad. [wipeout]: es una
      * tapa de fondo (sus polígonos tapan lo de antes y no tienen borde). Devuelve cuántas cosas se dibujaron (0 = nada: el lector la
-     * cuenta como no dibujada). Datos que no cuadran: [Bad].
+     * cuenta como no dibujada). Datos que no cuadran: [Bad]. [up]: si lo suyo va también al 3D (las tapas de fondo y las notas no).
      */
     fun proxy(bag: Bag, data: ByteArray, off: Int, len: Int, xf: Xf, lay: Int, col: Int, st: Int, lts: Double,
-              layerOrder: IntArray?, ltOrder: IntArray?, wipeout: Boolean): Int {
+              layerOrder: IntArray?, ltOrder: IntArray?, wipeout: Boolean, up: Boolean = true): Int {
+        val a3 = if (up && !wipeout) acc3 else null
+        // Lo del 3D no pasa por lo guardado aparte (contaría en [MARKER_OPS]): si la foto es un marcador, se quita.
+        val had3 = a3?.mark(soup(bag))
+        val m3 = if (xf.identity) null else Xf3.flat(xf)
         // Lo primero de la foto va aparte, en su orden: una foto que es solo un marcador (un recuadro y el nombre técnico de la
         // clase de AutoCAD, que AutoCAD guarda cuando el objeto no supo dibujarse) no se pone, y el lector dibuja el objeto a su
         // manera. Lo demás va directo a [bag] (revisión final: una superficie de Civil 3D con un millón de triángulos, guardada
@@ -461,13 +625,27 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
                 }
             }
             override fun lineweight(lw: Int) { this.lw = if (lw == LW_BYBLOCK) LineStyle.lw(st) else lw }
+            override val three get() = a3 != null
+            override fun line3(xy: DoubleArray, z: DoubleArray, count: Int, closed: Boolean, fill: Boolean) {
+                // Un relleno blanco es una tapa de fondo: no va.
+                if (a3 == null || (fill && white) || !a3.begin(soup(bag))) return
+                for (j in 0 until if (closed) count + 1 else count) {
+                    val k = j % count
+                    val x = xy[2 * k]; val y = xy[2 * k + 1]
+                    if (m3 == null) a3.pt(x, y, z[k]) else a3.pt(m3.x(x, y, z[k]), m3.y(x, y, z[k]), m3.z(x, y, z[k]))
+                }
+                a3.end(l, rgb3(bag, l, c))
+            }
+            override fun face3(ax: Double, ay: Double, az: Double, bx: Double, by: Double, bz: Double, cx: Double, cy: Double, cz: Double, fill: Boolean) {
+                if (!(fill && white)) this@PlanBuilder.face3(bag, l, c, m3, ax, ay, az, bx, by, bz, cx, cy, cz)
+            }
         }
         try {
             ProxyGraphics.decode(data, off, len, tol, sink)
             // Una foto corta: entera aparte, ya se sabe que no es un marcador.
             if (!marker) for (o in ops) put(o)
         } catch (e: ProxyStop) {}
-        if (marker) return 0
+        if (marker) { if (had3 != null) a3?.undo(soup(bag), had3); return 0 }
         limit?.let { msg ->
             // Lo que alcanzó a entrar se dibuja, y el plano dice que llegó al tope.
             flush()
@@ -596,7 +774,7 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
     fun flush() {
         if (scratch.isEmpty) return
         hitNow = false
-        expand(scratch, Xf.ID, -1, BYLAYER, 0, -1, 1.0, -1)
+        expand(scratch, Xf.ID, -1, BYLAYER, 0, -1, 1.0, -1, if (acc3 != null) Xf3.ID else null)
         if (hitNow) leftOut++
         scratch.clear()
     }
@@ -607,10 +785,12 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         else -> c
     }
 
-    /** [pLt], [pLts] y [pLw]: tipo de línea, su escala y grosor del INSERT de este bloque (−1: espacio modelo), para lo «por bloque». */
-    private fun expand(bag: Bag, xf: Xf, pLayer: Int, pColor: Int, depth: Int, pLt: Int, pLts: Double, pLw: Int) {
+    /** [pLt], [pLts] y [pLw]: tipo de línea, su escala y grosor del INSERT de este bloque (−1: espacio modelo), para lo «por bloque».
+     * [m3]: la misma [xf] en el espacio, para lo que tiene altura; nulo si no se pidió el 3D o esta rama no va en él. */
+    private fun expand(bag: Bag, xf: Xf, pLayer: Int, pColor: Int, depth: Int, pLt: Int, pLts: Double, pLw: Int, m3: Xf3?) {
         if (full) return
         if (!step()) return
+        if (m3 != null) bag.up3?.let { expand3(it, m3, pLayer, pColor) }
         // Lo que agranda el bloque: los trazos de los tipos de línea crecen con él.
         val xfScale = sqrt(abs(xf.a * xf.d - xf.b * xf.c)).takeIf { it.isFinite() && it > 0 } ?: 1.0
         // Polilíneas.
@@ -697,11 +877,14 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             val iLt = insertLt(ins.style, lay, pLt)
             val iLts = ins.lts * (if (LineStyle.lt(ins.style) == LT_BYBLOCK) pLts else 1.0)
             val iLw = insertLw(ins.style, lay, pLw)
+            val up = ins.up
+            val i3 = if (m3 == null || up === Up3.NONE) null else m3.after(up?.m ?: Xf3.flat(ins.xf))
             val base = Xf.move(-def.bx, -def.by)
             val sc = Xf.scale(ins.sx, ins.sy)
             for (r in 0 until ins.rows) for (c in 0 until ins.cols) {
                 val cell = xf.after(ins.xf).after(Xf.move(c * ins.colSp, r * ins.rowSp)).after(sc).after(base)
-                expand(def.bag, cell, lay, col, depth + 1, iLt, iLts, iLw)
+                expand(def.bag, cell, lay, col, depth + 1, iLt, iLts, iLw,
+                    i3?.cell(c * ins.colSp, r * ins.rowSp, ins.sx, ins.sy, up?.sz ?: 1.0, def.bx, def.by, def.bz))
                 if (full) return
             }
         }
@@ -747,7 +930,8 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         val info = DxfInfo(version, charset, insUnits, extMin, extMax, counts, skipped, paper, damaged, leftOut, limitMsg, truncated, warnings.toList(),
             xrefs = xrefNames.values.toList(), missingBlocks = blockNames.values.toList(), missingMore = blockMore.size,
             xrefsMore = xrefMore.size, readMs = (System.nanoTime() - t0) / 1_000_000)
-        return DxfDrawing(ls, lines, pts, texts, info, geo, if (lim.blocks) fileBlocks() else emptyList(), ltOut.toList(), xrefUses.toList())
+        return DxfDrawing(ls, lines, pts, texts, info, geo, if (lim.blocks) fileBlocks() else emptyList(), ltOut.toList(), xrefUses.toList(),
+            three = acc3?.build())
     }
 
     /** Los bloques con nombre, cada uno desarmado y con su punto base en (0, 0) (0.19.0). A lo sumo [MAX_FILE_BLOCKS]. */

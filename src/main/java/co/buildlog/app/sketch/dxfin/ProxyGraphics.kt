@@ -5,7 +5,7 @@ import kotlin.math.*
 
 /**
  * Lo que sale de la «foto guardada» de un objeto (0.24.0): el lector lo pasa a su bolsa con [PlanBuilder.proxy]. Las coordenadas
- * llegan ya en el mundo del objeto (con las transformaciones de la propia foto aplicadas), en x, y (la z se descarta).
+ * llegan ya en el mundo del objeto (con las transformaciones de la propia foto aplicadas), en x, y; las alturas, solo si las pide ([three], 0.26.0).
  */
 internal interface ProxySink {
     /** Polilínea de [count] puntos (x, y, x, y… en [xy]); [closed]: cerrada; [fill]: polígono relleno. */
@@ -25,6 +25,16 @@ internal interface ProxySink {
     fun linetype(index: Int)
     /** Grosor sin resolver: centésimas de mm (0 a 211), [LW_BYLAYER], [LW_BYBLOCK] o [LW_DEFAULT]. */
     fun lineweight(lw: Int)
+
+    /** Si quiere también lo que tiene altura ([line3] y [face3]); si no, no se llaman. */
+    val three: Boolean get() = false
+    /**
+     * Una polilínea o un arco con su altura: [count] puntos en [xy] (x, y…) y [z]. También las aristas de las mallas y los polígonos
+     * que están todos en z = 0 (los demás van como caras). [fill]: es un relleno. Los arreglos se reutilizan.
+     */
+    fun line3(xy: DoubleArray, z: DoubleArray, count: Int, closed: Boolean, fill: Boolean) {}
+    /** Un triángulo de una malla, de un «shell» o de un polígono que no está en z = 0. [fill]: el polígono es un relleno. */
+    fun face3(ax: Double, ay: Double, az: Double, bx: Double, by: Double, bz: Double, cx: Double, cy: Double, cz: Double, fill: Boolean) {}
 }
 
 /**
@@ -107,11 +117,15 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
 
     private val buf = DArr()
     private val verts = DArr()
+    /** Con altura (0.26.0): la de cada punto de [buf] y de [verts]; si no se piden, quedan vacíos. */
+    private val three = sink.three
+    private val bufZ = DArr(0)
+    private val vertsZ = DArr(0)
 
     // El comando que se lee: empieza en [cs], termina en [ce]; [p] avanza.
     private var cs = 0; private var ce = 0; private var p = 0
     // El último punto pasado por la transformación.
-    private var wx = 0.0; private var wy = 0.0
+    private var wx = 0.0; private var wy = 0.0; private var wz = 0.0
     // Ejes del plano de un arco ([ax]… y [bx]…, unitarios) y su normal ([kx]…).
     private var ax = 1.0; private var ay = 0.0; private var az = 0.0
     private var bx = 0.0; private var by = 1.0; private var bz = 0.0
@@ -226,15 +240,16 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
         System.arraycopy(stack, depth * 16, m, 0, 16); ident = stackIdent[depth]
     }
 
-    /** El punto (x, y, z) pasado por la transformación: queda en [wx], [wy]. */
+    /** El punto (x, y, z) pasado por la transformación: queda en [wx], [wy] (y [wz]; si no cuadra, solo se pierde el 3D). */
     private fun world(x: Double, y: Double, z: Double) {
-        if (ident) { wx = x; wy = y; return }
+        if (ident) { wx = x; wy = y; wz = z; return }
         var tx = m[0] * x + m[1] * y + m[2] * z + m[3]
         var ty = m[4] * x + m[5] * y + m[6] * z + m[7]
         val w = m[12] * x + m[13] * y + m[14] * z + m[15]
         if (w != 1.0) { if (!(abs(w) > 1e-300)) throw Bad(); tx /= w; ty /= w }
         if (!tx.isFinite() || !ty.isFinite()) throw Bad()
         wx = tx; wy = ty
+        if (three) wz = (m[8] * x + m[9] * y + m[10] * z + m[11]) / w
     }
 
     /** Lee un punto y lo pasa por la transformación. */
@@ -244,9 +259,27 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
     private fun vx(x: Double, y: Double, z: Double) = if (ident) x else m[0] * x + m[1] * y + m[2] * z
     private fun vy(x: Double, y: Double, z: Double) = if (ident) y else m[4] * x + m[5] * y + m[6] * z
 
-    private fun add() { buf.add(wx); buf.add(wy); if (!emit) ext(wx, wy) }
+    private fun add() { buf.add(wx); buf.add(wy); if (three) bufZ.add(wz); if (!emit) ext(wx, wy) }
+    private fun clear() { buf.clear(); bufZ.clear() }
     private fun ext(x: Double, y: Double) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
-    private fun out(closed: Boolean, filled: Boolean) { if (emit && buf.n >= 4) sink.poly(buf.a, buf.n / 2, closed, filled) }
+    /** Lo de [buf] a quien recibe; [up]: también como línea con su altura (primero: la del plano puede cortar la lectura). */
+    private fun out(closed: Boolean, filled: Boolean, up: Boolean = false) {
+        if (!emit || buf.n < 4) return
+        if (up && three) sink.line3(buf.a, bufZ.a, buf.n / 2, closed, filled)
+        sink.poly(buf.a, buf.n / 2, closed, filled)
+    }
+
+    /** Si todas las alturas de [z] son 0. */
+    private fun flat(z: DArr): Boolean { for (k in 0 until z.n) if (!(abs(z.a[k]) <= 1e-9)) return false; return true }
+
+    /** El triángulo de los puntos [i], [j] y [k] de [xy] con sus alturas [z]. */
+    private fun tri(xy: DArr, z: DArr, i: Int, j: Int, k: Int, filled: Boolean) {
+        val a = xy.a
+        sink.face3(a[2 * i], a[2 * i + 1], z.a[i], a[2 * j], a[2 * j + 1], z.a[j], a[2 * k], a[2 * k + 1], z.a[k], filled)
+    }
+
+    /** Vértice de una malla o de un «shell», a [verts]. */
+    private fun vertex() { point(); verts.add(wx); verts.add(wy); if (three) vertsZ.add(wz); if (!emit) ext(wx, wy) }
 
     // ---------- estado ----------
     private fun aci(v: Int) {
@@ -281,9 +314,12 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
     private fun poly(polygon: Boolean) {
         val n = int()
         needPoints(n.toLong())
-        buf.clear()
+        clear()
         repeat(n) { point(); add() }
-        out(polygon, polygon && fill)
+        // Con altura: una polilínea es una línea; un polígono, sus caras en abanico, y si está en z = 0, su contorno (el relleno no va).
+        val faces = polygon && three && emit && n > 2 && !flat(bufZ)
+        if (faces) for (k in 2 until n) tri(buf, bufZ, 0, k - 1, k, fill)
+        out(polygon, polygon && fill, up = !faces && !(polygon && fill))
     }
 
     private fun circle() {
@@ -331,9 +367,9 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
         val x3 = num(); val y3 = num(); val z3 = num()
         val kind = if (ce - p >= 4) int() else 0
         if (!center3(x1, y1, z1, x2, y2, z2, x3, y3, z3)) {
-            buf.clear()
+            clear()
             world(x1, y1, z1); add(); world(x2, y2, z2); add(); world(x3, y3, z3); add()
-            out(false, false)
+            out(false, false, up = true)
             return
         }
         startAt(x1, y1, z1)
@@ -384,7 +420,7 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
     private fun curve(cx: Double, cy: Double, cz: Double, r: Double, sw: Double, kind: Int, full: Boolean) {
         val grow = if (ident) 1.0 else max(hypot(vx(ax, ay, az), vy(ax, ay, az)), hypot(vx(bx, by, bz), vy(bx, by, bz)))
         val k = segments(r * grow, abs(sw))
-        buf.clear()
+        clear()
         if (kind == 1 && !full) { world(cx, cy, cz); add() }
         val n0 = buf.n
         for (i in 0..k) {
@@ -393,9 +429,9 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
             world(cx + r * (c * ax + s * bx), cy + r * (c * ay + s * by), cz + r * (c * az + s * bz)); add()
         }
         // Vuelta completa: el último punto es exactamente el primero.
-        if (full) { buf.a[buf.n - 2] = buf.a[n0]; buf.a[buf.n - 1] = buf.a[n0 + 1] }
+        if (full) { buf.a[buf.n - 2] = buf.a[n0]; buf.a[buf.n - 1] = buf.a[n0 + 1]; if (three) bufZ.a[bufZ.n - 1] = bufZ.a[n0 / 2] }
         val closed = full || kind == 1 || kind == 2
-        out(closed, closed && fill)
+        out(closed, closed && fill, up = true)
     }
 
     /** Tramos para un arco, como [PlanBuilder.segments]: error de la cuerda ≤ tolerancia, al menos 24 por vuelta, a lo sumo 720. */
@@ -416,18 +452,24 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
         val n = rows.toLong() * cols
         if (n == 0L && (rows != 0 || cols != 0)) throw Bad()
         needPoints(n)
-        verts.clear()
-        repeat(n.toInt()) { point(); verts.add(wx); verts.add(wy); if (!emit) ext(wx, wy) }
+        verts.clear(); vertsZ.clear()
+        repeat(n.toInt()) { vertex() }
         if (!emit) return
+        // Con altura: sus caras; si está toda en z = 0 (o es una sola fila), sus líneas.
+        val flat = !three || rows < 2 || cols < 2 || flat(vertsZ)
+        if (!flat) for (i in 0 until rows - 1) for (j in 0 until cols - 1) {
+            val v = i * cols + j
+            tri(verts, vertsZ, v, v + 1, v + cols + 1, false); tri(verts, vertsZ, v, v + cols + 1, v + cols, false)
+        }
         for (i in 0 until rows) {
-            buf.clear()
-            for (j in 0 until cols) { val v = i * cols + j; buf.add(verts.a[2 * v]); buf.add(verts.a[2 * v + 1]) }
-            out(false, false)
+            clear()
+            for (j in 0 until cols) vert(i * cols + j)
+            out(false, false, up = flat)
         }
         for (j in 0 until cols) {
-            buf.clear()
-            for (i in 0 until rows) { val v = i * cols + j; buf.add(verts.a[2 * v]); buf.add(verts.a[2 * v + 1]) }
-            out(false, false)
+            clear()
+            for (i in 0 until rows) vert(i * cols + j)
+            out(false, false, up = flat)
         }
     }
 
@@ -441,8 +483,8 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
     private fun shell() {
         val nv = int()
         needPoints(nv.toLong())
-        verts.clear()
-        repeat(nv) { point(); verts.add(wx); verts.add(wy); if (!emit) ext(wx, wy) }
+        verts.clear(); vertsZ.clear()
+        repeat(nv) { vertex() }
         val fl = int()
         if (fl < 0 || fl > (ce - p) / 4) throw Bad()
         val f0 = p
@@ -465,38 +507,43 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
             if (flags and 0x40 != 0 && at + 4 * edges <= ce) vis = at.toInt()
         }
         if (!emit) return
+        val flat = !three || flat(vertsZ)
         i = 0; q = f0
         var e = 0
         while (i < fl) {
             val c = ProxyGraphics.le32(d, q); q += 4; i++
             val ac = abs(c)
             val holes = c > 0 && i + ac < fl && ProxyGraphics.le32(d, q + 4 * ac) < 0
+            // Con altura: la cara sin huecos, en abanico; una con huecos, sus aristas (en abanico los taparía).
+            val face = !flat && c > 0 && !holes && ac >= 3
+            if (face) for (j in 2 until ac)
+                tri(verts, vertsZ, ProxyGraphics.le32(d, q), ProxyGraphics.le32(d, q + 4 * j - 4), ProxyGraphics.le32(d, q + 4 * j), false)
             if (c > 0 && fill && !holes && ac >= 3) {
-                buf.clear()
+                clear()
                 for (j in 0 until ac) vert(ProxyGraphics.le32(d, q + 4 * j))
                 out(true, true)
-            } else loopEdges(q, ac, vis, e)
+            } else loopEdges(q, ac, vis, e, up = !face)
             q += 4 * ac; i += ac; e += ac
         }
     }
 
-    private fun vert(v: Int) { buf.add(verts.a[2 * v]); buf.add(verts.a[2 * v + 1]) }
+    private fun vert(v: Int) { buf.add(verts.a[2 * v]); buf.add(verts.a[2 * v + 1]); if (three) bufZ.add(vertsZ.a[v]) }
 
     /** Las aristas visibles de un contorno de [ac] vértices (índices desde [q]); [e]: su primera arista en la lista de visibilidad. */
-    private fun loopEdges(q: Int, ac: Int, vis: Int, e: Int) {
+    private fun loopEdges(q: Int, ac: Int, vis: Int, e: Int, up: Boolean) {
         if (ac < 2) return
         fun idx(j: Int) = ProxyGraphics.le32(d, q + 4 * (j % ac))
         fun seen(j: Int) = vis < 0 || ProxyGraphics.le32(d, vis + 4 * (e + j)) != 0
-        buf.clear()
+        clear()
         if (ac == 2) {
-            if (seen(0) || seen(1)) { vert(idx(0)); vert(idx(1)); out(false, false) }
+            if (seen(0) || seen(1)) { vert(idx(0)); vert(idx(1)); out(false, false, up) }
             return
         }
         var start = -1
         for (j in 0 until ac) if (!seen(j)) { start = j; break }
         if (start < 0) {
             for (j in 0 until ac) vert(idx(j))
-            out(true, false)
+            out(true, false, up)
             return
         }
         // Tramos de aristas visibles seguidas, empezando después de una invisible.
@@ -505,9 +552,9 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
             if (seen(j)) {
                 if (buf.n == 0) vert(idx(j))
                 vert(idx(j + 1))
-            } else { out(false, false); buf.clear() }
+            } else { out(false, false, up); clear() }
         }
-        out(false, false)
+        out(false, false, up)
     }
 
     /**
@@ -558,7 +605,7 @@ private class ProxyRun(private val d: ByteArray, private val first: Int, private
         val size = if (x1 >= x0) max(x1 - x0, y1 - y0) else 0.0
         val reach = min(1000 * max(size, l), MAX_REACH)
         val ux = dx / l * reach; val uy = dy / l * reach
-        buf.clear()
+        clear()
         if (both) { buf.add(px - ux); buf.add(py - uy) } else { buf.add(px); buf.add(py) }
         buf.add(px + ux); buf.add(py + uy)
         out(false, false)
