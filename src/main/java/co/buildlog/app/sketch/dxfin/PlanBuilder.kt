@@ -834,8 +834,46 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         for (k in pics.indices) pics[k] = pics[k].let { if (it.order in 0..n) PlanPic(it.data, it.ox, it.oy, it.ux, it.uy, it.vx, it.vy, it.layer, before[it.order]) else it }
         for (k in texts.indices) {
             val t = texts[k]
-            if (t.order in 0..n && before[t.order] != t.order) texts[k] = DxfText(t.x, t.y, t.h, t.rot, t.s, t.layer, t.rgb, t.ha, t.va, before[t.order], t.wf, t.span, t.line)
+            if (t.order in 0..n && before[t.order] != t.order) texts[k] = t.after(before[t.order])
         }
+        if (!onPaper) ents?.let { for (k in 0 until it.n) it.poly.a[k] = before[it.poly.a[k]] }
+    }
+
+    // ---------- orden de dibujo del espacio modelo (0.27.2) ----------
+    /** Las entidades del espacio modelo, si el plano trae su orden de dibujo; nulo si no. */
+    var ents: Ents? = null
+    fun markModel(key: Long, moved: Boolean) { ents?.add(key, moved, out.layer.n, 0, texts.size, pics.size, 0) }
+
+    /** Pone el espacio modelo, ya dibujado, en su orden. Si no hay memoria para la copia, queda en el del archivo. */
+    fun sortModel() {
+        val e = ents ?: return
+        ents = null
+        try {
+            val s = e.sorted(out.layer.n, 0, texts.size, pics.size, 0) ?: return
+            val n = out.layer.n
+            val xy = DoubleArray(out.xy.n); val start = IntArray(n + 1)
+            val lay = IntArray(n); val col = IntArray(n); val sty = IntArray(n)
+            val wide = out.wide?.let { DoubleArray(n) }
+            val tx = ArrayList(texts); val pc = ArrayList<PlanPic>(pics.size)
+            var w = 0; var v = 0
+            for (i in s.ix) {
+                // Los textos y las imágenes saben cuántas polilíneas van antes.
+                val d = w - s.poly[i]
+                for (k in s.text[i] until s.text[i + 1]) tx[k] = texts[k].let { it.after(it.order + d) }
+                for (k in s.pic[i] until s.pic[i + 1]) pc += pics[k].let { PlanPic(it.data, it.ox, it.oy, it.ux, it.uy, it.vx, it.vy, it.layer, it.order + d) }
+                for (q in s.poly[i] until s.poly[i + 1]) {
+                    val a = out.start.a[q]; val m = out.start.a[q + 1] - a
+                    System.arraycopy(out.xy.a, 2 * a, xy, 2 * v, 2 * m)
+                    v += m
+                    lay[w] = out.layer.a[q]; col[w] = out.color.a[q]; sty[w] = out.style.a[q]
+                    if (wide != null) wide[w] = out.wide(q)
+                    start[++w] = v
+                }
+            }
+            out.xy.a = xy; out.start.a = start; out.layer.a = lay; out.color.a = col; out.style.a = sty
+            if (wide != null) out.wide!!.let { it.a = wide; it.n = n }
+            texts = tx; pics = pc
+        } catch (e: OutOfMemoryError) {}
     }
 
     // ---------- desarmar y guardar ----------
@@ -862,6 +900,13 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
         if (full) return
         if (!step()) return
         if (m3 != null) bag.up3?.let { expand3(it, m3, pLayer, pColor) }
+        val o = bag.slices
+        if (o == null) piece(bag, xf, pLayer, pColor, depth, pLt, pLts, pLw, m3, null, 0)
+        else for (e in o.ix) { if (full) return; piece(bag, xf, pLayer, pColor, depth, pLt, pLts, pLw, m3, o, e) }
+    }
+
+    /** Lo de la entidad [e] del bloque, si trae orden de dibujo [o]; si no, todo: polilíneas, imágenes, puntos, textos y bloques insertados. */
+    private fun piece(bag: Bag, xf: Xf, pLayer: Int, pColor: Int, depth: Int, pLt: Int, pLts: Double, pLw: Int, m3: Xf3?, o: Slices?, e: Int) {
         // Lo que agranda el bloque: los trazos de los tipos de línea crecen con él.
         val xfScale = sqrt(abs(xf.a * xf.d - xf.b * xf.c)).takeIf { it.isFinite() && it > 0 } ?: 1.0
         // Polilíneas.
@@ -881,10 +926,10 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             tally(lay)
             return true
         }
-        val pn = bag.layer.n
+        val pn = o?.poly?.get(e + 1) ?: bag.layer.n
         val edge = LineStyle.PATTERN or LineStyle.NOLINE
         val more = edge or LineStyle.JOIN
-        var p = 0
+        var p = o?.poly?.get(e) ?: 0
         while (p < pn) {
             val raw = bag.style.a[p]
             if ((raw and LineStyle.PATTERN) == 0) { if (!poly(p)) return; p++; continue }
@@ -902,15 +947,16 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             p = k
         }
         // Imágenes.
-        for (g in bag.pics) {
+        for (i in (o?.pic?.get(e) ?: 0) until (o?.pic?.get(e + 1) ?: bag.pics.size)) {
             if (pics.size >= MAX_PICS) break
+            val g = bag.pics[i]
             val lay = if (g.layer == 0 && pLayer >= 0) pLayer else g.layer
             pics += PlanPic(g.data, xf.x(g.ox, g.oy), xf.y(g.ox, g.oy), xf.a * g.ux + xf.b * g.uy, xf.c * g.ux + xf.d * g.uy, xf.a * g.vx + xf.b * g.vy, xf.c * g.vx + xf.d * g.vy,
                 lay, out.layer.n - pn + minOf(g.at, pn))
             tally(lay)
         }
         // Puntos.
-        for (i in 0 until bag.play.n) {
+        for (i in (o?.point?.get(e) ?: 0) until (o?.point?.get(e + 1) ?: bag.play.n)) {
             if (entities() + 1 > maxEntities && !makeRoom(1, 0)) { setLimit("El plano tiene más de ${fmt(maxEntities)} entidades: se muestran las primeras."); return }
             val lay = if (bag.play.a[i] == 0 && pLayer >= 0) pLayer else bag.play.a[i]
             val x = bag.pxy.a[2 * i]; val y = bag.pxy.a[2 * i + 1]
@@ -918,7 +964,8 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             tally(lay)
         }
         // Textos.
-        for (t in bag.texts) {
+        for (i in (o?.text?.get(e) ?: 0) until (o?.text?.get(e + 1) ?: bag.texts.size)) {
+            val t = bag.texts[i]
             if (texts.size + 1 > maxTexts) { setLimit("El plano tiene más de ${fmt(maxTexts)} textos: se muestran los primeros."); return }
             if (entities() + 1 > maxEntities && !makeRoom(1, 0)) { setLimit("El plano tiene más de ${fmt(maxEntities)} entidades: se muestran las primeras."); return }
             val lay = if (t.layer == 0 && pLayer >= 0) pLayer else t.layer
@@ -931,7 +978,8 @@ internal abstract class PlanBuilder(val lim: DxfLimits, val cancelled: () -> Boo
             tally(lay)
         }
         // Bloques insertados.
-        for (ins in bag.inserts) {
+        for (i in (o?.ins?.get(e) ?: 0) until (o?.ins?.get(e + 1) ?: bag.inserts.size)) {
+            val ins = bag.inserts[i]
             // Cada inserción cuenta, también la de un bloque que falta (miles de esas no dibujan nada, pero se recorren).
             if (!step()) return
             val def = blocks[ins.name.uppercase()]

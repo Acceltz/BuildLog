@@ -2,6 +2,7 @@ package co.buildlog.app.sketch.dxfin
 
 import co.buildlog.app.sketch.P
 import co.buildlog.app.sketch.dwgin.DwgReader
+import co.buildlog.app.sketch.dwgin.LongMap
 import co.buildlog.app.sketch.landxml.LandDrawing
 import co.buildlog.app.sketch.landxml.LandPart
 import co.buildlog.app.sketch.landxml.LandXmlReader
@@ -125,7 +126,10 @@ object DxfReader {
         // Lo que no es ni DXF de texto se dice como al recibirlo (teléfono virtual 0.25.0: «Buscar» con un «.dwg» que no era un
         // plano decía «no es un plano DXF»).
         sniff(head, n)?.let { throw DxfError(it) }
-        return Parser(inp, limits, progress, cancelled).run()
+        // El orden de dibujo (0.27.2); si no se puede leer, el plano sigue en el orden del archivo.
+        val sort = try { (input as? FileInputStream)?.channel?.let { DxfOrder.read(it, cancelled) } }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { null } catch (e: OutOfMemoryError) { null }
+        return Parser(inp, limits, progress, cancelled, sort = sort?.takeIf { it.isNotEmpty() }).run()
     }
 
     /** Unidades de $INSUNITS a metros (0 = sin unidades: se toman como metros). */
@@ -260,6 +264,10 @@ internal class Bag {
     }
     /** De un bloque, sus caras y sus líneas con altura (0.26.0); nulo si no tiene o no se pidieron. */
     var up3: Soup3? = null
+    /** Las entidades que lo forman mientras se lee, si el plano trae orden de dibujo; y ya leído, en qué orden van (0.27.2). */
+    var ents: Ents? = null
+    var slices: Slices? = null
+    fun sort() { ents?.let { slices = it.sorted(layer.n, play.n, texts.size, pics.size, inserts.size) }; ents = null }
     val vertices get() = xy.n / 2
     fun clear() { xy.clear(); start.clear(); start.add(0); layer.clear(); color.clear(); style.clear(); lts.clear(); pxy.clear(); play.clear(); pcol.clear(); texts.clear(); inserts.clear(); pics.clear(); wide?.clear() }
     val isEmpty get() = layer.n == 0 && play.n == 0 && texts.isEmpty() && inserts.isEmpty() && pics.isEmpty()
@@ -285,7 +293,7 @@ internal class Bag {
 internal class BlockDef(val name: String, val bx: Double, val by: Double, val xref: Boolean, val path: String = "", val bz: Double = 0.0) { val bag = Bag() }
 
 /** El archivo, renglón por renglón, en bytes (sin pasar todo a texto). */
-private class Lines(private val inp: InputStream) {
+internal class Lines(private val inp: InputStream) {
     private val chunk = ByteArray(1 shl 16)
     private var pos = 0
     private var lim = 0
@@ -295,6 +303,9 @@ private class Lines(private val inp: InputStream) {
     val consumed get() = total - (lim - pos)
     /** El primer bloque leído (para reconocer DWG y DXF binario). */
     var head: ByteArray? = null
+
+    /** El renglón, sin espacios a los lados. */
+    fun word() = String(line, 0, len, Charsets.ISO_8859_1).trim()
 
     fun next(): Boolean {
         len = 0
@@ -330,9 +341,10 @@ private class Lines(private val inp: InputStream) {
 }
 
 /** Arreglo de enteros largos que crece (las aristas de las mallas, 0.24.0). */
-private class LArr(cap: Int = 64) {
+internal class LArr(cap: Int = 64) {
     var a = LongArray(cap); var n = 0
     fun add(v: Long) { if (n == a.size) a = a.copyOf(n + (n shr 1) + 16); a[n++] = v }
+    fun clear() { n = 0 }
 }
 
 /**
@@ -349,8 +361,11 @@ internal fun readDxfWithSpy(input: InputStream, spy: DxfSpy, limits: DxfLimits =
     Parser(input, limits, null, { false }, spy).run()
 
 private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -> Unit)?, cancelled: () -> Boolean,
-                     private val spy: DxfSpy? = null) : PlanBuilder(lim, cancelled) {
+                     private val spy: DxfSpy? = null,
+                     /** El orden de dibujo ([DxfOrder]); nulo si el plano no trae. */
+                     private var sort: LongMap? = null) : PlanBuilder(lim, cancelled) {
     private val lines = Lines(input)
+    init { if (sort != null) ents = Ents() }
 
     // ---------- la entidad que se está leyendo: pares código/valor ----------
     private var type: String? = null
@@ -475,6 +490,8 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         if (!sawSection) throw DxfError(DxfReader.NOT_DXF)
         val truncated = !sawEof && !stopped && section != null
         if (truncated) warnings += "El archivo está cortado o incompleto: se muestra lo que se alcanzó a leer."
+        sort = null
+        sortModel()
         sheets()
         return build(version, charsetName, insUnits, extMin, extMax, truncated, geo)
     }
@@ -601,8 +618,8 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
     private fun isNumber(c: Int) = c in 10..99 || c in 110..149 || c in 160..179 || c in 210..239 || c in 270..299 || c in 370..389 ||
         c in 400..409 || c in 420..429 || c in 440..469 || c in 1010..1071
 
-    /** De una entidad que la app no dibuja por su cuenta se guarda solo esto: capa, color, tipo de línea, escala, grosor, hoja y si se ve. */
-    private fun keep(c: Int) = c == 8 || c == 62 || c == 420 || c == 6 || c == 48 || c == 370 || c == 67 || c == 60 ||
+    /** De una entidad que la app no dibuja por su cuenta se guarda solo esto: su número, capa, color, tipo de línea, escala, grosor, hoja y si se ve. */
+    private fun keep(c: Int) = c == 5 || c == 8 || c == 62 || c == 420 || c == 6 || c == 48 || c == 370 || c == 67 || c == 60 ||
         type == "OLE2FRAME" && (c == 10 || c == 20 || c == 11 || c == 21)
 
     // ---------- foto guardada (0.24.0) ----------
@@ -732,7 +749,7 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
             }
             section == "BLOCKS" -> when (t) {
                 "BLOCK" -> startBlock()
-                "ENDBLK" -> { poly?.let { finishPoly(it) }; block = null }
+                "ENDBLK" -> { poly?.let { finishPoly(it) }; block?.bag?.sort(); block = null }
                 else -> entity(t, top = false)
             }
             section == "ENTITIES" -> entity(t, top = true)
@@ -869,6 +886,8 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         // Lo de la presentación activa va en ENTITIES con 67 = 1; lo de las demás, en su bloque (0.27.0).
         val sheet = if (top) { if (int(67, 0) == 1) active() else null } else papers[block?.name?.uppercase() ?: ""]
         if (t == "VIEWPORT") { sheet?.let { sh -> try { viewport(sh) } catch (e: Bad) {} }; return }
+        // Los atributos van con su bloque insertado, que viene justo antes.
+        if (sort != null && t != "ATTRIB") mark(if (top && sheet == null) null else sheet?.bag ?: block?.bag ?: return)
         if (t == "ATTDEF") { if (int(60, 0) != 1 && !(top && full)) try { entStyle(); attdef(sheet?.bag ?: if (top) scratch else block?.bag ?: return, top || sheet != null) } catch (e: Bad) {}
             if (top && sheet == null) flush(); return }
         if (t in QUIET) return
@@ -891,6 +910,14 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         if (sheet != null) clipper(t, sheet, before)
         if (!old) { if (!shown) skip(t) else if (top) count(t) }
         if (top && t != "POLYLINE") flush()
+    }
+
+    /** Aquí empieza lo de la entidad leída, en [bag] (nulo: el espacio modelo). Sin número, va con la anterior. */
+    private fun mark(bag: Bag?) {
+        val h = str(5).trim().toLongOrNull(16) ?: return
+        val k = sort!!.get(h, h)
+        if (bag == null) { if (!full) markModel(k, k != h) }
+        else (bag.ents ?: Ents().also { bag.ents = it }).add(k, k != h, bag.layer.n, bag.play.n, bag.texts.size, bag.pics.size, bag.inserts.size)
     }
 
     /** Dibuja en [bag] la entidad leída. Lo de la 0.24.0 se cuenta si dibujó algo; si no (le faltan datos, o la foto no dibuja nada), «no se muestra»: falso. */
@@ -1045,6 +1072,7 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         }
         for (p in papers.values.sortedBy { it.order }) {
             val b = p.bag
+            b.sort()
             val vs = p.views.map { r ->
                 val k = p.edges[r.clip]
                 if (k == null) r.v else HojaVista(b.xy.a.copyOfRange(2 * b.start.a[k], if (k + 1 < b.layer.n) 2 * b.start.a[k + 1] else b.xy.n), r.v.fit, r.v.frozen, r.v.on)

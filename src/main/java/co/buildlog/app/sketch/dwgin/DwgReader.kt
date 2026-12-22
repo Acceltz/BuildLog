@@ -11,6 +11,7 @@ import co.buildlog.app.sketch.dxfin.DxfDrawing
 import co.buildlog.app.sketch.dxfin.DxfText
 import co.buildlog.app.sketch.dxfin.DxfError
 import co.buildlog.app.sketch.dxfin.DxfLimits
+import co.buildlog.app.sketch.dxfin.DxfOrder
 import co.buildlog.app.sketch.dxfin.HojaVista
 import co.buildlog.app.sketch.dxfin.IArr
 import co.buildlog.app.sketch.dxfin.LT_BYBLOCK
@@ -624,7 +625,7 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         val keys = LongArray(k.toInt()) { r.h() }
         readHandles()
         if (hn < keys.size) return
-        for (j in keys.indices) { val e = hb[hn - keys.size + j]; if (e != keys[j]) sortOf.put(e, keys[j]) }
+        for (j in keys.indices) { val e = hb[hn - keys.size + j]; if (e != keys[j]) sortOf.put(e, DxfOrder.key(keys[j])) }
     }
 
     /** Las entidades [list] (números del mapa) en su orden de dibujo. */

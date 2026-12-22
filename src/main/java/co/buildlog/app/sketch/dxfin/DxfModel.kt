@@ -86,6 +86,8 @@ class DxfText(val x: Double, val y: Double, val h: Double, val rot: Double, val 
               val span: Double = 0.0,
               /** De un renglón al siguiente, en altos de letra (0.27.0; [MTEXT_LINE] por el factor de la nota en las notas de AutoCAD). */
               val line: Float = 1.6f) {
+    /** El mismo, con [order] polilíneas antes. */
+    internal fun after(order: Int) = DxfText(x, y, h, rot, s, layer, rgb, ha, va, order, wf, span, line)
     /** Cuántos renglones tiene. */
     @JvmField val rows = s.count { it == '\n' } + 1
     /** Lo ancho que hay que dibujarla para que mida [span] (lo mide quien la dibuja, una vez). */
