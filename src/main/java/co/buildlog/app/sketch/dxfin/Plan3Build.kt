@@ -77,9 +77,9 @@ internal class FArr {
 }
 
 /**
- * Caras y líneas guardadas como Float relativos a un origen. En un bloque el origen cambia cuando una cara o una línea empieza a más
- * de [far] del anterior (con un punto suelto en 0, 0 y lo demás en millones de metros, un solo origen perdería los centímetros);
- * en el resultado ([far] infinito) es uno solo: la primera punta guardada.
+ * Caras y líneas guardadas como Float relativos a un origen, que cambia cuando una cara o una línea empieza a más de [far] del
+ * anterior: con un punto suelto en 0, 0 y lo demás en millones de metros, un solo origen perdería los centímetros. El resultado
+ * ([Acc3.build]) sí queda con uno solo: el que más cosas tiene.
  */
 internal class Soup3(private val far: Double) {
     /** Los orígenes: desde cuál cara o línea vale cada uno. */
@@ -92,10 +92,9 @@ internal class Soup3(private val far: Double) {
         }
         fun trim(count: Int) { while (at.n > 0 && at.a[at.n - 1] >= count) { at.n--; o.n -= 3 } }
     }
-    private val single = far == Double.POSITIVE_INFINITY
     val face = FArr(); val faceLayer = IArr(4); val faceRgb = IArr(4); val faceFrom = Origins(far)
     val line = FArr(); val start = IArr(4).apply { add(0) }; val lineLayer = IArr(4); val lineRgb = IArr(4)
-    val lineFrom = if (single) faceFrom else Origins(far)
+    val lineFrom = Origins(far)
     val faces get() = faceLayer.n
     val lines get() = lineLayer.n
 
@@ -109,7 +108,7 @@ internal class Soup3(private val far: Double) {
     fun cut(f: Int, l: Int) {
         faceLayer.n = f; faceRgb.n = f; face.n = 9 * f
         lineLayer.n = l; lineRgb.n = l; start.n = l + 1; line.n = 3 * start.a[l]
-        if (single) { if (f == 0 && l == 0) faceFrom.trim(0) } else { faceFrom.trim(f); lineFrom.trim(l) }
+        faceFrom.trim(f); lineFrom.trim(l)
     }
 }
 
@@ -122,7 +121,7 @@ internal class Soup3(private val far: Double) {
  */
 internal class Acc3(maxVertices: Int) {
     private val cap = min(maxVertices / 2, (Int.MAX_VALUE - 64) / 9)
-    val out = Soup3(Double.POSITIVE_INFINITY)
+    val out = Soup3(FAR)
     /** Lo gastado y si ya no cabe más: caras y vértices de línea del resultado ([FACE], [LINE]) y los guardados en bloques (+ [KEPT]). */
     private val spent = IntArray(4)
     private val full = BooleanArray(4)
@@ -215,11 +214,22 @@ internal class Acc3(maxVertices: Int) {
         m.spent.copyInto(spent); m.full.copyInto(full); leftOut = m.leftOut
     }
 
+    /** Lo armado, con un solo origen: el del grupo con más vértices (lo suelto lejos no le quita los centímetros a la obra). */
     fun build(): Plan3 {
-        val o = out.faceFrom.o
-        val has = o.n >= 3
-        return Plan3(if (has) o.a[0] else 0.0, if (has) o.a[1] else 0.0, if (has) o.a[2] else 0.0,
-            out.face.a, out.faceLayer.a, out.faceRgb.a, out.faces, out.line.a, out.start.a, out.lineLayer.a, out.lineRgb.a, out.lines,
+        var best = -1L; var ox = 0.0; var oy = 0.0; var oz = 0.0
+        /** Cada grupo de [f]: su origen y los números de [Soup3.face] o [Soup3.line] que van de uno a otro. */
+        fun each(f: Soup3.Origins, end: (Int) -> Int, total: Int, go: (Int, Int, Double, Double, Double) -> Unit) {
+            for (i in 0 until f.at.n) go(end(f.at.a[i]), if (i + 1 < f.at.n) end(f.at.a[i + 1]) else total, f.o.a[3 * i], f.o.a[3 * i + 1], f.o.a[3 * i + 2])
+        }
+        fun all(go: (FloatArray, Int, Int, Double, Double, Double) -> Unit) {
+            each(out.faceFrom, { 9 * it }, 9 * out.faces) { a, b, x, y, z -> go(out.face.a, a, b, x, y, z) }
+            each(out.lineFrom, { 3 * out.start.a[it] }, out.line.n) { a, b, x, y, z -> go(out.line.a, a, b, x, y, z) }
+        }
+        all { _, a, b, x, y, z -> if ((b - a).toLong() > best) { best = (b - a).toLong(); ox = x; oy = y; oz = z } }
+        all { v, a, b, x, y, z ->
+            if (x != ox || y != oy || z != oz) { var k = a; while (k < b) { v[k] = (v[k] + (x - ox)).toFloat(); v[k + 1] = (v[k + 1] + (y - oy)).toFloat(); v[k + 2] = (v[k + 2] + (z - oz)).toFloat(); k += 3 } }
+        }
+        return Plan3(ox, oy, oz, out.face.a, out.faceLayer.a, out.faceRgb.a, out.faces, out.line.a, out.start.a, out.lineLayer.a, out.lineRgb.a, out.lines,
             leftOut.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
     }
 

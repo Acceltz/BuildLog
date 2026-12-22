@@ -62,6 +62,17 @@ class Plan3Test {
     }
 
     // ---------- líneas ----------
+    @Test fun algoSueltoEnCero_noLeQuitaLosCentimetrosALaObra() {
+        // Lo primero del archivo, en 0, 0; la obra en Bogotá: el origen es el de la obra.
+        val t = three(ent("LINE", 10, 0.0, 20, 0.0, 30, 0.0, 11, 1.0, 21, 1.0, 31, 0.0) +
+            ent("LINE", 10, e0 + 0.123, 20, n0 + 0.456, 30, 2550.789, 11, e0 + 10.321, 21, n0 + 5.654, 31, 2551.987) +
+            ent("LINE", 10, e0 + 20.111, 20, n0, 30, 2550.0, 11, e0 + 30.333, 21, n0, 31, 2550.0) +
+            ent("3DFACE", 10, e0 + 1.234, 20, n0, 30, 2550.5, 11, e0 + 9.876, 21, n0, 31, 2550.5, 12, e0, 22, n0 + 7.777, 32, 2552.5, 13, e0, 23, n0 + 7.777, 33, 2552.5))
+        same(listOf(p(0.123, 0.456, 2550.789), p(10.321, 5.654, 2551.987)), t.pts(1)); same(listOf(p(20.111, 0.0, 2550.0), p(30.333, 0.0, 2550.0)), t.pts(2))
+        same(listOf(p(1.234, 0.0, 2550.5), p(9.876, 0.0, 2550.5), p(0.0, 7.777, 2552.5)), t.tri(0))
+        same(listOf(V(0.0, 0.0, 0.0), V(1.0, 1.0, 0.0)), t.pts(0), 0.6)
+    }
+
     @Test fun linea_conSusDosCotas_yLaVerticalTambien() {
         val t = three(ent("LINE", 10, e0, 20, n0, 30, 2550.0, 11, e0 + 10, 21, n0 + 5, 31, 2551.5) +
             ent("LINE", 10, e0, 20, n0, 30, 2550.0, 11, e0, 21, n0, 31, 2540.0, layer = "TUBO") + ent("LINE", 10, e0, 20, n0, 11, e0 + 1, 21, n0))
@@ -69,7 +80,7 @@ class Plan3Test {
         same(listOf(p(0.0, 0.0, 2550.0), p(10.0, 5.0, 2551.5)), t.pts(0))
         same(listOf(p(0.0, 0.0, 2550.0), p(0.0, 0.0, 2540.0)), t.pts(1))
         same(listOf(p(0.0, 0.0, 0.0), p(1.0, 0.0, 0.0)), t.pts(2))
-        // El origen es la primera punta; capa y color, los del plano.
+        // El origen es una punta de la obra; capa y color, los del plano.
         assertEquals(e0, t.ox, 0.0); assertEquals(n0, t.oy, 0.0); assertEquals(2550.0, t.oz, 0.0)
         assertEquals(0xFF0000, t.lineRgb[0]); assertEquals(0x0000FF, t.lineRgb[1]); assertNotEquals(t.lineLayer[0], t.lineLayer[1])
     }
