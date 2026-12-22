@@ -20,7 +20,9 @@ import co.buildlog.app.sketch.dxfin.PlanBuilder
 import co.buildlog.app.sketch.dxfin.RawInsert
 import co.buildlog.app.sketch.dxfin.RawText
 import co.buildlog.app.sketch.dxfin.TextCodes
+import co.buildlog.app.sketch.dxfin.Up3
 import co.buildlog.app.sketch.dxfin.Xf
+import co.buildlog.app.sketch.dxfin.Xf3
 import java.io.InputStream
 import java.nio.channels.FileChannel
 import kotlin.coroutines.cancellation.CancellationException
@@ -312,6 +314,8 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
     private val model = IArr()
     private val used = HashSet<Long>()
     private val xs = DArr(); private val bs = DArr()
+    /** La altura de cada punto de [xs] de una polilínea 3D (0.26.0). */
+    private val zs = DArr(0)
     private val p3 = DoubleArray(3); private val n3 = DoubleArray(3)
 
     fun run(): DxfDrawing {
@@ -616,14 +620,15 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         val xref = r.b(); val overlaid = r.b()
         if (ver >= Ver.R2000) r.b()
         if (ver >= Ver.R2004 && !xref && !overlaid) r.bl()
-        val (bx, by) = try { val x = r.bd(); val y = r.bd(); r.bd(); x to y } catch (e: DwgBad) { 0.0 to 0.0 }
+        var bz = 0.0
+        val (bx, by) = try { val x = r.bd(); val y = r.bd(); bz = r.bd(); x to y } catch (e: DwgBad) { 0.0 to 0.0 }
         // De una referencia externa, su archivo (va justo después del punto base): es lo que se muestra en «Lo que el plano no muestra».
         val path = if (xref || overlaid) try { t().trim().take(260) } catch (e: DwgBad) { "" } else ""
         val u = name.uppercase()
         if (u == "*MODEL_SPACE") modelH = handle else if (u.startsWith("*PAPER_SPACE")) paperBlocks += handle
         // Los bloques anónimos (cotas, tablas, sombreados…) vienen todos como «*U», «*D» o «*T», sin número: se distinguen por el suyo.
         val key = if (name.startsWith("*")) name + "#" + java.lang.Long.toHexString(handle) else name
-        val def = BlockDef(key, if (bx.isFinite()) bx else 0.0, if (by.isFinite()) by else 0.0, xref || overlaid, path)
+        val def = BlockDef(key, if (bx.isFinite()) bx else 0.0, if (by.isFinite()) by else 0.0, xref || overlaid, path, if (bz.isFinite()) bz else 0.0)
         blockByHandle[handle] = def
         blocks[key.uppercase()] = def
     }
@@ -747,7 +752,7 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         val lay = lay()
         val order = layerOrderFor(lay)
         probe?.photo(name(c), handle, data, true, lay, order, ltOrder)
-        return proxy(bag, data, 0, data.size, Xf.ID, lay, color, style(), ltScale, order, ltOrder, name(c) == "WIPEOUT")
+        return proxy(bag, data, 0, data.size, Xf.ID, lay, color, style(), ltScale, order, ltOrder, name(c) == "WIPEOUT", up = name(c) != "MULTILEADER")
     }
 
     /** Color: RGB, por capa ([BYLAYER]) o por bloque ([BYBLOCK]). */
@@ -770,6 +775,8 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
     private fun refBlock(): BlockDef? = refBlockHandle()?.let { blockByHandle[it] }
 
     private fun bd3(out: DoubleArray) = r.bd3(out)
+    /** El plano de la entidad (su extrusión, en [n3]) en el espacio, a la altura [z]; nulo si no se pidió el 3D (0.26.0). */
+    private fun plane3(z: Double) = if (acc3 == null) null else Xf3.ocs(n3[0], n3[1], n3[2], z)
     private fun rd2(out: DoubleArray) { out[0] = r.rd(); out[1] = r.rd() }
 
     /** Dibuja en [bag] la entidad abierta (de código [c]). */
@@ -781,13 +788,15 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         when (c) {
             LINE -> {
                 tmp.clear()
+                var z0 = 0.0; var z1 = 0.0
                 if (r2000) {
                     val zz = r.b()
                     val ax = r.rd(); val bx = r.dd(ax); val ay = r.rd(); val by = r.dd(ay)
-                    if (!zz) { val az = r.rd(); r.dd(az) }
+                    if (!zz) { z0 = r.rd(); z1 = r.dd(z0) }
                     tmp.add(ax); tmp.add(ay); tmp.add(bx); tmp.add(by)
-                } else { bd3(p3); tmp.add(p3[0]); tmp.add(p3[1]); bd3(p3); tmp.add(p3[0]); tmp.add(p3[1]) }
+                } else { bd3(p3); tmp.add(p3[0]); tmp.add(p3[1]); z0 = p3[2]; bd3(p3); tmp.add(p3[0]); tmp.add(p3[1]); z1 = p3[2] }
                 addPoly(bag, Xf.ID, lay, col, st, lts)
+                if (acc3 != null) { tz.clear(); tz.add(z0); tz.add(z1); line3(bag, lay, col, null, tz) }
             }
             POINT -> { bd3(p3); if (blockRoom(bag, 1)) bag.point(fin(p3[0]), fin(p3[1]), lay, col) }
             CIRCLE, ARC -> {
@@ -796,30 +805,32 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
                 if (c == CIRCLE) arc(p3[0], p3[1], rad, 0.0, 2 * PI)
                 else { val a0 = fin(r.bd()) % (2 * PI); val a1 = fin(r.bd()) % (2 * PI); arc(p3[0], p3[1], rad, a0, sweep(a0, a1)) }
                 addPoly(bag, Xf.ocs(n3[0], n3[1], n3[2], p3[2]), lay, col, st, lts)
+                plane3(p3[2])?.let { line3(bag, lay, col, it) }
             }
             ELLIPSE -> {
                 bd3(p3); val m = DoubleArray(3); bd3(m); bd3(n3)
                 val ratio = r.bd(); val t0 = fin(r.bd()); val t1 = fin(r.bd())
-                ellipse(fin(p3[0]), fin(p3[1]), fin(m[0]), fin(m[1]), fin(m[2]), fin(ratio), t0, t1, n3[0], n3[1], n3[2])
+                ellipse(fin(p3[0]), fin(p3[1]), fin(m[0]), fin(m[1]), fin(m[2]), fin(ratio), t0, t1, n3[0], n3[1], n3[2], p3[2])
                 addPoly(bag, Xf.ID, lay, col, st, lts)
+                if (acc3 != null) line3(bag, lay, col, null, tz)
             }
             TEXT -> textEnt(bag, lay, col)
             MTEXT -> mtext(bag, lay, col)
             INSERT, MINSERT, TABLE -> insert(c, bag, lay, col, st, lts)
-            in DIM_FIRST..DIM_LAST -> refBlock()?.let { if (blockRoom(bag, 1)) bag.inserts += RawInsert(it.name, Xf.ID, 1, 1, 0.0, 0.0, 1.0, 1.0, lay, col, st, lts) }
+            in DIM_FIRST..DIM_LAST -> refBlock()?.let { if (blockRoom(bag, 1)) bag.inserts += RawInsert(it.name, Xf.ID, 1, 1, 0.0, 0.0, 1.0, 1.0, lay, col, st, lts, Up3.NONE) }
             POLYLINE_2D -> {
                 val flags = r.bs(); r.bs(); r.bd(); r.bd(); r.bt(r2000)
                 val elev = r.bd(); r.be(r2000, n3)
                 vertices(true)
-                polyFrom(bag, xs, bs, flags and 1 != 0, Xf.ocs(n3[0], n3[1], n3[2], elev), lay, col, st, lts)
+                polyFrom(bag, xs, bs, flags and 1 != 0, Xf.ocs(n3[0], n3[1], n3[2], elev), lay, col, st, lts, plane3(elev), null)
             }
             POLYLINE_3D -> {
                 r.rc(); val flags = r.rc()
                 vertices(false)
-                polyFrom(bag, xs, bs, flags and 1 != 0, Xf.ID, lay, col, st, lts)
+                polyFrom(bag, xs, bs, flags and 1 != 0, Xf.ID, lay, col, st, lts, null, zs)
             }
             SOLID, TRACE -> {
-                r.bt(r2000); val z = r.bd()
+                val thick = r.bt(r2000); val z = r.bd()
                 val q = DoubleArray(8)
                 for (k in 0 until 4) { q[2 * k] = r.rd(); q[2 * k + 1] = r.rd() }
                 r.be(r2000, n3)
@@ -827,6 +838,7 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
                 for (k in intArrayOf(0, 1, 3, 2, 0)) { tmp.add(fin(q[2 * k])); tmp.add(fin(q[2 * k + 1])) }
                 // Rellenos y sin borde, como en AutoCAD (0.24.0).
                 addPoly(bag, Xf.ocs(n3[0], n3[1], n3[2], z), lay, col, st or LineStyle.FILL or LineStyle.NOLINE, lts)
+                plane3(z)?.let { solid3(bag, lay, col, it, thick) }
             }
             FACE3D -> {
                 val q = DoubleArray(12)
@@ -835,10 +847,14 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
                     q[0] = r.rd(); q[1] = r.rd(); q[2] = if (zz) 0.0 else r.rd()
                     for (k in 1 until 4) for (j in 0 until 3) q[3 * k + j] = r.dd(q[3 * (k - 1) + j])
                     if (!noFlags) r.bs()
-                } else for (k in 0 until 4) { bd3(p3); q[3 * k] = p3[0]; q[3 * k + 1] = p3[1] }
+                } else for (k in 0 until 4) { bd3(p3); q[3 * k] = p3[0]; q[3 * k + 1] = p3[1]; q[3 * k + 2] = p3[2] }
                 tmp.clear()
                 for (k in intArrayOf(0, 1, 2, 3, 0)) { tmp.add(fin(q[3 * k])); tmp.add(fin(q[3 * k + 1])) }
                 addPoly(bag, Xf.ID, lay, col, st, lts)
+                if (acc3 != null) {
+                    tz.clear(); for (k in 0 until 4) tz.add(q[3 * k + 2])
+                    face3(bag, lay, col, tmp, tz, 0, 1, 2); face3(bag, lay, col, tmp, tz, 0, 2, 3)
+                }
             }
             LWPOLYLINE -> lwpolyline(bag, lay, col, st, lts)
             SPLINE -> spline(bag, lay, col, st, lts)
@@ -905,6 +921,8 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         val list = children(vH, vO)
         val px = DArr(); val keys = LArr()
         val f = IntArray(4)
+        // Con altura (0.26.0): la de cada vértice y las caras (cuatro números cada una), que pueden venir antes que sus vértices.
+        val pz = DArr(0); val quads = IArr(0)
         for (k in list) {
             val i = vI.a[k]
             val t = types[i]
@@ -912,9 +930,10 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
             open(offs.a[i])
             if (handle != vH.a[k]) continue
             entHead()
-            if (t == VERTEX_PFACE) { r.rc(); bd3(p3); px.add(fin(p3[0])); px.add(fin(p3[1])); continue }
+            if (t == VERTEX_PFACE) { r.rc(); bd3(p3); px.add(fin(p3[0])); px.add(fin(p3[1])); if (acc3 != null) pz.add(p3[2]); continue }
             var m = 0
             for (j in 0 until 4) { val x = r.bs().let { if (it > 0x7FFF) it - 0x10000 else it }; if (x != 0) f[m++] = x }
+            if (acc3 != null) for (j in 0 until 4) quads.add(if (j < m) f[j] else 0)
             for (j in 0 until m) {
                 if (f[j] < 0) continue
                 val a = abs(f[j]); val b = abs(f[(j + 1) % m])
@@ -923,6 +942,11 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         }
         handle = own
         edges(keys, px, bag, lay, col, st, lts)
+        for (k in 0 until quads.n / 4) {
+            var m = 0
+            while (m < 4 && quads.a[4 * k + m] != 0) { f[m] = quads.a[4 * k + m]; m++ }
+            polyface3(bag, lay, col, px, pz, f, m)
+        }
     }
 
     /**
@@ -935,6 +959,7 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         val own = handle
         val list = children(vH, vO)
         val all = DArr(); val fit = DArr(); val ctl = DArr()
+        val allZ = DArr(0); val fitZ = DArr(0); val ctlZ = DArr(0) // con altura (0.26.0)
         for (k in list) {
             val i = vI.a[k]
             if (types[i] != VERTEX_MESH) continue
@@ -945,6 +970,7 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
             val x = fin(p3[0]); val y = fin(p3[1])
             all.add(x); all.add(y)
             if (vf and 16 != 0) { ctl.add(x); ctl.add(y) } else { fit.add(x); fit.add(y) }
+            if (acc3 != null) { allZ.add(p3[2]); (if (vf and 16 != 0) ctlZ else fitZ).add(p3[2]) }
         }
         handle = own
         val (pts, m, n) = when {
@@ -967,6 +993,7 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
             if (closedM && m > 2) { tmp.add(pts.a[2 * b]); tmp.add(pts.a[2 * b + 1]) }
             addPoly(bag, Xf.ID, lay, col, st, lts)
         }
+        grid3(bag, lay, col, pts, if (pts === all) allZ else if (pts === fit) fitZ else ctlZ, m, n, closedM, closedN)
     }
 
     /**
@@ -1029,7 +1056,7 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
             xs.add(fin(px)); xs.add(fin(py)); bs.add(0.0)
         }
         for (i in 0 until nb.toInt()) { val b = r.bd(); if (i < bs.n) bs.a[i] = if (b.isFinite()) b else 0.0 }
-        polyFrom(bag, xs, bs, flag and 512 != 0, Xf.ocs(n3[0], n3[1], n3[2], elev), lay, col, st, lts)
+        polyFrom(bag, xs, bs, flag and 512 != 0, Xf.ocs(n3[0], n3[1], n3[2], elev), lay, col, st, lts, plane3(elev), null)
     }
 
     private fun spline(bag: Bag, lay: Int, col: Int, st: Int, lts: Double) {
@@ -1041,6 +1068,7 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         }
         val deg = r.bl()
         val knots = DArr(); val ctl = DArr(); val w = DArr(); val fit = DArr()
+        val ctlZ = DArr(0); val fitZ = DArr(0) // con altura (0.26.0)
         var closed = false
         var weighted = false
         if (scenario and 1L != 0L) {
@@ -1049,16 +1077,17 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
             weighted = r.b()
             if (nk > 1_000_000 || nc > 1_000_000) throw DwgBad("nudos")
             repeat(nk.toInt()) { knots.add(fin(r.bd())) }
-            repeat(nc.toInt()) { bd3(p3); ctl.add(fin(p3[0])); ctl.add(fin(p3[1])); if (weighted) w.add(fin(r.bd())) }
+            repeat(nc.toInt()) { bd3(p3); ctl.add(fin(p3[0])); ctl.add(fin(p3[1])); if (acc3 != null) ctlZ.add(p3[2]); if (weighted) w.add(fin(r.bd())) }
         }
         if (scenario and 2L != 0L) {
             r.bd(); bd3(p3); bd3(p3)
             val nf = r.bl()
             if (nf > 1_000_000) throw DwgBad("puntos")
-            repeat(nf.toInt()) { bd3(p3); fit.add(fin(p3[0])); fit.add(fin(p3[1])) }
+            repeat(nf.toInt()) { bd3(p3); fit.add(fin(p3[0])); fit.add(fin(p3[1])); if (acc3 != null) fitZ.add(p3[2]) }
         }
         spline(deg.coerceIn(0, 1000).toInt(), knots, ctl, if (weighted) w else null, fit, closed)
         addPoly(bag, Xf.ID, lay, col, st, lts)
+        spline3(bag, lay, col, deg.coerceIn(0, 1000).toInt(), knots, ctl, if (weighted) w else null, fit, ctlZ, fitZ)
     }
 
     /** TEXT (y la parte de texto de ATTRIB): punto, alineación, giro (en radianes en el DWG), alto y texto. */
@@ -1139,13 +1168,13 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
 
     private fun insert(c: Int, bag: Bag, lay: Int, col: Int, st: Int, lts: Double) {
         bd3(p3)
-        var sx: Double; var sy: Double
+        var sx: Double; var sy: Double; val sz: Double
         if (ver >= Ver.R2000) when (r.bb()) {
-            3 -> { sx = 1.0; sy = 1.0 }
-            1 -> { sx = 1.0; sy = r.dd(1.0); r.dd(1.0) }
-            2 -> { sx = r.rd(); sy = sx }
-            else -> { sx = r.rd(); sy = r.dd(sx); r.dd(sx) }
-        } else { val s = DoubleArray(3); bd3(s); sx = s[0]; sy = s[1] }
+            3 -> { sx = 1.0; sy = 1.0; sz = 1.0 }
+            1 -> { sx = 1.0; sy = r.dd(1.0); sz = r.dd(1.0) }
+            2 -> { sx = r.rd(); sy = sx; sz = sx }
+            else -> { sx = r.rd(); sy = r.dd(sx); sz = r.dd(sx) }
+        } else { val s = DoubleArray(3); bd3(s); sx = s[0]; sy = s[1]; sz = s[2] }
         val rot = r.bd()
         r.be(false, n3)
         val hasAttr = r.b()
@@ -1156,7 +1185,8 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         if (!sx.isFinite() || sx == 0.0) sx = 1.0
         if (!sy.isFinite() || sy == 0.0) sy = 1.0
         val xf = Xf.ocs(n3[0], n3[1], n3[2]).after(Xf.move(fin(p3[0]), fin(p3[1]))).after(Xf.rot(Math.toDegrees(fin(rot))))
-        if (blockRoom(bag, 1)) bag.inserts += RawInsert(def.name, xf, cols.coerceIn(1, 10_000), rows.coerceIn(1, 10_000), fin(colSp), fin(rowSp), sx, sy, lay, col, st, lts)
+        if (blockRoom(bag, 1)) bag.inserts += RawInsert(def.name, xf, cols.coerceIn(1, 10_000), rows.coerceIn(1, 10_000), fin(colSp), fin(rowSp), sx, sy, lay, col, st, lts,
+            insert3(bag, n3[0], n3[1], n3[2], p3[0], p3[1], p3[2], Math.toDegrees(rot), sz))
         if (hasAttr) for (k in children(aH, aO)) if (blockRoom(bag, 1)) bag.texts += aText[k]
     }
 
@@ -1164,10 +1194,10 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
     private fun vertices(two: Boolean) {
         val own = handle
         val list = children(vH, vO)
-        xs.clear(); bs.clear()
+        xs.clear(); bs.clear(); zs.clear()
         val want = if (two) VERTEX_2D else VERTEX_3D
         // Leer cada vértice abre otro objeto: lo de la polilínea ya se leyó.
-        val f = IArr(); val px = DArr(); val pb = DArr()
+        val f = IArr(); val px = DArr(); val pb = DArr(); val pz = DArr(0)
         for (k in list) {
             val i = vI.a[k]
             if (types[i] != want) continue
@@ -1179,6 +1209,7 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
             var bulge = 0.0
             if (two) { val sw = r.bd(); if (sw >= 0) r.bd(); bulge = r.bd() }
             f.add(flags); px.add(fin(p3[0])); px.add(fin(p3[1])); pb.add(if (bulge.isFinite()) bulge else 0.0)
+            if (acc3 != null) pz.add(p3[2])
         }
         handle = own
         var fit = false
@@ -1186,6 +1217,7 @@ private class DwgParser(sec: DwgSections, val fileLen: Long, lim: DxfLimits, val
         for (k in 0 until f.n) {
             if (fit && f.a[k] and 16 != 0) continue
             xs.add(px.a[2 * k]); xs.add(px.a[2 * k + 1]); bs.add(pb.a[k])
+            if (acc3 != null) zs.add(pz.a[k])
         }
     }
 

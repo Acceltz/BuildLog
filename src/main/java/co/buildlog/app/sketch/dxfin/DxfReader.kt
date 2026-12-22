@@ -225,7 +225,9 @@ internal class RawText(val x: Double, val y: Double, val h: Double, val rot: Dou
  * [style] y [lts] (0.24.0): su estilo sin resolver y su escala de tipo de línea (lo heredan las entidades «por bloque»).
  */
 internal class RawInsert(val name: String, val xf: Xf, val cols: Int, val rows: Int, val colSp: Double, val rowSp: Double, val sx: Double, val sy: Double,
-    val layer: Int, val color: Int, val style: Int = RAW_BYLAYER, val lts: Double = 1.0)
+    val layer: Int, val color: Int, val style: Int = RAW_BYLAYER, val lts: Double = 1.0,
+    /** Su altura (0.26.0): nulo = nada especial o no se pidió el 3D; [Up3.NONE] = no va en él. */
+    val up: Up3? = null)
 
 /** Lo que tiene un bloque (o una entidad suelta antes de dibujarla): en las coordenadas del bloque, con capa y color sin resolver. */
 internal class Bag {
@@ -234,6 +236,8 @@ internal class Bag {
     val style = IArr(); val lts = DArr()
     val pxy = DArr(); val play = IArr(); val pcol = IArr()
     val texts = ArrayList<RawText>(); val inserts = ArrayList<RawInsert>()
+    /** De un bloque, sus caras y sus líneas con altura (0.26.0); nulo si no tiene o no se pidieron. */
+    var up3: Soup3? = null
     val vertices get() = xy.n / 2
     fun clear() { xy.clear(); start.clear(); start.add(0); layer.clear(); color.clear(); style.clear(); lts.clear(); pxy.clear(); play.clear(); pcol.clear(); texts.clear(); inserts.clear() }
     val isEmpty get() = layer.n == 0 && play.n == 0 && texts.isEmpty() && inserts.isEmpty()
@@ -256,7 +260,7 @@ internal class Bag {
 }
 
 /** [path]: de una referencia externa, el archivo que usa (código 1 del DXF; "" si no se sabe, como en el DWG). */
-internal class BlockDef(val name: String, val bx: Double, val by: Double, val xref: Boolean, val path: String = "") { val bag = Bag() }
+internal class BlockDef(val name: String, val bx: Double, val by: Double, val xref: Boolean, val path: String = "", val bz: Double = 0.0) { val bag = Bag() }
 
 /** El archivo, renglón por renglón, en bytes (sin pasar todo a texto). */
 private class Lines(private val inp: InputStream) {
@@ -395,8 +399,12 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
 
     // POLYLINE con sus VERTEX hasta SEQEND. [st] y [lts]: su estilo; [m], [nn], [sm], [sn]: el tamaño de una malla (71 a 74).
     private class PendingPoly(val skip: Boolean, val flags: Int, val layer: Int, val color: Int, val ocs: Xf, val bag: Bag?, val top: Boolean,
-                              val st: Int = RAW_BYLAYER, val lts: Double = 1.0, val m: Int = 0, val nn: Int = 0, val sm: Int = 0, val sn: Int = 0) {
+                              val st: Int = RAW_BYLAYER, val lts: Double = 1.0, val m: Int = 0, val nn: Int = 0, val sm: Int = 0, val sn: Int = 0,
+                              /** El plano de una 2D en el espacio (0.26.0; nulo = no se pidió o va en el mundo). */
+                              val m3: Xf3? = null) {
         val v = DArr(); val bulge = DArr()
+        /** La altura de cada vértice, si se pidió el 3D (0.26.0). */
+        val z = DArr(0)
         /** De una malla de caras: los cuatro índices de cada cara (71 a 74; negativo = la arista que empieza ahí no se ve). */
         val faces = IArr()
     }
@@ -639,7 +647,7 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         if (photoLen == 0) return 0
         val lo = layerOrder(); val to = ltOrder()
         spy?.proxy(t, photo, 0, photoLen, lo, to)
-        return proxy(bag, photo, 0, photoLen, Xf.ID, entLayer(), color(), est, elts, lo, to, t == "WIPEOUT")
+        return proxy(bag, photo, 0, photoLen, Xf.ID, entLayer(), color(), est, elts, lo, to, t == "WIPEOUT", up = t !in PHOTO_FIRST)
     }
 
     private fun layerOrder(): IntArray? = if (layerTable.n == 0) null else layerArr ?: layerTable.a.copyOf(layerTable.n).also { layerArr = it }
@@ -783,6 +791,10 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
     }
 
     private fun entLayer() = layer(str(8, "0"))
+    /** Una altura (0.26.0): 0 si no viene; un número dañado sale tal cual y solo se pierde el 3D de esa entidad, no su dibujo en planta. */
+    private fun alt(code: Int): Double { val i = idx(code); return if (i < 0) 0.0 else nums[i] }
+    /** El plano del objeto en el espacio, a la altura que diga el código [code]; nulo si no se pidió el 3D. */
+    private fun plane3(code: Int) = if (acc3 == null) null else Xf3.ocs(num(210, 0.0), num(220, 0.0), num(230, 1.0), alt(code))
     private fun extrusion(z: Double = 0.0) = Xf.ocs(num(210, 0.0), num(220, 0.0), num(230, 1.0), z)
 
     private fun startBlock() {
@@ -791,7 +803,7 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         val xref = flags and (4 or 8) != 0
         // Un punto base dañado no tumba la lectura: el bloque queda en 0, 0 y se cuenta como dañado.
         val (bx, by) = try { num(10, 0.0) to num(20, 0.0) } catch (e: Bad) { damaged++; 0.0 to 0.0 }
-        val b = BlockDef(name, bx, by, xref, if (xref) str(1).take(260) else "")
+        val b = BlockDef(name, bx, by, xref, if (xref) str(1).take(260) else "", alt(30).let { if (it.isFinite()) it else 0.0 })
         blocks[name.uppercase()] = b
         block = b
         // Su dueño (330) es su BLOCK_RECORD: por si el archivo no trae esa tabla.
@@ -842,12 +854,17 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         var shown = true
         try {
             when (t) {
-                "LINE" -> { tmp.clear(); tmp.add(num(10)); tmp.add(num(20)); tmp.add(num(11)); tmp.add(num(21)); addPoly(bag, Xf.ID) }
+                "LINE" -> { tmp.clear(); tmp.add(num(10)); tmp.add(num(20)); tmp.add(num(11)); tmp.add(num(21)); addPoly(bag, Xf.ID)
+                    if (acc3 != null) { tz.clear(); tz.add(alt(30)); tz.add(alt(31)); line3(bag, entLayer(), color(), null, tz) }
+                }
                 "POINT" -> addPoint(bag, num(10), num(20))
-                "CIRCLE" -> { tmp.clear(); arc(num(10), num(20), num(40), 0.0, 2 * PI); addPoly(bag, extrusion(num(30, 0.0))) }
+                "CIRCLE" -> { tmp.clear(); arc(num(10), num(20), num(40), 0.0, 2 * PI); addPoly(bag, extrusion(num(30, 0.0)))
+                    plane3(30)?.let { line3(bag, entLayer(), color(), it) }
+                }
                 "ARC" -> {
                     val a0 = Math.toRadians(num(50) % 360.0)
                     tmp.clear(); arc(num(10), num(20), num(40), a0, sweep(a0, Math.toRadians(num(51) % 360.0))); addPoly(bag, extrusion(num(30, 0.0)))
+                    plane3(30)?.let { line3(bag, entLayer(), color(), it) }
                 }
                 "ELLIPSE" -> ellipse(bag)
                 "LWPOLYLINE" -> lwpolyline(bag)
@@ -855,7 +872,8 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
                     // Las 3D y las mallas van en el mundo; las 2D, en el sistema del objeto.
                     val f = int(70, 0)
                     val o = if (f and (8 or 16 or 64) != 0) Xf.ID else extrusion(num(30, 0.0))
-                    poly = PendingPoly(false, f, entLayer(), color(), o, bag, top, est, elts, int(71, 0), int(72, 0), int(73, 0), int(74, 0))
+                    poly = PendingPoly(false, f, entLayer(), color(), o, bag, top, est, elts, int(71, 0), int(72, 0), int(73, 0), int(74, 0),
+                        m3 = if (f and (8 or 16 or 64) != 0) null else plane3(30))
                 }
                 "SPLINE" -> spline(bag)
                 "TEXT", "ATTRIB" -> textEnt(bag, t == "ATTRIB")
@@ -863,18 +881,24 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
                 "INSERT" -> insert(bag)
                 // La cota hereda como un INSERT de su bloque (color, tipo de línea y grosor «por bloque»).
                 "DIMENSION" -> str(2).takeIf { it.isNotBlank() && blockRoom(bag, 1) }?.let {
-                    bag.inserts += RawInsert(it, Xf.ID, 1, 1, 0.0, 0.0, 1.0, 1.0, entLayer(), color(), est, elts)
+                    bag.inserts += RawInsert(it, Xf.ID, 1, 1, 0.0, 0.0, 1.0, 1.0, entLayer(), color(), est, elts, Up3.NONE)
                 }
                 "SOLID", "TRACE" -> {
                     tmp.clear()
                     val x3 = num(13, num(12)); val y3 = num(23, num(22))
                     for ((x, y) in listOf(num(10) to num(20), num(11) to num(21), x3 to y3, num(12) to num(22), num(10) to num(20))) { tmp.add(x); tmp.add(y) }
                     addPoly(bag, extrusion(num(30, 0.0)), entLayer(), color(), est or LineStyle.FILL or LineStyle.NOLINE, elts)
+                    plane3(30)?.let { solid3(bag, entLayer(), color(), it, alt(39)) }
                 }
                 "3DFACE" -> {
                     tmp.clear()
                     for ((x, y) in listOf(num(10) to num(20), num(11) to num(21), num(12) to num(22), num(13, num(12)) to num(23, num(22)), num(10) to num(20))) { tmp.add(x); tmp.add(y) }
                     addPoly(bag, Xf.ID)
+                    if (acc3 != null) {
+                        tz.clear(); tz.add(alt(30)); tz.add(alt(31)); tz.add(alt(32)); tz.add(if (has(33) || has(13)) alt(33) else alt(32))
+                        val l = entLayer(); val c = color()
+                        face3(bag, l, c, tmp, tz, 0, 1, 2); face3(bag, l, c, tmp, tz, 0, 2, 3)
+                    }
                 }
                 "LEADER" -> { tmp.clear(); for (i in 0 until n) if (codes[i] == 10) { tmp.add(fin(nums[i])); tmp.add(fin(nums[nextOf(i, 20)])) }; addPoly(bag, Xf.ID) }
                 "HATCH" -> hatch(bag)
@@ -894,6 +918,9 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
 
     private fun nextOf(i: Int, code: Int): Int { for (k in i + 1 until n) { if (codes[k] == code) return k; if (codes[k] == codes[i]) break }; throw Bad() }
 
+    /** La altura (código [code]) del punto que empieza en el par [i]: 0 si no la trae. */
+    private fun altAfter(i: Int, code: Int): Double { for (k in i + 1 until n) { if (codes[k] == code) return nums[k]; if (codes[k] == codes[i]) break }; return 0.0 }
+
     private fun addPoly(bag: Bag, xf: Xf) = addPoly(bag, xf, entLayer(), color(), est, elts)
 
     private fun addPoint(bag: Bag, x: Double, y: Double) { if (blockRoom(bag, 1)) bag.point(x, y, entLayer(), color()) }
@@ -908,7 +935,7 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
             } else if (codes[i] == 42 && bs.n > 0) bs.a[bs.n - 1] = if (nums[i].isFinite()) nums[i] else 0.0
             i++
         }
-        polyFrom(bag, xs, bs, int(70, 0) and 1 != 0, extrusion(num(38, 0.0)), entLayer(), color(), est, elts)
+        polyFrom(bag, xs, bs, int(70, 0) and 1 != 0, extrusion(num(38, 0.0)), entLayer(), color(), est, elts, plane3(38), null)
     }
 
     private fun vertex(p: PendingPoly) {
@@ -919,7 +946,7 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
             if (p.flags and 64 != 0) { p.faces.add(int(71, 0)); p.faces.add(int(72, 0)); p.faces.add(int(73, 0)); p.faces.add(int(74, 0)) }
             return
         }
-        try { p.v.add(num(10)); p.v.add(num(20)); p.bulge.add(num(42, 0.0)) } catch (e: Bad) { damaged++ }
+        try { p.v.add(num(10)); p.v.add(num(20)); p.bulge.add(num(42, 0.0)); if (acc3 != null) p.z.add(alt(30)) } catch (e: Bad) { damaged++ }
     }
 
     private fun finishPoly(p: PendingPoly) {
@@ -929,7 +956,8 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
             when {
                 p.flags and 64 != 0 -> polyface(p, p.bag)
                 p.flags and 16 != 0 -> mesh(p, p.bag)
-                else -> polyFrom(p.bag, p.v, p.bulge, p.flags and 1 != 0, p.ocs, p.layer, p.color, p.st, p.lts)
+                else -> polyFrom(p.bag, p.v, p.bulge, p.flags and 1 != 0, p.ocs, p.layer, p.color, p.st, p.lts,
+                    p.m3, if (p.m3 == null) p.z else null)
             }
         } catch (e: Bad) { damaged++ }
         catch (e: CancellationException) { throw e }
@@ -954,6 +982,11 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
             }
         }
         drawEdges(bag, p.v, e, p.ocs, p.layer, p.color, p.st, p.lts)
+        if (acc3 != null && p.z.n == nv) for (k in 0 until f.n / 4) {
+            var c = 0
+            for (j in 0 until 4) { val v = f.a[4 * k + j]; if (v != 0) q[c++] = v }
+            polyface3(bag, p.layer, p.color, p.v, p.z, q, c)
+        }
     }
 
     /**
@@ -975,6 +1008,7 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
             tmp.clear(); for (r in 0 until m) put(r * nn + c); if (cm && m > 2) put(c)
             addPoly(bag, p.ocs, p.layer, p.color, p.st, p.lts)
         }
+        if (p.z.n == nv) grid3(bag, p.layer, p.color, p.v, p.z, m, nn, cm, cn)
     }
 
     /** La arista de [a] a [b] (índices de vértices, de 0 a [nv] − 1) a [e], la menor primero; las que no cuadran no van. */
@@ -1025,8 +1059,10 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
     }
 
     private fun ellipse(bag: Bag) {
-        ellipse(num(10), num(20), num(11), num(21), num(31, 0.0), num(40, 1.0), num(41, 0.0), num(42, 2 * PI), num(210, 0.0), num(220, 0.0), num(230, 1.0))
+        ellipse(num(10), num(20), num(11), num(21), num(31, 0.0), num(40, 1.0), num(41, 0.0), num(42, 2 * PI), num(210, 0.0), num(220, 0.0), num(230, 1.0),
+            alt(30))
         addPoly(bag, Xf.ID)
+        if (acc3 != null) line3(bag, entLayer(), color(), null, tz)
     }
 
     private fun spline(bag: Bag) {
@@ -1039,6 +1075,10 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         }
         spline(int(71, 3), knots, ctl, w, fit, int(70, 0) and 1 != 0)
         addPoly(bag, Xf.ID)
+        if (acc3 == null) return
+        val cz = DArr(ctl.n / 2); val fz = DArr(fit.n / 2)
+        for (i in 0 until n) if (codes[i] == 10) cz.add(altAfter(i, 30)) else if (codes[i] == 11) fz.add(altAfter(i, 31))
+        spline3(bag, entLayer(), color(), int(71, 3), knots, ctl, w, fit, cz, fz)
     }
 
     private fun textEnt(bag: Bag, attrib: Boolean) {
@@ -1087,7 +1127,9 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         val xf = extrusion().after(Xf.move(num(10, 0.0), num(20, 0.0))).after(Xf.rot(num(50, 0.0)))
         if (!blockRoom(bag, 1)) return
         bag.inserts += RawInsert(name, xf, int(70, 1).coerceIn(1, 10_000), int(71, 1).coerceIn(1, 10_000), num(44, 0.0), num(45, 0.0), sx, sy,
-            entLayer(), color(), est, elts)
+            entLayer(), color(), est, elts,
+            if (acc3 == null) null else insert3(bag, num(210, 0.0), num(220, 0.0), num(230, 1.0), num(10, 0.0), num(20, 0.0), alt(30),
+                num(50, 0.0), if (has(43)) alt(43) else 1.0))
     }
 
     // ---------- lectura de los pares en orden ----------
@@ -1387,7 +1429,7 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
                 val sy = if (bsy.isFinite() && bsy != 0.0) bsy else 1.0
                 val r = if (brot.isFinite()) Math.toDegrees(brot) else 0.0
                 bag.inserts += RawInsert(name, Xf.move(bx, by).after(Xf.rot(r)), 1, 1, 0.0, 0.0, sx, sy, lay,
-                    mlColor(if (bcol.isFinite()) bcol else mainBcol, col), est, elts)
+                    mlColor(if (bcol.isFinite()) bcol else mainBcol, col), est, elts, Up3.NONE)
             }
         }
         return bag.layer.n + bag.texts.size + bag.inserts.size > before
@@ -1512,7 +1554,12 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         cur = i + 1
         if (nv <= 0 || nv > (n - cur) / 2) throw Bad()
         val xy = DArr(2 * nv)
-        repeat(nv) { xy.add(need(10)); xy.add(need(20)); opt(30) }
+        val zs = DArr(0)
+        repeat(nv) {
+            xy.add(need(10)); xy.add(need(20))
+            if (acc3 != null) zs.add(if (cur < n && codes[cur] == 30) nums[cur] else 0.0)
+            opt(30)
+        }
         val e = LArr()
         var faceFrom = -1; var faceTo = -1
         if (cur < n && codes[cur] == 93) {
@@ -1541,7 +1588,21 @@ private class Parser(input: InputStream, lim: DxfLimits, val progress: ((Long) -
         }
         val before = bag.layer.n
         drawEdges(bag, xy, e, Xf.ID, entLayer(), color(), est, elts)
+        if (acc3 != null && faceFrom >= 0) meshFaces3(bag, xy, zs, faceFrom, faceTo)
         return bag.layer.n > before
+    }
+
+    /** Las caras de un MESH (pares [from] a [to]: cuántos vértices y cuáles), en abanico; al primer número que no cuadra se deja ahí. */
+    private fun meshFaces3(bag: Bag, xy: DArr, zs: DArr, from: Int, to: Int) {
+        val lay = entLayer(); val col = color()
+        fun v(j: Int) = if (codes[j] == 90 && nums[j].isFinite()) nums[j].toInt() else -1
+        var j = from
+        while (j < to) {
+            val k = v(j)
+            if (k < 0 || k > to - j - 1) return
+            for (q in 2 until k) face3(bag, lay, col, xy, zs, v(j + 1), v(j + q), v(j + q + 1))
+            j += 1 + k
+        }
     }
 
     /** XLINE (sin fin) y RAY (semirrecta): del espacio modelo, a [ray]; dentro de un bloque o sin sus puntos, falso (no se muestra). */
