@@ -39,9 +39,11 @@ class LxProfile(val name: String, val design: Boolean, val sta: DoubleArray, val
 /**
  * Una superficie de una sección transversal: [off] desplazamientos (m; POSITIVO A LA DERECHA mirando hacia donde crecen las
  * abscisas, como Civil 3D; ojo, [co.buildlog.app.sketch.ProjectAxis.Station.off] es positivo a la izquierda) y [z] cotas.
- * [design]: la del diseño (DesignCrossSectSurf) o una de terreno (CrossSectSurf).
+ * [design]: la del diseño (DesignCrossSectSurf) o una de terreno (CrossSectSurf). [part]: es una pieza suelta (la forma de la
+ * carpeta, un área de material…), solo para dibujarla: no es una línea de lado a lado (0.28.0, [LandSections]). Un NaN en [z]
+ * corta la línea.
  */
-class LxSectionSurf(val name: String, val design: Boolean, val off: DoubleArray, val z: DoubleArray)
+class LxSectionSurf(val name: String, val design: Boolean, val off: DoubleArray, val z: DoubleArray, val part: Boolean = false)
 
 /** Una sección transversal (de las líneas de muestreo de Civil 3D) en la abscisa interna [sta]. */
 class LxSection(val sta: Double, val name: String, val surfs: List<LxSectionSurf>)
@@ -100,6 +102,12 @@ class LxSurface(val name: String, val desc: String, val xyz: DoubleArray, val tr
     val nTri get() = tri.size / 3
 }
 
+/** Un volumen que ya venía calculado en el archivo (superficie de volumen de Civil 3D), en m³: de [base] a [compare]. */
+class LxVolume(val name: String, val base: String, val compare: String, val cut: Double, val fill: Double)
+
+/** Qué es una superficie: el terreno, algo del diseño, o no se sabe por el nombre (lo dice el usuario). */
+enum class SurfRole(val label: String, val key: String) { GROUND("Terreno", "terreno"), DESIGN("Diseño", "diseno"), UNKNOWN("Sin definir", "") }
+
 /**
  * Una estructura de una red de tuberías (pozo, sumidero, cámara…): [at] su centro; [rim] cota de la tapa; [sump] cota del fondo;
  * [size] su ancho o diámetro (m) si lo trae; [inverts] cota de batea de cada tubo que llega o sale (por nombre del tubo).
@@ -138,6 +146,7 @@ class LandData(
     val notShown: Map<String, Int> = emptyMap(),
     val warnings: List<String> = emptyList(),
     val truncated: Boolean = false,
+    val volumes: List<LxVolume> = emptyList(),
 ) {
     val isEmpty get() = alignments.isEmpty() && surfaces.isEmpty() && structs.isEmpty() && pipes.isEmpty() && points.isEmpty() && lines.isEmpty()
 }

@@ -463,6 +463,8 @@ object SketchHelp {
             "cube" to "Ver en 3D (planos recibidos: LandXML, DWG o DXF): el cubo de la derecha en «solo ver», o en ⋮. Un dedo gira, dos mueven y " +
                 "acercan, un toque dice la cota y dos toques acercan a ese punto. «Altura» exagera el relieve; en «Capas», «Terreno transparente» " +
                 "deja ver las tuberías.",
+            "road" to "Objetos del diseño (planos LandXML de Civil 3D), en ⋮: ejes con su perfil y sus secciones, superficies, redes, puntos y parcelas. Ahí dices cuál superficie es el " +
+                "terreno y cuál el diseño, y sacas el corte y el relleno: entre dos superficies, dentro de un área («Medir › Área › Volumen») o por secciones.",
             "layouts" to "Hojas de presentación (planos DWG o DXF que las traen): las pestañas de abajo, como en AutoCAD: «Modelo» y una por hoja. Se ve cada hoja como sale impresa, " +
                 "con su rótulo, sus notas y sus tablas. Dos dedos acercan y dos toques acercan a ese punto.",
             "target" to "Sobre el mapa: el dibujo queda con coordenadas reales (MAGNA-SIRGAS) y el DXF se monta directo en Civil 3D. " +

@@ -36,11 +36,11 @@ object LandAxes {
      * avisos de la lectura del archivo). Los sin largo se saltan.
      */
     fun of(data: List<LxAlignment>, planId: String, plan: String, rev: Int, file: String, fit: Fit, crs: Crs,
-           warnings: List<String> = emptyList()): List<ProjectAxis.Axis> =
+           warnings: List<String> = emptyList(), roles: Map<String, SurfRole> = emptyMap()): List<ProjectAxis.Axis> =
         data.mapNotNull { a ->
             if (a.pts.size < 2 || !a.staStart.isFinite() || !(a.length > 1e-6) || a.pts.any { !it.x.isFinite() || !it.y.isFinite() }) null
             else ProjectAxis.Axis(planId, plan, rev, a.name.ifBlank { "Eje" }, a.staStart, a.pts.map { fit.map(it) }, crs, a.eqs, a, file, fit,
-                warnings)
+                warnings, roles)
         }
 
     /**
@@ -67,7 +67,7 @@ object LandAxes {
      */
     fun own(s: Sketch, data: List<LxAlignment>, warnings: List<String> = emptyList()): List<ProjectAxis.Axis> {
         val b = s.base ?: return emptyList()
-        return of(data, s.id, s.title, s.issued?.rev ?: 0, b.file, b.fit, s.crs, warnings)
+        return of(data, s.id, s.title, s.issued?.rev ?: 0, b.file, b.fit, s.crs, warnings, b.roles)
     }
 
     /**
@@ -162,6 +162,9 @@ object LandAxes {
         val len = f.length(); val at = f.lastModified()
         return synchronized(cache) { cache[f.path]?.takeIf { it.len == len && it.at == at }?.warnings }.orEmpty()
     }
+
+    /** ¿[f] es un LandXML? (para escoger la superficie de otro plano, 0.28.0). */
+    fun isLand(f: File): Boolean = f.isFile && runCatching { looks(f) }.getOrDefault(false)
 
     /** ¿El comienzo de [f] es de un LandXML (o de un .zip con uno)? */
     private fun looks(f: File): Boolean {

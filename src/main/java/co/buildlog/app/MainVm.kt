@@ -543,6 +543,8 @@ class MainVm(app: Application, private val state: androidx.lifecycle.SavedStateH
     }
     /** Sección, texto o tabla prearmados (de un componente, genéricos o vacío: solo el título). */
     fun addSection(rid: Long, p: Components.Part) = io { insertNew(partItem(rid, p, System.currentTimeMillis())) }
+    /** Varias seguidas y en orden (0.28.0: los volúmenes del diseño); vuelve cuando ya quedaron. */
+    suspend fun addParts(rid: Long, parts: List<Components.Part>) = withContext(Dispatchers.IO) { for (p in parts) insertNew(partItem(rid, p, System.currentTimeMillis())) }
     /**
      * «Datos comunes (copiar de otro)» del menú del informe (0.22): lo vacío del informe [rid] se llena con lo escrito en [src] (otro
      * informe del mismo proyecto, [Carry.into]); lo copiado se ofrece arriba para revisarlo de una vez. Si no había nada que copiar, lo dice.

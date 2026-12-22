@@ -3,6 +3,7 @@ package co.buildlog.app.sketch.landxml
 import co.buildlog.app.sketch.Coords
 import co.buildlog.app.sketch.Geom
 import co.buildlog.app.sketch.P
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToLong
 
@@ -12,7 +13,8 @@ import kotlin.math.roundToLong
  */
 object LandPick {
     /** Lo tocado: [title] («Pozo PZ-3»), [rows] pares (dato, valor ya con sus unidades) y [at] dónde está (coordenadas del archivo). */
-    class Hit(val title: String, val rows: List<Pair<String, String>>, val at: P)
+    /** [axis]: si es un eje, cuál de [LandData.alignments] (para abrir su perfil y sus secciones). */
+    class Hit(val title: String, val rows: List<Pair<String, String>>, val at: P, val axis: Int? = null)
 
     /**
      * Lo de [data] a menos de [tol] (m, en coordenadas del archivo) de [p], solo en las capas que se ven ([visible], por el nombre
@@ -112,6 +114,48 @@ object LandPick {
         rows.row("Este", Coords.meters(q.at.x))
         rows.row("Norte", Coords.meters(q.at.y))
         return Hit(title("Punto", q.name), rows, q.at)
+    }
+
+    /** Un eje a menos de [tol] m de [p]: la abscisa del punto tocado, con su rasante y su terreno (0.28.0). */
+    fun axis(data: LandData, p: P, tol: Double, visible: (String) -> Boolean = { true }): Hit? {
+        if (!LandDrawing.ok(p) || !visible(LandLayers.AXES)) return null
+        val (i, st) = data.alignments.withIndex().mapNotNull { (i, a) -> LandQuery.station(a, p)?.takeIf { abs(it.off) <= tol }?.let { i to it } }
+            .minByOrNull { abs(it.second.off) } ?: return null
+        val a = data.alignments[i]
+        val rows = ArrayList<Pair<String, String>>()
+        rows.row("Abscisa", Geom.abscisa(a.shown(st.internal).roundToLong().toDouble()))
+        rows.row("Cota de rasante", elev(a.design()?.let { LandQuery.grade(it, st.internal) }))
+        rows.row("Cota del terreno", elev(a.ground()?.let { LandQuery.groundAt(it, st.internal) }))
+        rows.row("Largo del eje", m(a.length))
+        return Hit(title("Eje", a.name), rows, p, i)
+    }
+
+    /** El borde de una parcela o una línea de rasgo a menos de [tol] m de [p] (0.28.0). */
+    fun line(data: LandData, p: P, tol: Double, visible: (String) -> Boolean = { true }): Hit? {
+        if (!LandDrawing.ok(p)) return null
+        val parcels = visible(LandLayers.PARCELS); val lines = visible(LandLayers.LINES)
+        var best: LxLine? = null; var bestD = Double.MAX_VALUE; var at = p
+        for (q in data.lines) {
+            if (!(if (q.parcel) parcels else lines)) continue
+            for (k in 1 until q.pts.size) {
+                val c = closest(p, q.pts[k - 1], q.pts[k]); val d = hypot(p.x - c.x, p.y - c.y)
+                if (d <= tol && d < bestD) { best = q; bestD = d; at = c }
+            }
+        }
+        val q = best ?: return null
+        return Hit(title(if (q.parcel) "Parcela" else "Línea de rasgo", q.name), lineRows(q), at)
+    }
+
+    internal fun lineRows(q: LxLine): List<Pair<String, String>> {
+        val rows = ArrayList<Pair<String, String>>()
+        val len = (1 until q.pts.size).sumOf { (q.pts[it] - q.pts[it - 1]).len() }
+        if (q.parcel) { rows.row("Área", LandVolume.shape(q.pts).takeIf { it.isFinite() && it > 0 }?.let { Coords.meters(it) + " m²" }); rows.row("Perímetro", m(len)) }
+        else {
+            rows.row("Largo", m(len))
+            val z = q.z?.filter { it.isFinite() }.orEmpty()
+            if (z.isNotEmpty()) rows.row("Cotas", "${elev(z.min())} a ${elev(z.max())}")
+        }
+        return rows
     }
 
     private fun title(what: String, name: String) = name.trim().let { if (it.isEmpty()) what else "$what $it" }

@@ -1,6 +1,7 @@
 package co.buildlog.app.sketch
 
 import co.buildlog.app.*
+import co.buildlog.app.sketch.landxml.LandObjects
 import co.buildlog.app.ui.*
 import android.graphics.Bitmap
 import android.graphics.Paint
@@ -274,7 +275,7 @@ fun SketchEditor(vm: MainVm, id: String) {
                     // Con recorte, lo de afuera no se ve: no se toca.
                     val clip = b.clip?.let { c -> co.buildlog.app.sketch.dxfin.PlanCut.outline(c).let { o -> List(o.size / 2) { P(o[2 * it], o[2 * it + 1]) } } }
                     if (clip != null && !Geom.inside(p, clip)) null
-                    else co.buildlog.app.sketch.landxml.LandQuery.tap(land, p, tol) { n -> vis[n]?.let { b.visible(n, it) } ?: false }
+                    else co.buildlog.app.sketch.landxml.LandQuery.tap(land, p, tol, b.roles) { n -> vis[n]?.let { b.visible(n, it) } ?: false }
                 }.getOrNull()
             }
             if (hit != null) tapHit = hit
@@ -320,7 +321,7 @@ fun SketchEditor(vm: MainVm, id: String) {
     // ubicación); planAxes: solo si el plano está ubicado (con el GPS y como ejes del proyecto; segunda revisión de la 0.25.0).
     val planLand = plan.drawing?.land
     var planOwn by remember { mutableStateOf<List<ProjectAxis.Axis>>(emptyList()) }
-    LaunchedEffect(planLand, ed.sk.base?.file, ed.sk.base?.fit, ed.sk.crs, ed.sk.geo, ed.sk.title, ed.sk.issued) {
+    LaunchedEffect(planLand, ed.sk.base?.file, ed.sk.base?.fit, ed.sk.base?.roles, ed.sk.crs, ed.sk.geo, ed.sk.title, ed.sk.issued) {
         val l = planLand; val s = ed.sk
         if (l == null) { planOwn = emptyList(); return@LaunchedEffect }
         planOwn = withContext(Dispatchers.Default) {
@@ -438,6 +439,31 @@ fun SketchEditor(vm: MainVm, id: String) {
         }
     }
 
+    // 0.28.0: «Objetos del diseño» (nulo: cerrado).
+    var design by remember { mutableStateOf<DesignStart?>(null) }
+    var designBusy by remember { mutableStateOf(false) }
+
+    /** Lo de «Objetos del diseño» al informe: el texto, la tabla y la imagen, en ese orden. */
+    fun sendDesign(d: DesignReport, done: (String) -> Unit) = toReport("los volúmenes") { rep ->
+        if (designBusy) return@toReport
+        designBusy = true
+        scope.launch {
+            try {
+                vm.addParts(rep.id, d.parts)
+                d.image?.let { m ->
+                    val f = withContext(Dispatchers.IO) { java.io.File.createTempFile("volumen", ".jpg", ctx.cacheDir).also { f -> f.outputStream().use { bigMap(m).compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) } } }
+                    val n = vm.addPhotosNow(rep.id, listOf(android.net.Uri.fromFile(f)), temp = f, shot = co.buildlog.app.camera.CamShot(d.title, "", d.note))
+                    if (n == 0) { done("El texto y la tabla quedaron en «${rep.title}», pero la imagen no se pudo agregar."); return@launch }
+                }
+                done("Quedó en «${rep.title}»")
+            } catch (e: OutOfMemoryError) { done("No alcanzó la memoria del teléfono para la imagen")
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                done(if (co.buildlog.app.NoSpace.matches(e)) co.buildlog.app.NoSpace.MESSAGE else "No se pudo llevar al informe. Intenta de nuevo.")
+            } finally { designBusy = false }
+        }
+    }
+
     /** «Copiar» de Medir: el texto con todo. */
     fun copyMeasure() {
         val s = measureShot() ?: return
@@ -508,6 +534,7 @@ fun SketchEditor(vm: MainVm, id: String) {
     val planMenu: @Composable ColumnScope.(() -> Unit) -> Unit = { close ->
         DropdownMenuItem(text = { Text("Datos del plano") }, onClick = { close(); ui.sheetOpen = true })
         if (plan.drawing != null) DropdownMenuItem(text = { Text("Ver en 3D") }, onClick = { close(); ed.cancel(); three = true })
+        if (planLand?.isEmpty == false) DropdownMenuItem(text = { Text("Objetos del diseño") }, onClick = { close(); ed.cancel(); design = DesignStart() })
         if (ed.sk.base != null) DropdownMenuItem(text = { Text("Ubicar el plano") }, onClick = { close(); plan.system = true })
         DropdownMenuItem(text = { Text("Exportar") }, onClick = { close(); ed.cancel(); ui.exportOpen = true })
         DropdownMenuItem(text = { Text(if (pinned) "Desfijar" else "Fijar") }, onClick = {
@@ -537,10 +564,20 @@ fun SketchEditor(vm: MainVm, id: String) {
     val mFront = mFrontOf?.takeIf { it.first === mRes }?.second
     val card: @Composable (String?, Modifier) -> Unit = { header, modifier ->
         MeasureCard(measure, mName, { mName = it }, mWhere, mFront, measureBusy, header,
-            onClose = { closeMeasure() }, onCopy = { copyMeasure() }, onReport = { sendMeasure() }, modifier = modifier)
+            onClose = { closeMeasure() }, onCopy = { copyMeasure() }, onReport = { sendMeasure() }, modifier = modifier,
+            onVolume = if (planLand?.surfaces?.any { it.nTri > 0 } == true) ({ design = DesignStart(area = Geom.clean(measure.pts)) }) else null)
     }
 
     if (plan.hoja != null) plan.drawing?.let { d -> HojasDialog(ed, plan, d) }
+    design?.let { st ->
+        plan.drawing?.takeIf { it.land != null }?.let { d ->
+            DesignDialog(ed, d, st, onSee = { b ->
+                design = null
+                val f = ed.sk.base?.fit
+                if (f != null) LandObjects.box(listOf(P(b.x0, b.y0), P(b.x1, b.y0), P(b.x1, b.y1), P(b.x0, b.y1)).map { f.map(it) })?.let { ed.port.fit(it.grow(maxOf(5.0, it.w * 0.1, it.h * 0.1))) }
+            }, onReport = { r, done -> sendDesign(r, done) }) { design = null }
+        }
+    }
     if (three) plan.drawing?.let { d -> co.buildlog.app.sketch.three.View3Dialog(ed.sk, d, me.takeIf { co.buildlog.app.sketch.landxml.LandAxes.located(ed.sk) }) { three = false } }
 
     Scaffold(topBar = {
@@ -859,7 +896,7 @@ fun SketchEditor(vm: MainVm, id: String) {
     // 0.25.0: «Dónde estás» y lo tocado en un plano LandXML.
     if (whereOpen && view) WhereSheet(meAt, whereBusy, meAt?.plan ?: "", whereError) { whereOpen = false }
     LaunchedEffect(view) { if (!view) { tapHit = null; whereOpen = false } }
-    tapHit?.takeIf { view }?.let { h -> TapSheet(h) { tapHit = null } }
+    tapHit?.takeIf { view }?.let { h -> TapSheet(h, onAxis = { i -> tapHit = null; design = DesignStart(axis = i) }) { tapHit = null } }
 }
 
 /** Botón chico de la barra de arriba (dibujo de 22 dp). */

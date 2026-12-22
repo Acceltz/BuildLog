@@ -133,6 +133,25 @@ object LandQuery {
             }
             return null
         }
+
+        /** Los triángulos que pueden tocar la caja dada, cada uno una sola vez (0.28.0, para los volúmenes). */
+        internal inline fun near(ax: Double, ay: Double, bx: Double, by: Double, fn: (Int) -> Unit) {
+            if (nx == 0) return
+            val qx0 = col(ax); val qx1 = col(bx); val qy0 = row(ay); val qy1 = row(by)
+            if (bx < x0 || by < y0) return
+            for (iy in qy0..qy1) for (ix in qx0..qx1) {
+                val c = iy * nx + ix
+                for (k in start[c] until start[c + 1]) {
+                    val t = items[k]
+                    val a = 3 * tri[3 * t]; val b = 3 * tri[3 * t + 1]; val d = 3 * tri[3 * t + 2]
+                    // Está en varias celdas: solo cuenta en la primera que comparten.
+                    if (ix != max(qx0, col(min(xyz[a], min(xyz[b], xyz[d])))) || iy != max(qy0, row(min(xyz[a + 1], min(xyz[b + 1], xyz[d + 1]))))) continue
+                    fn(t)
+                }
+            }
+        }
+        private fun col(x: Double) = floor((x - x0) / cell).toInt().coerceIn(0, nx - 1)
+        private fun row(y: Double) = floor((y - y0) / cell).toInt().coerceIn(0, ny - 1)
     }
 
     /** Tolerancia (en coordenadas baricéntricas) para que un punto justo en una arista cuente. */
@@ -151,6 +170,9 @@ object LandQuery {
     fun tin(s: LxSurface, make: (DoubleArray, IntArray) -> Tin = ::buildTin): Tin = synchronized(tins) {
         tins[s] ?: (try { make(s.xyz, s.tri) } catch (e: OutOfMemoryError) { NO_TIN }).also { tins[s] = it }
     }
+
+    /** Suelta el índice de [s], que guarda sus puntos: sin esto, el de otro plano seguía en la memoria mientras se leía el siguiente. */
+    fun forget(s: LxSurface) { synchronized(tins) { tins.remove(s) } }
 
     /** El índice de una superficie que no cupo en la memoria: no responde ninguna cota. */
     private val NO_TIN = Tin(DoubleArray(0), IntArray(0), 0.0, 0.0, 1.0, 0, 0, IntArray(1), IntArray(0))
@@ -224,8 +246,10 @@ object LandQuery {
         out[2] = floor((hx - x0) / cell).toInt().coerceIn(0, nx - 1); out[3] = floor((hy - y0) / cell).toInt().coerceIn(0, ny - 1)
     }
 
-    private val GROUND_WORDS = listOf("terreno", "natural", "existente", "existing", "ground")
+    private val GROUND_WORDS = listOf("terreno", "natural", "existente", "existing", "topograf", "levantamiento", "ground")
     private val GROUND_TOKENS = setOf("eg", "tn")
+    private val DESIGN_WORDS = listOf("diseno", "design", "propos", "propuest", "proyect", "rasante", "corredor", "corridor", "datum", "finish", "terminad")
+    private val DESIGN_TOKENS = setOf("fg", "pg", "top")
 
     private fun fold(s: String): String =
         Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT).trim()
@@ -233,15 +257,31 @@ object LandQuery {
     /** El nombre dice que es el terreno: «Terreno natural», «TN», «EG», «Existing ground»… («EG» y «TN» solo como palabra suelta). */
     fun isGround(name: String): Boolean {
         val f = fold(name)
-        return GROUND_WORDS.any { it in f } || f.split(Regex("[^a-z0-9]+")).any { it in GROUND_TOKENS }
+        val token = f.split(Regex("[^a-z0-9]+")).any { it in GROUND_TOKENS }
+        // «Finished Ground» y «Proposed Ground» son el diseño: «ground» solo no alcanza.
+        if (!token && ("finish" in f || "propos" in f) && GROUND_WORDS.none { it != "ground" && it in f }) return false
+        return token || GROUND_WORDS.any { it in f }
     }
 
+    /** El nombre dice que es del diseño: «Rasante final», «Diseño», «Corredor - Datum», «FG»… (el terreno manda si dice las dos). */
+    fun isDesign(name: String, groundWins: Boolean = true): Boolean {
+        val f = fold(name)
+        return !(groundWins && isGround(name)) && (DESIGN_WORDS.any { it in f } || f.split(Regex("[^a-z0-9]+")).any { it in DESIGN_TOKENS })
+    }
+
+    /** Qué es la superficie [i]: lo que dijo el usuario ([picked], por [LandLayers.surface]) o, si no, lo que dice su nombre. */
+    fun role(data: LandData, i: Int, picked: Map<String, SurfRole> = emptyMap()): SurfRole =
+        (if (picked.isEmpty()) null else picked[LandLayers.surface(data, i)]) ?: data.surfaces[i].name.let { if (isGround(it)) SurfRole.GROUND else if (isDesign(it)) SurfRole.DESIGN else SurfRole.UNKNOWN }
+
     /**
-     * La superficie del terreno de [data] (solo las que tienen triángulos): la que nombra un perfil de terreno de [a]; si no, la que
-     * tiene en el nombre terreno, natural, existente, EG, TN, existing o ground; si no, la primera. Nula si no hay.
+     * La superficie del terreno de [data] (solo las que tienen triángulos): la que el usuario dijo; si no, la que nombra un perfil de
+     * terreno de [a]; si no, la que tiene en el nombre terreno, natural, existente, EG, TN, existing o ground; si no, la primera que no
+     * sea del diseño. Nula si no hay: con solo el diseño, el corte o relleno saldría contra el mismo diseño (0.28.0).
      */
-    fun groundSurface(data: LandData, a: LxAlignment?): LxSurface? {
-        val list = data.surfaces.filter { it.nTri > 0 }
+    fun groundSurface(data: LandData, a: LxAlignment?, picked: Map<String, SurfRole> = emptyMap()): LxSurface? {
+        val all = data.surfaces.indices.filter { data.surfaces[it].nTri > 0 }
+        if (picked.isNotEmpty()) all.firstOrNull { picked[LandLayers.surface(data, it)] == SurfRole.GROUND }?.let { return data.surfaces[it] }
+        val list = all.filter { role(data, it, picked) != SurfRole.DESIGN }.map { data.surfaces[it] }
         if (list.isEmpty()) return null
         val names = a?.profiles.orEmpty().filter { !it.design }.map { fold(it.name) }.filter { it.isNotEmpty() }
         for (n in names) list.firstOrNull { fold(it.name) == n }?.let { return it }
@@ -264,6 +304,15 @@ object LandQuery {
             val v = if (abs(d) < 1e-9) z[hi] else z[lo] + (z[hi] - z[lo]) * ((o - off[lo]) / d).coerceIn(0.0, 1.0)
             return v.takeIf { it.isFinite() }
         }
+
+        /** Lo que queda entre los desplazamientos [a] y [b]. */
+        fun within(a: Double, b: Double): Line {
+            val keep = off.indices.filter { off[it] in a..b }
+            val o = keep.map { off[it] }.toMutableList(); val v = keep.map { z[it] }.toMutableList()
+            at(a)?.let { if (o.isEmpty() || o[0] > a) { o.add(0, a); v.add(0, it) } }
+            at(b)?.let { if (o.isEmpty() || o.last() < b) { o += b; v += it } }
+            return Line(o.toDoubleArray(), v.toDoubleArray())
+        }
     }
 
     /**
@@ -280,31 +329,76 @@ object LandQuery {
      */
     fun section(a: LxAlignment, sta: Double, surface: LxSurface?, half: Double = HALF): Section? {
         if (!sta.isFinite()) return null
-        val design = a.design()
-        val near = a.sections.filter { it.surfs.isNotEmpty() && it.sta.isFinite() }.minByOrNull { abs(it.sta - sta) }?.takeIf { abs(it.sta - sta) < NEAR }
-        if (near != null) {
-            val grounds = near.surfs.filter { !it.design }
-            val g = grounds.firstOrNull { surface != null && fold(it.name) == fold(surface.name) } ?: grounds.firstOrNull { isGround(it.name) } ?: grounds.firstOrNull()
-            val d = near.surfs.firstOrNull { it.design }
-            return Section(near.sta, near.name, true, g?.let { line(it) }, d?.let { line(it) }, design?.let { grade(it, near.sta) }, g?.name)
-        }
-        if (surface == null) return null
+        a.sections.filter { it.surfs.isNotEmpty() && it.sta.isFinite() }.minByOrNull { abs(it.sta - sta) }?.takeIf { abs(it.sta - sta) < NEAR }
+            ?.let { return fromFile(a, it, surface = surface?.name) }
+        return if (surface == null) null else cut(a, sta, surface, null, half)
+    }
+
+    /**
+     * La sección [s] del archivo con el terreno [ground] y el diseño [design] por su nombre; sin nombre (o si no está), el terreno que
+     * se llama como la superficie [surface], o el que lo dice, o el primero, y el diseño de encima ([topLine]).
+     */
+    fun fromFile(a: LxAlignment, s: LxSection, ground: String? = null, design: String? = null, surface: String? = null): Section {
+        val lines = s.surfs.filter { !it.part }
+        val grounds = lines.filter { !it.design }
+        val g = if (ground != null) lines.firstOrNull { it.name == ground }
+            else grounds.firstOrNull { surface != null && fold(it.name) == fold(surface) } ?: grounds.firstOrNull { isGround(it.name) } ?: grounds.firstOrNull()
+        val d = if (design != null) lines.firstOrNull { it.name == design } else topLine(lines)
+        return Section(s.sta, s.name, true, g?.let { line(it) }, d?.let { line(it) }, a.design()?.let { grade(it, s.sta) }, g?.name)
+    }
+
+    /** De las líneas de diseño, la de encima (lo que se pisa) o, para el movimiento de tierras, la del fondo ([lowLine]: «Datum»). */
+    fun topLine(lines: List<LxSectionSurf>): LxSectionSurf? = lines.filter { it.design && !it.part }.let { d ->
+        d.firstOrNull { it.name == LandSections.TOP || it.name == LandSections.ONE } ?: d.firstOrNull { !low(it.name) } ?: d.firstOrNull() }
+    fun lowLine(lines: List<LxSectionSurf>): LxSectionSurf? = lines.filter { it.design && !it.part }.let { d -> d.firstOrNull { low(it.name) } ?: d.firstOrNull() }
+    internal fun low(name: String) = name == LandSections.LOW || "datum" in fold(name) || "subrasante" in fold(name)
+
+    /** La sección cortada de las superficies [ground] y [design] en la perpendicular al eje en [sta], a [half] m a cada lado. */
+    fun cut(a: LxAlignment, sta: Double, ground: LxSurface?, design: LxSurface?, half: Double = HALF): Section? {
         val (c, dir) = along(a, sta) ?: return null
         val right = P(dir.y, -dir.x)
         val h = if (half.isFinite() && half > 0) min(half, 500.0) else HALF
         val n = (2 * h / STEP).roundToInt() + 1
         val off = DoubleArray(n) { -h + it * STEP }
-        val z = DoubleArray(n) { surfaceZ(surface, c + right * off[it]) ?: Double.NaN }
-        val ground = if (z.any { it.isFinite() }) Line(off, z) else null
-        val gz = design?.let { grade(it, sta) }
-        if (ground == null && gz == null) return null
-        return Section(sta, "", false, ground, null, gz, surface.name)
+        fun line(s: LxSurface): Line? {
+            fun at(o: Double) = surfaceZ(s, c + right * o) ?: Double.NaN
+            val z = DoubleArray(n) { at(off[it]) }
+            if (z.none { it.isFinite() }) return null
+            // El borde de la superficie cae entre dos muestras: se busca, para no perder hasta medio metro a cada lado.
+            val os = ArrayList<Double>(n + 4); val zs = ArrayList<Double>(n + 4)
+            for (i in 0 until n) {
+                os += off[i]; zs += z[i]
+                if (i + 1 >= n || z[i].isFinite() == z[i + 1].isFinite()) continue
+                val left = z[i].isFinite()
+                var yes = if (left) off[i] else off[i + 1]; var no = if (left) off[i + 1] else off[i]
+                val from = yes; var ez = if (left) z[i] else z[i + 1]
+                repeat(20) { val m = (yes + no) / 2; val v = at(m); if (v.isFinite()) { yes = m; ez = v } else no = m }
+                if (abs(yes - from) < 1e-6) continue
+                // Entre el borde y la muestra sin dato va el corte, pegado al borde.
+                if (left) { os += yes; zs += ez; os += no; zs += Double.NaN } else { os += no; zs += Double.NaN; os += yes; zs += ez }
+            }
+            return Line(os.toDoubleArray(), zs.toDoubleArray())
+        }
+        val g = ground?.let { line(it) }; val d = design?.let { line(it) }
+        val gz = a.design()?.let { grade(it, sta) }
+        if (g == null && d == null && gz == null) return null
+        return Section(sta, "", false, g, d, gz, ground?.name)
+    }
+
+    /**
+     * Los puntos en orden de izquierda a derecha. Los del mismo desplazamiento (un bordillo a plomo) conservan su orden, y si venían
+     * de derecha a izquierda, al revés: si no, el escalón quedaba invertido.
+     */
+    internal fun order(off: DoubleArray): List<Int> {
+        val idx = off.indices.filter { off[it].isFinite() }
+        return (if (idx.isNotEmpty() && off[idx.first()] > off[idx.last()]) idx.reversed() else idx).sortedBy { off[it] }
     }
 
     /** Una superficie de una sección del archivo como línea en orden de desplazamiento (sin los puntos que no son números). */
     private fun line(s: LxSectionSurf): Line {
         val n = min(s.off.size, s.z.size)
-        val idx = (0 until n).filter { s.off[it].isFinite() && s.z[it].isFinite() }.sortedBy { s.off[it] }
+        // Un NaN en la cota corta la línea: se queda.
+        val idx = order(s.off).filter { it < n }
         return Line(DoubleArray(idx.size) { s.off[idx[it]] }, DoubleArray(idx.size) { s.z[idx[it]] })
     }
 
@@ -336,11 +430,11 @@ object LandQuery {
      * las dos abscisas; si no, la del eje); el terreno (la superficie; si no, el perfil de terreno en el eje); y la sección. Nulo si
      * el eje no tiene largo.
      */
-    fun where(data: LandData, a: LxAlignment, p: P): Where? {
+    fun where(data: LandData, a: LxAlignment, p: P, picked: Map<String, SurfRole> = emptyMap()): Where? {
         val st = station(a, p) ?: return null
         val prof = a.design()
         val onAxis = prof?.let { grade(it, st.internal) }
-        val surf = groundSurface(data, a)
+        val surf = groundSurface(data, a, picked)
         // Que «Tú» quepa en la sección cortada aunque esté a más de 30 m del eje.
         val sec = section(a, st.internal, surf, max(HALF, floor(abs(st.off)) + 5))
         var grade = onAxis
@@ -365,14 +459,15 @@ object LandQuery {
      * toque cae dentro de una superficie cuyas curvas o colores se ven ([visible], por el nombre de capa). Si varias se montan, primero
      * la del terreno ([groundSurface], la misma de «Dónde estás»). Nulo si no hay nada.
      */
-    fun tap(data: LandData, p: P, tol: Double, visible: (String) -> Boolean): LandPick.Hit? {
-        LandPick.at(data, p, tol, visible)?.let { return it }
-        val first = groundSurface(data, null)?.let { g -> data.surfaces.indexOfFirst { it === g } } ?: -1
+    fun tap(data: LandData, p: P, tol: Double, picked: Map<String, SurfRole> = emptyMap(), visible: (String) -> Boolean): LandPick.Hit? {
+        (LandPick.at(data, p, tol, visible) ?: LandPick.axis(data, p, tol, visible) ?: LandPick.line(data, p, tol, visible))?.let { return it }
+        val first = groundSurface(data, null, picked)?.let { g -> data.surfaces.indexOfFirst { it === g } } ?: -1
         val order = if (first < 0) data.surfaces.indices.toList() else listOf(first) + data.surfaces.indices.filter { it != first }
         for (i in order) {
             if (!visible(LandLayers.contours(data, i)) && !visible(LandLayers.colors(data, i))) continue
             val z = surfaceZ(data.surfaces[i], p) ?: continue
-            return LandPick.Hit("Cota del terreno: ${Coords.meters(z)} m", listOf("Superficie" to LandLayers.surface(data, i)), p)
+            val what = when (role(data, i, picked)) { SurfRole.GROUND -> "Cota del terreno"; SurfRole.DESIGN -> "Cota del diseño"; else -> "Cota de la superficie" }
+            return LandPick.Hit("$what: ${Coords.meters(z)} m", listOf("Superficie" to LandLayers.surface(data, i)), p)
         }
         return null
     }

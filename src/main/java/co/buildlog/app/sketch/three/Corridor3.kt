@@ -13,8 +13,8 @@ object Corridor3 {
     /** Dos secciones a más de esto (m) nunca se unen: entre ellas no se sabe qué hay. */
     const val MAX_GAP = 100.0
 
-    /** Los puntos de una sección listos para unir: solo los de verdad y de izquierda a derecha ([off] positivo a la derecha). */
-    class Row(val off: DoubleArray, val z: DoubleArray) {
+    /** Los puntos de una sección listos para unir: solo los de verdad y de izquierda a derecha ([off] positivo a la derecha). [cut]: entre el punto y el anterior no hay corredor. */
+    class Row(val off: DoubleArray, val z: DoubleArray, val cut: BooleanArray = BooleanArray(off.size)) {
         val n get() = off.size
         private val lo = off.minOrNull() ?: 0.0; private val hi = off.maxOrNull() ?: 0.0
         /** Dónde va el punto a lo ancho: −1 el borde izquierdo, 0 el eje, 1 el borde derecho. */
@@ -26,7 +26,8 @@ object Corridor3 {
         val idx = (0 until min(s.off.size, s.z.size)).filter { s.off[it].isFinite() && s.z[it].isFinite() }
         if (idx.size < 2) return null
         val o = if (s.off[idx.first()] > s.off[idx.last()]) idx.reversed() else idx
-        return Row(DoubleArray(o.size) { s.off[o[it]] }, DoubleArray(o.size) { s.z[o[it]] })
+        return Row(DoubleArray(o.size) { s.off[o[it]] }, DoubleArray(o.size) { s.z[o[it]] },
+            BooleanArray(o.size) { it > 0 && abs(o[it] - o[it - 1]) > 1 })
     }
 
     /**

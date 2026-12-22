@@ -4,6 +4,8 @@ import android.content.Context
 import co.buildlog.app.Limits
 import co.buildlog.app.sketch.P
 import co.buildlog.app.sketch.Proj
+import co.buildlog.app.sketch.landxml.LandLayers
+import co.buildlog.app.sketch.landxml.SurfRole
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -36,6 +38,8 @@ data class PlanBase(
      * archivo en [PlanStore]. Las que no están aquí se buscan entre los planos recibidos con el mismo nombre.
      */
     val xrefs: Map<String, String> = emptyMap(),
+    /** Lo que el usuario dijo que es cada superficie de un LandXML ([LandLayers.surface] → terreno o diseño) (0.28.0). */
+    val roles: Map<String, SurfRole> = emptyMap(),
 ) {
     /** Si la capa [layer] se ve: lo que escogió el usuario o, si no escogió, lo del archivo ([fileDefault]); congelada, nunca. */
     fun visible(layer: String, fileDefault: Boolean): Boolean = layer !in freeze && (vis[layer] ?: fileDefault)
@@ -68,6 +72,7 @@ object PlanBaseJson {
         if (b.freeze.isNotEmpty()) o.put("freeze", JSONArray(b.freeze.toList()))
         b.clip?.let { c -> o.put("clip", JSONObject().put("cloud", c.cloud).put("pts", JSONArray(c.pts.flatMap { listOf(it.x, it.y) }))) }
         if (b.xrefs.isNotEmpty()) o.put("xrefs", JSONObject().apply { b.xrefs.forEach { (k, v) -> put(k, v) } })
+        if (b.roles.isNotEmpty()) o.put("roles", JSONObject().apply { b.roles.forEach { (k, v) -> put(k, v.key) } })
         return o
     }
 
@@ -89,7 +94,14 @@ object PlanBaseJson {
         val epsg = o.optInt("epsg").takeIf { e -> Proj.KNOWN.any { it.epsg == e } } ?: 0
         val alpha = o.optDouble("alpha", 0.8).takeIf { it.isFinite() } ?: 0.8
         return PlanBase(file, Limits.cut(o.optString("name"), NAME_MAX), how(o.optString("how")), epsg, fit, box, vis,
-            alpha.coerceIn(0.1, 1.0).toFloat(), clip(o.optJSONObject("clip")), lock, freeze, xrefs(o.optJSONObject("xrefs")))
+            alpha.coerceIn(0.1, 1.0).toFloat(), clip(o.optJSONObject("clip")), lock, freeze, xrefs(o.optJSONObject("xrefs")), roles(o.optJSONObject("roles")))
+    }
+
+    private fun roles(o: JSONObject?): Map<String, SurfRole> {
+        if (o == null) return emptyMap()
+        val out = LinkedHashMap<String, SurfRole>()
+        for (k in o.keys().asSequence().take(XREFS_MAX)) SurfRole.entries.firstOrNull { it.key.isNotEmpty() && it.key == o.optString(k) }?.let { out[Limits.cut(k, 255)] = it }
+        return out
     }
 
     /** Los planos pegados: hasta [XREFS_MAX], con nombres de hasta [NAME_MAX] letras y archivos que son de la app. */

@@ -88,8 +88,8 @@ class MeWhere(val k: Double, val off: Double, val axis: String, val plan: String
             // Del sistema del esquema abierto al del plano del eje, y de ahí a las coordenadas del archivo.
             val ll = Proj.inverse(s.crs, p.x, p.y)
             val en = Proj.forward(a.crs, ll[0], ll[1])
-            val w = LandQuery.where(use, lx, fit.inverse(P(en[0], en[1])))
-            return MeWhere(st.k, st.off, a.name, a.plan, a, w, data == null, LandQuery.groundSurface(use, lx)?.name, data?.warnings ?: a.warnings)
+            val w = LandQuery.where(use, lx, fit.inverse(P(en[0], en[1])), a.roles)
+            return MeWhere(st.k, st.off, a.name, a.plan, a, w, data == null, LandQuery.groundSurface(use, lx, a.roles)?.name, data?.warnings ?: a.warnings)
         }
 
         /** «3,2 m a la izquierda», «0,4 m a la derecha» o «Sobre el eje» ([off] positiva a la izquierda, a 0,1 m). */
@@ -114,11 +114,11 @@ class MeWhere(val k: Double, val off: Double, val axis: String, val plan: String
 
 /** Un dato de una hoja: el nombre a la izquierda, el valor a la derecha y, debajo, de dónde sale ([note]). */
 @Composable
-private fun InfoRow(name: String, value: String, note: String? = null) {
+internal fun InfoRow(name: String, value: String, note: String? = null) {
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
+            Text(value, Modifier.padding(start = 12.dp).widthIn(max = 200.dp), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
         }
         note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
@@ -209,7 +209,7 @@ private val EXAG = intArrayOf(50, 20, 10, 5, 2, 1)
  * la derecha) a la cota [meZ], con la escala vertical exagerada si hace falta y rótulos de cota y desplazamiento. Colores del tema.
  */
 @Composable
-private fun SectionView(sec: LandQuery.Section, me: Double, meZ: Double?) {
+internal fun SectionView(sec: LandQuery.Section, me: Double, meZ: Double?) {
     val cs = MaterialTheme.colorScheme
     val groundC = cs.tertiary; val designC = cs.primary; val axisC = cs.outline; val gridC = cs.outlineVariant; val youC = cs.secondary
     val tm = rememberTextMeasurer()
@@ -296,7 +296,7 @@ private fun SectionView(sec: LandQuery.Section, me: Double, meZ: Double?) {
 
 /** Una muestra de la convención del dibujo: una raya (o un punto) del color [c] y su nombre. */
 @Composable
-private fun LegendKey(c: Color, name: String, dot: Boolean = false) {
+internal fun LegendKey(c: Color, name: String, dot: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(if (dot) 10.dp else 16.dp, if (dot) 10.dp else 3.dp).background(c, if (dot) CircleShape else RectangleShape))
         Spacer(Modifier.width(6.dp))
@@ -307,12 +307,13 @@ private fun LegendKey(c: Color, name: String, dot: Boolean = false) {
 /** La hoja chica de lo tocado en un plano LandXML en «solo ver» (0.25.0): [LandPick.Hit.title] y sus datos. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TapSheet(hit: LandPick.Hit, onClose: () -> Unit) {
+fun TapSheet(hit: LandPick.Hit, onAxis: (Int) -> Unit, onClose: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(hit.title, style = MaterialTheme.typography.titleLarge)
             for ((k, v) in hit.rows) InfoRow(k, v)
+            hit.axis?.let { i -> FilledTonalButton({ onAxis(i) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Perfil y secciones") } }
             TextButton(onClose, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cerrar") }
         }
     }

@@ -35,7 +35,7 @@ object ProjectAxis {
      */
     data class Axis(val planId: String, val plan: String, val rev: Int, val name: String, val k0: Double, val pts: List<P>, val crs: Crs,
                     val eqs: List<StaEq> = emptyList(), val lx: LxAlignment? = null, val file: String? = null, val fit: Fit? = null,
-                    val warnings: List<String> = emptyList()) {
+                    val warnings: List<String> = emptyList(), val roles: Map<String, co.buildlog.app.sketch.landxml.SurfRole> = emptyMap()) {
         /** El eje del LandXML y cómo pasa al sistema del esquema; nulo en los ejes de los esquemas. */
         private val land: Pair<LxAlignment, Fit>? get() = if (lx != null && fit != null) lx to fit else null
         /** Largo del eje (m): el del archivo en un LandXML (las abscisas son de ahí, aunque el plano se haya ubicado con otra escala). */

@@ -77,7 +77,7 @@ internal fun loadScene(c: Context, s: Sketch, d: DxfDrawing, progress: (Float) -
     val base = s.base ?: throw DxfError("El plano no está abierto.")
     val lim = DxfLimits.forDevice(File(c.cacheDir, "planos-tmp"))
     // Un LandXML ya está en metros: su ubicación no cambia las cotas.
-    d.land?.let { return LandScene.build(it, lim, cancelled).placed(base.fit) }
+    d.land?.let { return LandScene.build(it, lim, base.roles, cancelled).placed(base.fit) }
     val f = PlanStore.file(PlanStore.dir(c), base.file)?.takeIf { it.exists() } ?: throw DxfError("El archivo del plano no está en este teléfono.")
     val len = f.length().coerceAtLeast(1L)
     // El plano de siempre sigue en memoria: esta lectura va con lo que queda.

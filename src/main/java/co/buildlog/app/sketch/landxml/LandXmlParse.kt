@@ -67,6 +67,8 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
     /** Metros por unidad del archivo (largos y cotas) y por unidad de los diámetros. */
     private var lin = 1.0
     private var diaU = 0.001
+    private var volU = 1.0
+    private val volumes = ArrayList<LxVolume>()
     /** Puntos COGO por nombre (para «pntRef»). */
     private val cg = HashMap<String, LxPoint>()
     private var bad = 0
@@ -214,7 +216,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
             "CoordinateSystem" -> coordSys()
             "Application" -> app = listOf(attr("name"), attr("version")).map { clean(it) }.filter { it.isNotEmpty() }.joinToString(" ").take(80)
             "Alignments" -> if (LandPart.ALIGNMENTS in parts) each { if (it == "Alignment") alignment() }
-            "Surfaces" -> if (LandPart.SURFACES in parts) each { if (it == "Surface") surface() }
+            "Surfaces" -> if (LandPart.SURFACES in parts) each { if (it == "Surface") surface() else if (it == "SurfVolumes") each { v -> if (v == "SurfVolume") volume() } }
             "PipeNetworks" -> if (LandPart.PIPES in parts) each { if (it == "PipeNetwork") network() }
             "CgPoints" -> if (LandPart.OTHERS in parts) cgPoints()
             "Parcels" -> if (LandPart.OTHERS in parts) parcels()
@@ -248,16 +250,24 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
                 general += "$what vienen en una unidad que la app no conoce («${clean(raw).take(40)}»): se tomaron en $defName."
             }
         }
+        /** Metros cúbicos por unidad; un volumen en una unidad que no se conoce no se muestra. */
+        fun cubic(s: String, def: Double) = when (s) {
+            "" -> def; "cubicmeter" -> 1.0; "liter" -> 0.001; "hectaremeter" -> 10_000.0
+            "cubicfeet", "cubicfoot" -> 0.3048 * 0.3048 * 0.3048; "cubicyard", "cubicyards" -> 0.9144 * 0.9144 * 0.9144
+            "acrefeet" -> 1233.48183754752; "usgallon" -> 0.003785411784; "impgallon" -> 0.00454609; else -> Double.NaN
+        }
         when (n) {
             "Metric" -> {
                 imperial = false
                 lin = unit(attr("linearUnit"), 1.0, "metros", "Los largos y las cotas")
                 diaU = unit(attr("diameterUnit"), 0.001, "milímetros", "Los diámetros")
+                volU = cubic(key(attr("volumeUnit")), 1.0)
             }
             "Imperial" -> {
                 imperial = true
                 lin = unit(attr("linearUnit"), 0.3048, "pies", "Los largos y las cotas")
                 diaU = unit(attr("diameterUnit"), 0.0254, "pulgadas", "Los diámetros")
+                volU = cubic(key(attr("volumeUnit")), Double.NaN)
             }
         }
     }
@@ -325,7 +335,15 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
         if (l.gaps > 0) warnings += "El eje «${b.name}» tiene tramos que no se tocan: se unieron con una recta."
         if (l.offSpirals > 0) warnings += "El eje «${b.name}» tiene espirales que no llegan a su punto final: se ajustaron."
         if (b.superelev) note("Peraltes")
-        aligns += LxAlignment(b.name, b.desc, b.sta0, l.pts(), equations(b), b.profiles, b.sections.sortedBy { it.sta })
+        // Civil 3D escribe también el perfil del terreno como ProfAlign («EG - Surface (1)»): por el nombre, y sin curvas, es terreno.
+        // Si es lo único que hay de rasante y el terreno ya viene aparte, se queda de rasante («Mejoramiento vía existente»).
+        fun natural(p: LxProfile) = p.design && LandQuery.isGround(p.name) && !LandQuery.isDesign(p.name, false) && p.lenIn.all { !(it > 0) } && p.lenOut.all { !(it > 0) }
+        if (b.profiles.any { it.design && !natural(it) } || b.profiles.none { !it.design })
+            for ((i, p) in b.profiles.withIndex()) if (natural(p)) b.profiles[i] = LxProfile(p.name, false, p.sta, p.z, p.lenIn, p.lenOut)
+        val secs = LandSections.clean(b.sections.sortedBy { it.sta }, b.profiles, app.contains("Civil 3D", ignoreCase = true), cancelled)
+        if (secs.noGrade > 0) warnings += "En el eje «${b.name}», ${fmt(secs.noGrade)} " + (if (secs.noGrade == 1) "sección trae" else "secciones traen") +
+            " el diseño medido desde una rasante que no vino en el archivo: ahí no se muestra el diseño."
+        aligns += LxAlignment(b.name, b.desc, b.sta0, l.pts(), equations(b), b.profiles, secs.sections)
     }
 
     /**
@@ -570,7 +588,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
         var taken = 0L
         each { n ->
             if (full) return@each
-            val design = when (n) { "CrossSectSurf" -> false; "DesignCrossSectSurf" -> true; else -> return@each }
+            val design = when (n) { "CrossSectSurf" -> attr("state")?.trim() == "proposed"; "DesignCrossSectSurf" -> true; else -> return@each }
             val sname = clean(attr("name"))
             val c = Cols(2)
             each { m ->
@@ -586,6 +604,8 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
                         for (i in 0 until k / 2) if (a[2 * i].isFinite() && a[2 * i + 1].isFinite()) c.add(a[2 * i] * lin, a[2 * i + 1] * lin) else bad++
                     }
                     "CrossSectPnt" -> {
+                        // Pendiente y distancia, no desplazamiento y cota: no se inventa una cota con eso.
+                        if (attr("dataFormat")?.trim().equals("Slope Distance", ignoreCase = true)) return@each
                         val k = LandXmlNums.parse(text(), n3, 2)
                         if (k < 2 || !n3[0].isFinite() || !n3[1].isFinite()) { bad++; return@each }
                         if (!vtx.take(1)) { full = true; return@each }
@@ -613,6 +633,12 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
         var def = false
         each { n -> if (n == "Definition") { def = true; definition(name, desc) } }
         if (!def) noFacesFor(name)
+    }
+
+    private fun volume() {
+        val cut = dbl("volCut") * volU; val fill = dbl("volFill") * volU
+        if (cut.isFinite() && fill.isFinite() && volumes.size < MAX_VOLUMES)
+            volumes += LxVolume(clean(attr("name")).ifEmpty { "Volumen" }, clean(attr("surfBase")), clean(attr("surfCompare")), cut, fill)
     }
 
     private fun noFacesFor(name: String) {
@@ -918,7 +944,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
     /** Lo que se estaba armando cuando el archivo se acabó o se dañó: lo leído vale. */
     private fun flushPartial() {
         curLine?.let { b -> runCatching { finishLine(b, false) } }
-        curAlign?.let { b -> runCatching { finishAlign(b) } }
+        curAlign?.let { b -> runCatching { finishAlign(b) }.onFailure { if (it is kotlin.coroutines.cancellation.CancellationException) throw it } }
         curSurf?.let { s -> s.partial = true; runCatching { finishSurf(s) } }
         curNet?.let { nb -> runCatching { finishNet(nb) } }
         curLine = null; curAlign = null; curSurf = null; curNet = null
@@ -946,7 +972,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
         all += warnings
         if (moreWarnings > 0) all += "Hay ${fmt(moreWarnings)} avisos más como los de arriba."
         val d = LandData(e, csName, app, aligns, surfaces, structs, pipes, points, lines, LinkedHashMap(notShown), all.take(MAX_WARNINGS),
-            truncated = abort == CUT || abort == SIZE)
+            truncated = abort == CUT || abort == SIZE, volumes = volumes)
         if (d.isEmpty) throw DxfError(when {
             abort == SIZE -> "El archivo pasa de $mb MB y en esa parte no hay ejes, superficies, tuberías ni puntos."
             abort != 0 -> LandXmlReader.DAMAGED
@@ -978,6 +1004,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
         const val MAX_EQS = 10_000
         const val MAX_SECTIONS = 100_000
         const val MAX_INVERTS = 64
+        const val MAX_VOLUMES = 200
         const val FT_US = 1200.0 / 3937.0
         private val WKT_NAME = Regex("^\\s*(?:PROJCS|PROJCRS|GEOGCS|GEOGCRS)\\s*\\[\\s*\"([^\"]+)\"")
         private val ONE = mapOf("ejes" to "eje", "perfiles" to "perfil", "secciones" to "sección", "superficies" to "superficie",

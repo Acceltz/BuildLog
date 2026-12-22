@@ -7,6 +7,8 @@ import co.buildlog.app.sketch.landxml.LandData
 import co.buildlog.app.sketch.landxml.LandLayers
 import co.buildlog.app.sketch.landxml.LandQuery
 import co.buildlog.app.sketch.landxml.LxAlignment
+import co.buildlog.app.sketch.landxml.LandSections
+import co.buildlog.app.sketch.landxml.SurfRole
 import co.buildlog.app.sketch.landxml.LxSectionSurf
 import co.buildlog.app.sketch.landxml.LxSurface
 import kotlin.coroutines.cancellation.CancellationException
@@ -68,7 +70,7 @@ object LandScene {
         }
     }
 
-    fun build(data: LandData, limits: DxfLimits = DxfLimits(), cancelled: () -> Boolean = { false }): Scene3 {
+    fun build(data: LandData, limits: DxfLimits = DxfLimits(), roles: Map<String, SurfRole> = emptyMap(), cancelled: () -> Boolean = { false }): Scene3 {
         fun stop() { if (cancelled()) throw CancellationException("Lectura cancelada") }
         val notes = ArrayList<String>()
         val layers = ArrayList<Layer3>(); val parts = ArrayList<Part3>(); val labels = ArrayList<Label3>()
@@ -116,7 +118,7 @@ object LandScene {
             } catch (e: OutOfMemoryError) { notes += "La superficie «$name» no cupo en la memoria del teléfono." }
         }
         // Con cada eje, el terreno de ese eje; para lo demás, el primero.
-        val ground0 = LandQuery.groundSurface(data, null)
+        val ground0 = LandQuery.groundSurface(data, null, roles) ?: data.surfaces.firstOrNull { it.nTri > 0 }
         fun terrain(p: P, g: LxSurface? = ground0): Double? = g?.let { LandQuery.surfaceZ(it, p) }
 
         var extra = 0; var over = false
@@ -133,7 +135,7 @@ object LandScene {
             stop()
             val path = Path(a)
             if (path.pts.size < 2) continue
-            val g = LandQuery.groundSurface(data, a); val design = a.design(); val natural = a.ground()
+            val g = LandQuery.groundSurface(data, a, roles) ?: ground0; val design = a.design(); val natural = a.ground()
             fun height(sta: Double, p: P): Double? = design?.let { LandQuery.grade(it, sta) } ?: natural?.let { LandQuery.groundAt(it, sta) } ?: terrain(p, g)
             val st = path.stations()
             if (fits(st.size)) {
@@ -152,6 +154,8 @@ object LandScene {
             }
             // Las secciones, paradas en la perpendicular al eje.
             val rows = LinkedHashMap<String, ArrayList<Pair<Double, Corridor3.Row>>>()
+            // Con las piezas del corredor, la piel sale de su línea de encima y la del fondo (no de las superficies muestreadas).
+            val pieces = a.sections.any { s -> s.surfs.any { it.design && it.part } }
             for (s in a.sections) {
                 if (!path.has(s.sta)) { outside++; continue }
                 val (c, u) = path.at(s.sta)
@@ -159,7 +163,7 @@ object LandScene {
                     val n = min(q.off.size, q.z.size)
                     if (!fits(n)) continue
                     line(q, c, u, if (q.design) designs else grounds, if (q.design) C_DESIGN else C_GROUND, ::fx, ::fy, ::fz)
-                    if (q.design) Corridor3.row(q)?.let { rows.getOrPut(q.name.trim()) { ArrayList() } += s.sta to it }
+                    if (q.design && !q.part && (!pieces || q.name in LandSections.EDGES)) Corridor3.row(q)?.let { rows.getOrPut(q.name.trim()) { ArrayList() } += s.sta to it }
                 }
             }
             for ((name, list) in rows) {
@@ -186,6 +190,8 @@ object LandScene {
                         }
                     }
                     for (c in 0 until cuts) for (j in 0 until np - 1) {
+                        // Donde una de las dos se corta (un separador) no hay piel.
+                        if (m[2 * j] != m[2 * j + 2] && r0.cut[m[2 * j + 2]] || m[2 * j + 1] != m[2 * j + 3] && r1.cut[m[2 * j + 3]]) continue
                         val q = base + c * np + j
                         // En las puntas, dos parejas con el mismo punto dan un triángulo sin área: no va.
                         if (c > 0 || m[2 * j] != m[2 * j + 2]) skin.t.add3(q, q + 1, q + np)

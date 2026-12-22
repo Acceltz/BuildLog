@@ -252,8 +252,12 @@ class LandQueryTest {
         assertTrue(LandQuery.isGround("Superficie EXISTENTE"))
         assertTrue(LandQuery.isGround("Existing Ground"))
         assertFalse(LandQuery.isGround("Lote legal"))
-        // Si no, la primera con triángulos.
-        assertSame(diseno, LandQuery.groundSurface(data(emptyList(), listOf(nada, diseno, legal)), null))
+        // Si no, la primera con triángulos que no sea del diseño: con solo el diseño no hay terreno (0.28.0).
+        assertSame(legal, LandQuery.groundSurface(data(emptyList(), listOf(nada, diseno, legal)), null))
+        assertNull(LandQuery.groundSurface(data(emptyList(), listOf(nada, diseno)), null))
+        // Lo que dice el usuario manda sobre el nombre.
+        val solo = data(emptyList(), listOf(diseno, tn))
+        assertSame(diseno, LandQuery.groundSurface(solo, null, mapOf("Rasante final" to SurfRole.GROUND, "TN 2026" to SurfRole.DESIGN)))
         assertNull(LandQuery.groundSurface(data(emptyList(), listOf(nada)), null))
     }
 
@@ -367,7 +371,7 @@ class LandQueryTest {
         // Si la del terreno no se ve, la otra.
         val curvasDiseno = LandLayers.contours(d, 0)
         val otra = LandQuery.tap(d, P(e0 + 60, n0 + 47), 1.0) { it == curvasDiseno }!!
-        assertEquals("Cota del terreno: 2.555,00 m", otra.title)
+        assertEquals("Cota del diseño: 2.555,00 m", otra.title)
         assertEquals(listOf("Superficie" to "Diseño final"), otra.rows)
     }
 
