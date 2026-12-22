@@ -76,6 +76,7 @@ private val TALL = doubleArrayOf(1.0, 2.0, 5.0, 10.0)
 internal fun loadScene(c: Context, s: Sketch, d: DxfDrawing, progress: (Float) -> Unit, cancelled: () -> Boolean): Scene3 {
     val base = s.base ?: throw DxfError("El plano no está abierto.")
     val lim = DxfLimits.forDevice(File(c.cacheDir, "planos-tmp"))
+    // Un LandXML ya está en metros: su ubicación no cambia las cotas.
     d.land?.let { return LandScene.build(it, lim, cancelled).placed(base.fit) }
     val f = PlanStore.file(PlanStore.dir(c), base.file)?.takeIf { it.exists() } ?: throw DxfError("El archivo del plano no está en este teléfono.")
     val len = f.length().coerceAtLeast(1L)
@@ -84,7 +85,7 @@ internal fun loadScene(c: Context, s: Sketch, d: DxfDrawing, progress: (Float) -
     val x = f.inputStream().use { DxfReader.read(it, lim.copy(three = true, maxVertices = room), progress = { b -> progress(b.toFloat() / len) }, cancelled = cancelled) }
     if (cancelled()) throw CancellationException("Lectura cancelada")
     val three = x.three ?: throw DxfError("Este plano no trae nada que se pueda ver en 3D.")
-    return PlanScene.build(three, x.layers) { l -> base.visible(l.name, l.visible) }.placed(base.fit)
+    return PlanScene.build(three, x.layers, cut = x.info.limit != null || x.info.leftOut > 0) { l -> base.visible(l.name, l.visible) }.placed(base.fit, Scene3.units(base.fit.scale, x.info.insUnits.takeIf { it != 0 }?.let(DxfReader::unitToMeters)))
 }
 
 /** «Ver en 3D» (0.26.0): a pantalla completa, encima del editor; no cambia el plano. [me]: dónde está quien mira (solo con el plano sobre el mapa). */
@@ -147,6 +148,10 @@ private fun Viewer(scene: Scene3, s: Sketch, me: Location?, onClose: () -> Unit,
     // «Tú» sobre la superficie (con el plano sobre el mapa): la cota se busca fuera del hilo de la pantalla.
     var you by remember { mutableStateOf<Hit3?>(null) }
     val shown = on.toList()
+    // Lo que está prendido ahora: lo que se encuadra y hasta dónde se dibuja.
+    val full = remember(shown) { scene.full { shown.getOrElse(it) { false } } }
+    LaunchedEffect(full) { val m = Camera3.far(full); cam = cam?.let { if (it.maxDist < m) it.copy(maxDist = m) else it } }
+    fun all(c: Camera3) = c.fit(scene.box { on.getOrElse(it) { false } })
     LaunchedEffect(me?.latitude, me?.longitude, shown) {
         val m = me
         you = if (m == null || !s.geo) null else withContext(Dispatchers.Default) {
@@ -160,7 +165,7 @@ private fun Viewer(scene: Scene3, s: Sketch, me: Location?, onClose: () -> Unit,
         AndroidView({ c -> Gl3View(c, scene, onError).also { view = it } }, Modifier.fillMaxSize())
         val c = cam
         if (c != null) view?.let { v ->
-            val f = Frame3(c, shown.toBooleanArray(), ramp, if (curves) step else 0.0, dark, back.toArgb(), density, glass)
+            val f = Frame3(c, shown.toBooleanArray(), ramp, if (curves) step else 0.0, dark, back.toArgb(), density, full, glass)
             SideEffect { v.show(f) }
         }
         val owner = LocalLifecycleOwner.current
@@ -172,6 +177,7 @@ private fun Viewer(scene: Scene3, s: Sketch, me: Location?, onClose: () -> Unit,
         }
 
         // Los gestos y los letreros, encima de la vista.
+        val glassNow by rememberUpdatedState(glass)
         val txt = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { isFakeBoldText = true } }
         Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Plano en 3D: un dedo gira, dos dedos mueven y acercan" }.pointerInput(scene) {
             var lastUp = 0L; var lastAt = Offset.Zero
@@ -204,7 +210,7 @@ private fun Viewer(scene: Scene3, s: Sketch, me: Location?, onClose: () -> Unit,
                             lastUp = if (twice) 0 else up.uptimeMillis; lastAt = up.position
                             val at = up.position; val vis = on.toList()
                             scope.launch {
-                                val h = withContext(Dispatchers.Default) { Pick3.at(scene, k, at.x.toDouble(), at.y.toDouble(), 14.0 * density) { vis.getOrElse(it) { false } } }
+                                val h = withContext(Dispatchers.Default) { Pick3.at(scene, k, at.x.toDouble(), at.y.toDouble(), 14.0 * density, glassNow) { vis.getOrElse(it) { false } } }
                                 hit = h
                                 // Dos toques: ese punto queda en el centro y más cerca.
                                 if (twice && h != null) cam = cam?.let { x -> x.look(h.x, h.y, h.z).copy(dist = (x.dist / 2).coerceIn(x.minDist, x.maxDist)) }
@@ -267,7 +273,7 @@ private fun Viewer(scene: Scene3, s: Sketch, me: Location?, onClose: () -> Unit,
                     Text("Vista 3D · solo ver", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
             }
-            if (c != null) ViewCube(c.bearing, c.pitch, onOrient = { b, p -> cam = cam?.orient(b, p) }, onHome = { cam = cam?.orient(0.0, 0.0)?.fit(scene.box) },
+            if (c != null) ViewCube(c.bearing, c.pitch, onOrient = { b, p -> cam = cam?.orient(b, p) }, onHome = { cam = cam?.orient(0.0, 0.0)?.let { all(it) } },
                 maxPitch = Camera3.MAX_PITCH)
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -290,7 +296,7 @@ private fun Viewer(scene: Scene3, s: Sketch, me: Location?, onClose: () -> Unit,
                     val ex = c?.ex ?: 1.0
                     TrayItem("Altura ×${ex.toInt()}", on = ex > 1.0, onClick = { cam = cam?.tall(TALL[(TALL.indexOfFirst { it == ex } + 1) % TALL.size]) }) { TallGlyph(it) }
                     TrayItem("Capas", onClick = { sheet = true }) { SketchGlyph("layers", Modifier.size(22.dp), it) }
-                    TrayItem("Ver todo", onClick = { cam = cam?.fit(scene.box) }) { SketchGlyph("zoom", Modifier.size(22.dp), it) }
+                    TrayItem("Ver todo", onClick = { cam = cam?.let { all(it) } }) { SketchGlyph("zoom", Modifier.size(22.dp), it) }
                 }
             }
         }

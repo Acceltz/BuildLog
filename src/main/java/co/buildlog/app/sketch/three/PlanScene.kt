@@ -14,8 +14,8 @@ object PlanScene {
     /** Desde esta altura (en las unidades del plano), lo demás está «mucho más arriba» que el nivel 0. */
     private const val HIGH = 20.0
 
-    /** [visible]: si la capa se ve en el plano (así abre en 3D). */
-    fun build(d: Plan3, layers: List<DxfLayer>, visible: (DxfLayer) -> Boolean): Scene3 {
+    /** [visible]: si la capa se ve en el plano (así abre en 3D); [cut]: el plano no se leyó entero. */
+    fun build(d: Plan3, layers: List<DxfLayer>, cut: Boolean = false, visible: (DxfLayer) -> Boolean): Scene3 {
         val notes = ArrayList<String>()
         if (d.isEmpty) return Scene3(d.ox, d.oy, d.oz, emptyList(), emptyList(), emptyList(), listOf("Este plano no trae nada que se pueda ver en 3D."))
         fun zero(z: Float) = abs(z + d.oz) < 1e-6 * max(1.0, abs(d.oz))
@@ -54,7 +54,7 @@ object PlanScene {
             if (nl[l] > 0) parts += Part3(l, Kind3.LINES, lv[l])
         }
         if (aside && nf[last] + nl[last] > 0) notes += "Hay partes del plano sin cota (a nivel 0): están apagadas en «Capas»."
-        if (d.leftOut > 0) notes += "El plano es muy grande: en 3D se ve solo una parte."
+        if (d.leftOut > 0 || cut) notes += "El plano es muy grande: en 3D se ve solo una parte."
         return Scene3(d.ox, d.oy, d.oz, out, parts, emptyList(), notes, rampOn = false)
     }
 }

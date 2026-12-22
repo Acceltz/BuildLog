@@ -209,7 +209,7 @@ class Escena3Test {
     @Test fun ubicacion_enMilimetrosYGirado() {
         // Un plano en mm girado 90° y puesto en Bogotá: x del plano = norte, y la cota también pasa a metros.
         val f = Fit(P(e0, n0), P(e0 + 10, n0 + 20), 0.0, 0.001)
-        val s = PlanScene.build(plan(FloatArray(0), IntArray(0), floatArrayOf(0f, 0f, 0f, 5000f, 0f, 2000f), intArrayOf(0, 2), intArrayOf(0), 1000.0), ls) { true }.placed(f)
+        val s = PlanScene.build(plan(FloatArray(0), IntArray(0), floatArrayOf(0f, 0f, 0f, 5000f, 0f, 2000f), intArrayOf(0, 2), intArrayOf(0), 1000.0), ls) { true }.placed(f, Scene3.units(f.scale))
         val (x, y, z) = s.at(s.part("0"), 1)
         assertEquals(e0 + 10, x, 1e-3); assertEquals(n0 + 25, y, 1e-3); assertEquals(3.0, z, 1e-3)
     }
@@ -226,5 +226,78 @@ class Escena3Test {
         val wall = Part3(1, Kind3.TRIS, floatArrayOf((m[0] - 300).toFloat(), (m[1] + 300).toFloat(), m[2].toFloat(), 0f, (m[0] + 300).toFloat(), (m[1] + 300).toFloat(), m[2].toFloat(), 0f, m[0].toFloat(), (m[1] - 600).toFloat(), m[2].toFloat(), 0f))
         val w = Scene3(0.0, 0.0, 0.0, s.layers, listOf(line, wall), emptyList(), emptyList())
         assertEquals(1, Pick3.at(w, c, o[0], o[1] + 4, 14.0) { true }!!.layer)
+    }
+
+    // ---------- de la revisión final de la 0.26.0 ----------
+    @Test(timeout = 5000) fun ecuacionDanada_noRecorreSinFin() {
+        for (ahead in listOf(1e12, 1e300, -1e12, 9e8)) {
+            val a = axis(eqs = listOf(StaEq(1100.0, ahead, 1100.0)))
+            val m = LandScene.marks(a, 200.0, 10.0)
+            assertTrue("$ahead: ${m.size}", m.size in 10..22); assertTrue(m.all { it.first in 999.9..1200.1 })
+            assertFalse(LandScene.build(data(al = listOf(a))).isEmpty)
+        }
+    }
+
+    @Test fun abscisasConEcuacion_mismasParejasQueElEje() {
+        val a = axis(eqs = listOf(StaEq(1095.0, 2000.0, 1095.0)))
+        val m = LandScene.marks(a, 200.0, 10.0)
+        assertEquals(10, m.count { it.second < 1100 }); assertEquals(11, m.count { it.second >= 2000 })
+        for ((sta, show) in m) assertEquals(show, a.shown(sta), 1e-6)
+    }
+
+    @Test fun ubicadoConLaEscalaDeOtroSistema_laCotaNoCambia() {
+        val s = LandScene.build(data(su = listOf(surface())))
+        val z = s.part("Superficie Terreno natural").let { s.at(it, 1).third }
+        val q = s.placed(Fit(P(e0, n0), P(e0 + 10, n0 + 20), 0.9994, 0.0))
+        assertEquals(z, q.at(q.part("Superficie Terreno natural"), 1).third, 1e-3)
+    }
+
+    @Test fun unidades_porLaEscala_yNoPorElEstirado() {
+        assertEquals(1.0, Scene3.units(0.9994), 0.0); assertEquals(1.0, Scene3.units(1.05), 0.0)
+        assertEquals(0.001, Scene3.units(0.0009994), 0.0); assertEquals(0.01, Scene3.units(0.01), 0.0); assertEquals(0.3048, Scene3.units(0.3048), 0.0)
+        assertEquals("estirado al doble, en milímetros", 0.001, Scene3.units(0.002), 0.0); assertEquals(1.0, Scene3.units(0.5), 0.0)
+        assertEquals("manda lo que declara el archivo", 0.3048, Scene3.units(0.5, 0.3048), 0.0)
+    }
+
+    @Test fun unPozoConFondoEnCero_noSeHundeHastaElCero() {
+        val s = LandScene.build(data(su = listOf(surface()), st = listOf(LxStruct("P1", "", "", P(e0, n0), 2562.0, 0.0, 1.2, emptyMap())), po = listOf(LxPoint("1", "", "", P(e0 + 10, n0), 0.0))))
+        assertTrue("${s.full.z0 + s.oz}", s.full.z0 + s.oz > 2500)
+    }
+
+    @Test fun obraANivelCero_seDibujaANivelCero() {
+        val s = LandScene.build(data(po = listOf(LxPoint("1", "", "", P(e0, n0), 0.0), LxPoint("2", "", "", P(e0 + 10, n0), 5.0))))
+        assertEquals(0.0, (s.full.z0 + s.oz).toDouble(), 1.0); assertTrue(s.notes.toString(), s.notes.none { "cota" in it })
+    }
+
+    @Test fun loApagadoQueSePrende_entraEnLaVista() {
+        val far = Part3(1, Kind3.LINES, floatArrayOf(0f, 0f, -2550f, -1f, 100f, 0f, -2550f, 1f), null)
+        val near = Part3(0, Kind3.LINES, floatArrayOf(0f, 0f, 0f, -1f, 100f, 100f, 5f, 1f), null)
+        val s = Scene3(0.0, 0.0, 0.0, listOf(Layer3("A"), Layer3("B", on = false)), listOf(near, far), emptyList(), emptyList())
+        assertEquals(0f, s.full.z0); assertEquals(0f, s.full { it == 0 }.z0)
+        assertEquals(-2550f, s.full { true }.z0); assertEquals(5f, s.full { true }.z1); assertEquals(-2550f, s.box { it == 1 }.z1)
+        assertEquals("nada prendido: lo de abrir", s.full, s.full { false })
+        assertTrue(Camera3.far(s.full { true }) > Camera3.far(s.full))
+    }
+
+    @Test fun terrenoTransparente_seTocaLoEnterrado() {
+        val top = Part3(0, Kind3.TRIS, floatArrayOf(-50f, -50f, 5f, 0f, 50f, -50f, 5f, 0f, 0f, 80f, 5f, 0f), null, true)
+        val tube = Part3(1, Kind3.LINES, floatArrayOf(-10f, 0f, 0f, -1f, 10f, 0f, 0f, 1f), null)
+        val s = Scene3(0.0, 0.0, 0.0, listOf(Layer3("T"), Layer3("Tubo")), listOf(top, tube), emptyList(), emptyList())
+        val c = Camera3.open(s, 1000, 1000); val o = DoubleArray(3); c.project(0.0, 0.0, 0.0, o)
+        assertEquals(0, Pick3.at(s, c, o[0], o[1], 14.0) { true }!!.layer)
+        assertEquals(1, Pick3.at(s, c, o[0], o[1], 14.0, glass = true) { true }!!.layer)
+        assertEquals("sin nada debajo, el terreno", 0, Pick3.at(s, c, o[0], o[1] - 200, 14.0, glass = true) { true }?.layer ?: 0)
+    }
+
+    @Test fun lineaLarguisimaSinCota_paraAntesDeLlenarLaMemoria() {
+        val zig = List(20_000) { P(e0 + if (it % 2 == 0) 0.0 else 10_000.0, n0 + it * 0.01) }
+        val s = LandScene.build(data(su = listOf(surface()), li = listOf(LxLine("L", false, zig, null))))
+        assertTrue(s.parts.sumOf { it.vertices } < 1_600_000)
+    }
+
+    @Test fun planoLeidoAMedias_loDice() {
+        val pl = plan(FloatArray(0), IntArray(0), floatArrayOf(0f, 0f, 1f, 5f, 0f, 2f), intArrayOf(0, 2), intArrayOf(0), 0.0)
+        val ls = listOf(DxfLayer("A", 0, false, false))
+        assertTrue(PlanScene.build(pl, ls, cut = true) { true }.notes.size > PlanScene.build(pl, ls) { true }.notes.size)
     }
 }

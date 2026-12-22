@@ -35,7 +35,8 @@ uniform float uRampOn; uniform vec3 uRamp[10]; uniform vec2 uRange;
 uniform float uStep; uniform float uBase; uniform float uAlpha;
 out vec4 color;
 float curve(float q, float w) {
-  float f = max(fwidth(q), 1e-6);
+  float f = fwidth(q);
+  if (f < 1e-5) return 0.0; // una cara toda a la misma cota no es una curva
   float d = abs(fract(q - 0.5) - 0.5) / f;
   return (1.0 - smoothstep(w - 0.5, w + 0.5, d)) * (1.0 - smoothstep(0.25, 0.5, f));
 }

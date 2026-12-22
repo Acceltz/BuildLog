@@ -89,16 +89,45 @@ class Scene3(val ox: Double, val oy: Double, val oz: Double, val layers: List<La
         return Box3(r[0][0], r[1][0], r[2][0], r[0][1], r[1][1], r[2][1])
     }
 
-    /** La escena puesta en su sitio con la ubicación del plano ([fit]: giro, escala y traslado); las cotas cambian con la escala. */
-    fun placed(fit: Fit): Scene3 {
-        if (fit.isIdentity) return this
-        val o = fit.map(P(ox, oy)); val s = fit.scale
+    /**
+     * La escena puesta en su sitio con la ubicación del plano ([fit]: giro, escala y traslado). [up]: por cuánto se multiplican las
+     * cotas, solo por las unidades ([units]): la escala de [fit] también trae la diferencia entre dos sistemas de coordenadas (0,9994)
+     * o un plano estirado, y con ella una cota de 2.560 m salía 1,6 m más baja.
+     */
+    fun placed(fit: Fit, up: Double = 1.0): Scene3 {
+        if (fit.isIdentity && up == 1.0) return this
+        val o = fit.map(P(ox, oy)); val s = up
         val a = fit.ar; val b = fit.ai
         fun x(px: Float, py: Float) = (a * px - b * py).toFloat()
         fun y(px: Float, py: Float) = (b * px + a * py).toFloat()
         for (p in parts) { val v = p.v; var i = 0
             while (i < v.size) { val px = v[i]; val py = v[i + 1]; v[i] = x(px, py); v[i + 1] = y(px, py); v[i + 2] = (v[i + 2] * s).toFloat(); i += 4 } }
         return Scene3(o.x, o.y, oz * s, layers, parts, labels.map { Label3(x(it.x, it.y), y(it.x, it.y), (it.z * s).toFloat(), it.text, it.layer, it.rank) }, notes, rampOn)
+    }
+
+    /** La caja de cada parte: con ellas se encuadra y se recorta lo que está prendido en ese momento. */
+    private val boxes = parts.map { bounds(listOf(it)) }
+
+    /** Todo lo de las capas prendidas ([on]); si no hay ninguna, lo de abrir. */
+    fun full(on: (Int) -> Boolean): Box3 {
+        var b: Box3? = null
+        for ((i, p) in parts.withIndex()) if (on(p.layer)) { val q = boxes[i]; b = b?.let { Box3(min(it.x0, q.x0), min(it.y0, q.y0), min(it.z0, q.z0), max(it.x1, q.x1), max(it.y1, q.y1), max(it.z1, q.z1)) } ?: q }
+        return b ?: full
+    }
+
+    /** Lo que encuadra «Ver todo» con las capas prendidas ([on]), sin lo suelto lejos. */
+    fun box(on: (Int) -> Boolean): Box3 { val ps = parts.filter { on(it.layer) }; return if (ps.isEmpty()) box else tight(ps, full(on)) }
+
+    companion object {
+        /**
+         * Cuántos metros mide la unidad de un plano que se ubicó con [scale]: la unidad de dibujo que se le parece (a menos del 10 %).
+         * Si ninguna (un plano estirado), la que declara el archivo ([declared], en metros); si no la dice, la más cercana de mm, cm o m.
+         */
+        fun units(scale: Double, declared: Double? = null): Double {
+            fun far(u: Double) = abs(kotlin.math.ln(scale / u))
+            return UNITS.minByOrNull(::far)?.takeIf { scale / it in 0.9..1.1 } ?: declared ?: listOf(0.001, 0.01, 1.0).minByOrNull(::far) ?: 1.0
+        }
+        private val UNITS = doubleArrayOf(0.001, 0.01, 0.1, 0.0254, 0.3048, 1.0, 1000.0)
     }
 
     /** La cota (relativa) más alta de las superficies que se ven ([on] por capa) justo en ([x], [y]) relativos; nula si no hay. */
@@ -130,9 +159,11 @@ class Hit3(val x: Double, val y: Double, val z: Double, val layer: Int, val surf
 object Pick3 {
     /**
      * Lo que se ve bajo el dedo en ([sx], [sy]) (píxeles): una línea o un punto a menos de [tol] píxeles que no esté tapado o, si no, la
-     * superficie. [on]: qué capas se ven.
+     * superficie. [on]: qué capas se ven; [glass]: el terreno está transparente.
      */
-    fun at(s: Scene3, c: Camera3, sx: Double, sy: Double, tol: Double, on: (Int) -> Boolean): Hit3? {
+    fun at(s: Scene3, c: Camera3, sx: Double, sy: Double, tol: Double, glass: Boolean = false, on: (Int) -> Boolean): Hit3? {
+        // Con el terreno transparente, primero lo que se ve a través de él.
+        if (glass) at(s, c, sx, sy, tol) { l -> on(l) && s.parts.none { it.layer == l && it.ramp } }?.let { return it }
         val ex = c.ex; val eye = c.eye(); val d = c.ray(sx, sy)
         var bestT = Double.MAX_VALUE; var hit: Hit3? = null
         for (p in s.parts) if (p.kind == Kind3.TRIS && on(p.layer)) {

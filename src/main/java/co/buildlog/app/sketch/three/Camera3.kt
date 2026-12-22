@@ -117,6 +117,8 @@ data class Camera3(val tx: Double, val ty: Double, val tz: Double, val dist: Dou
         const val FOV = 40.0
         /** Casi de lado: del todo de lado (90°) una vía plana no se ve. */
         const val MAX_PITCH = 88.0
+        /** Lo más lejos que uno se puede alejar de lo que ocupa [b]. */
+        fun far(b: Box3) = max(max(b.x1 - b.x0, b.y1 - b.y0), b.z1 - b.z0).toDouble().coerceAtLeast(2.0) * 8
         private const val TURN = 200.0
 
         /** La vista con la que se abre: inclinada, con todo a la vista. */

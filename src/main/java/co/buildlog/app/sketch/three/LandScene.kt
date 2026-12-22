@@ -78,16 +78,23 @@ object LandScene {
         val lo = P2(); val hi = P2(-Double.MAX_VALUE)
         var z0 = Double.MAX_VALUE; var z1 = -Double.MAX_VALUE
         fun xy(x: Double, y: Double) { if (x.isFinite() && y.isFinite()) { lo.x = min(lo.x, x); lo.y = min(lo.y, y); hi.x = max(hi.x, x); hi.y = max(hi.y, y) } }
-        fun zz(z: Double?) { if (z != null && z.isFinite()) { z0 = min(z0, z); z1 = max(z1, z) } }
+        // Los ceros no cuentan: casi siempre son un dato que el archivo no trae.
+        fun zz(z: Double?) { if (z != null && z.isFinite() && abs(z) > 1e-9) { z0 = min(z0, z); z1 = max(z1, z) } }
         for (s in data.surfaces) for (i in 0 until s.nPts) { xy(s.xyz[3 * i], s.xyz[3 * i + 1]); zz(s.xyz[3 * i + 2]) }
         for (a in data.alignments) { a.pts.forEach { xy(it.x, it.y) }; for (p in a.profiles) p.z.forEach { zz(it) }; for (s in a.sections) for (q in s.surfs) q.z.forEach { zz(it) } }
         for (p in data.pipes) { xy(p.a.x, p.a.y); xy(p.b.x, p.b.y); zz(p.invA); zz(p.invB) }
         for (s in data.structs) { xy(s.at.x, s.at.y); zz(s.rim); zz(s.sump) }
-        // Un punto o una línea a cota 0 en una obra que está mucho más arriba es que no trae cota.
-        val solid = z0 <= z1
-        fun real(z: Double?): Double? = z?.takeIf { it.isFinite() && !(abs(it) < 1e-9 && solid && min(abs(z0), abs(z1)) > 20) }
-        for (p in data.points) { xy(p.at.x, p.at.y); zz(real(p.z)) }
-        for (l in data.lines) { l.pts.forEach { xy(it.x, it.y) }; l.z?.forEach { zz(real(it)) } }
+        for (p in data.points) { xy(p.at.x, p.at.y); zz(p.z) }
+        for (l in data.lines) { l.pts.forEach { xy(it.x, it.y) }; l.z?.forEach { zz(it) } }
+        // Una cota 0 en una obra que está mucho más arriba (o más abajo) es que no trae cota.
+        val away = z0 <= z1 && (z0 > 20 || z1 < -20)
+        fun real(z: Double?): Double? = z?.takeIf { it.isFinite() && !(away && abs(it) <= 1e-9) }
+        // Todo a nivel 0 y nada más: es una obra a nivel 0, no una sin cotas.
+        fun zero(v: DoubleArray) = v.any { it == 0.0 }
+        if (!away && (data.surfaces.any { s -> (0 until s.nPts).any { s.xyz[3 * it + 2] == 0.0 } } || data.alignments.any { a -> a.profiles.any { zero(it.z) } || a.sections.any { s -> s.surfs.any { zero(it.z) } } } ||
+                data.pipes.any { it.invA == 0.0 || it.invB == 0.0 } || data.structs.any { it.rim == 0.0 || it.sump == 0.0 } || data.points.any { it.z == 0.0 } || data.lines.any { it.z?.let(::zero) == true })) {
+            z0 = min(z0, 0.0); z1 = if (z1 == -Double.MAX_VALUE) 0.0 else max(z1, 0.0)
+        }
         if (lo.x > hi.x) return Scene3(0.0, 0.0, 0.0, emptyList(), emptyList(), emptyList(), listOf("El archivo no trae nada que se pueda ver en 3D."))
         val flat = z0 > z1
         if (flat) { z0 = 0.0; z1 = 0.0 }
@@ -131,20 +138,15 @@ object LandScene {
             val st = path.stations()
             if (fits(st.size)) {
                 val at = Array(st.size) { path.at(st[it]).first }
-                val z = DoubleArray(st.size) { height(st[it], at[it]) ?: Double.NaN }
+                val z = DoubleArray(st.size) { if (it and 255 == 0) stop(); height(st[it], at[it]) ?: Double.NaN }
                 if (fill(z)) low++
                 for (k in st.indices) axis.add4(fx(at[k].x), fy(at[k].y), fz(if (z[k].isNaN()) z0 else z[k]), if (k == 0) Part3.start(C_AXIS) else Part3.color(C_AXIS))
                 // Las abscisas: a lo sumo unas 30 por eje, siempre redondas (las que se muestran, con las ecuaciones).
                 val step = STEPS.firstOrNull { path.length / it <= 32 } ?: STEPS.last()
-                val from = (0..200).minOf { a.shown(a.staStart + path.length * it / 200) }; val to = (0..200).maxOf { a.shown(a.staStart + path.length * it / 200) }
-                var k = ceil(from / step - 1e-6)
-                while (k * step <= to + 1e-6 && labels.size < MAX_LABELS) {
-                    val sta = a.internalOf(k * step)
-                    if (sta != null) {
-                        val p = path.at(sta).first; val h = height(sta, p) ?: near(st, z, sta) ?: z0
-                        labels += Label3(fx(p.x), fy(p.y), fz(h), Geom.abscisa(k * step), lSta, if (Math.floorMod(k.toLong(), 5L) == 0L) 1 else 2)
-                    }
-                    k += 1
+                for ((sta, show) in marks(a, path.length, step, ::stop)) {
+                    if (labels.size >= MAX_LABELS) break
+                    val p = path.at(sta).first; val h = height(sta, p) ?: near(st, z, sta) ?: z0
+                    labels += Label3(fx(p.x), fy(p.y), fz(h), Geom.abscisa(show), lSta, if (Math.floorMod(Math.round(show / step), 5L) == 0L) 1 else 2)
                 }
                 if (data.alignments.size > 1) { val p = at[0]; labels += Label3(fx(p.x), fy(p.y), fz(if (z[0].isNaN()) z0 else z[0]), a.name.take(40), lAxis, 0) }
             }
@@ -204,7 +206,7 @@ object LandScene {
         val sides = if (data.pipes.size + data.structs.size > 3000) 6 else 14
         val pv = FArr(); val pt = NArr(); var noPipe = 0
         val sump = HashMap<String, Double>()
-        for (s in data.structs) (s.inverts.values.filter { it.isFinite() }.minOrNull() ?: s.sump)?.let { sump[s.name] = it }
+        for (s in data.structs) (s.inverts.values.mapNotNull { real(it) }.minOrNull() ?: real(s.sump))?.let { sump[s.name] = it }
         for (p in data.pipes) {
             val a = real(p.invA) ?: p.from?.let { sump[it] }; val b = real(p.invB) ?: p.to?.let { sump[it] }
             if (a == null || b == null || !p.a.x.isFinite() || !p.b.x.isFinite()) { noPipe++; continue }
@@ -217,7 +219,7 @@ object LandScene {
         val lStruct = layers.size
         for (s in data.structs) {
             val top = real(s.rim) ?: terrain(s.at)
-            val bottom = real(s.sump) ?: s.inverts.values.filter { it.isFinite() }.minOrNull()
+            val bottom = real(s.sump) ?: s.inverts.values.mapNotNull { real(it) }.minOrNull()
             if (top == null || bottom == null || top - bottom < 1e-3) { noStruct++; continue }
             val r = ((s.size?.takeIf { it.isFinite() && it > 0 } ?: 1.2) / 2).coerceIn(0.05, 50.0)
             if (!fits(2 * sides + 1)) continue
@@ -243,8 +245,11 @@ object LandScene {
             val v = FArr(); val rgb = if (parcel) C_PARCEL else C_LINE
             for (l in data.lines) if (l.parcel == parcel) {
                 stop()
-                val p = ArrayList<P>(); val z = ArrayList<Double>()
+                val p = ArrayList<P>(); val z = ArrayList<Double>(); var long = false
                 for (i in l.pts.indices) {
+                    if (i and 255 == 0) stop()
+                    // El tope se mira mientras se arma: una línea larguísima sin cota llenaba la memoria antes de contarla.
+                    if (p.size > MAX_EXTRA - extra) { long = true; break }
                     val q = l.pts[i]; if (!q.x.isFinite() || !q.y.isFinite()) continue
                     val h = real(l.z?.getOrNull(i))
                     // Sin cota propia, se apoya en el terreno: puntos intermedios para que siga el relieve.
@@ -254,6 +259,7 @@ object LandScene {
                     }
                     p += q; z += h ?: terrain(q) ?: Double.NaN
                 }
+                if (long) { over = true; continue }
                 if (p.size < 2 || !fits(p.size)) continue
                 val h = z.toDoubleArray(); if (fill(h)) lowLines++
                 for (i in p.indices) v.add4(fx(p[i].x), fy(p[i].y), fz(if (h[i].isNaN()) z0 else h[i]), if (i == 0) Part3.start(rgb) else Part3.color(rgb))
@@ -277,6 +283,24 @@ object LandScene {
         val used = parts.map { it.layer }.toSet() + labels.map { it.layer }
         // Las capas vacías (las abscisas de un eje sin puntos) se quedan: los números de capa no se corren; la hoja no las muestra.
         return Scene3(ox, oy, oz, layers, parts, labels.filter { it.layer in used && it.layer < layers.size }.sortedBy { it.rank }, notes, rampOn = parts.count { it.ramp } == 1)
+    }
+
+    /**
+     * Las abscisas redondas (cada [step] m) de [a] que se muestran: la interna y la que se lee. Por tramos entre ecuaciones: una
+     * ecuación dañada (una abscisa de miles de millones) recorría sin fin los números de en medio.
+     */
+    internal fun marks(a: LxAlignment, length: Double, step: Double, stop: () -> Unit = {}): List<Pair<Double, Double>> {
+        val end = a.staStart + length; val out = ArrayList<Pair<Double, Double>>()
+        val at = listOf(a.staStart) + a.eqs.map { it.internal }; val base = listOf(a.staStart) + a.eqs.map { it.ahead }
+        for (i in at.indices) {
+            stop()
+            val from = at[i]; val b = base[i]; val to = if (i + 1 < at.size) min(at[i + 1], end) else end
+            if (!from.isFinite() || !b.isFinite() || abs(b) > 1e9 || from < a.staStart - 1e-6 || !(to > from)) continue
+            var k = ceil(b / step - 1e-9).toLong(); val last = kotlin.math.floor((b + to - from) / step + 1e-9).toLong()
+            // Lo del final de un tramo que sigue lo pone el siguiente, con su abscisa.
+            while (k <= last && out.size < MAX_LABELS) { val s = from + (k * step - b); if (s < to - 1e-6 || i == at.size - 1) out += s to k * step; k++ }
+        }
+        return out
     }
 
     private class P2(var x: Double = Double.MAX_VALUE, var y: Double = x)

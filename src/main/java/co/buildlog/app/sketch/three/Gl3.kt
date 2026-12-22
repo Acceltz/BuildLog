@@ -12,8 +12,8 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.opengles.GL10
 
-/** Lo que se dibuja en un cuadro: la cámara, qué capas se ven y cómo; [glass]: las superficies dejan ver lo que va por debajo (tuberías). */
-class Frame3(val cam: Camera3, val on: BooleanArray, val ramp: Boolean, val curves: Double, val dark: Boolean, val back: Int, val density: Float, val glass: Boolean = false)
+/** Lo que se dibuja en un cuadro: la cámara, qué capas se ven y cómo; [full]: la caja de lo que está prendido; [glass]: las superficies dejan ver lo que va por debajo (tuberías). */
+class Frame3(val cam: Camera3, val on: BooleanArray, val ramp: Boolean, val curves: Double, val dark: Boolean, val back: Int, val density: Float, val full: Box3, val glass: Boolean = false)
 
 /**
  * Dibuja una [Scene3] con OpenGL ES 3 (0.26.0). Corre en el hilo de dibujo de [GLSurfaceView]: la pantalla solo le deja el cuadro que
@@ -89,7 +89,7 @@ class Gl3(private val scene: Scene3, private val onError: (String) -> Unit) : GL
         if (f == null || !ready || scene.isEmpty) return
         G.glEnable(G.GL_DEPTH_TEST); G.glDepthFunc(G.GL_LEQUAL); G.glDisable(G.GL_CULL_FACE)
         // El tamaño del cuadro es el de la superficie: al girar el teléfono, la cámara puede llegar un cuadro después.
-        val c = f.cam.size(w, h); val m = c.matrix(scene.full)
+        val c = f.cam.size(w, h); val m = c.matrix(f.full)
         // Con el terreno transparente, las superficies van al final, encima de lo demás.
         val passes = if (f.glass) listOf(Kind3.TRIS to false, Kind3.LINES to null, Kind3.POINTS to null, Kind3.TRIS to true) else Kind3.entries.map { it to null }
         for ((kind, surf) in passes) {
@@ -104,7 +104,7 @@ class Gl3(private val scene: Scene3, private val onError: (String) -> Unit) : GL
                 G.glUniform2f(p.u("uRange"), scene.zMin, scene.zMax)
                 G.glUniform1f(p.u("uBase"), base(scene.oz, f.curves)); G.glUniform1f(p.u("uAlpha"), if (glass) GLASS else 1f)
             } else {
-                G.glUniform1f(p.u("uPull"), c.pull(scene.full)); G.glUniform1f(p.u("uDark"), if (f.dark) 1f else 0f)
+                G.glUniform1f(p.u("uPull"), c.pull(f.full)); G.glUniform1f(p.u("uDark"), if (f.dark) 1f else 0f)
                 if (kind == Kind3.LINES) { G.glUniform2f(p.u("uView"), w.toFloat(), h.toFloat()); G.glUniform1f(p.u("uNear"), (c.dist * 0.01).toFloat()) }
             }
             for ((k, q) in scene.parts.withIndex()) {
@@ -122,7 +122,7 @@ class Gl3(private val scene: Scene3, private val onError: (String) -> Unit) : GL
                         } else draw()
                     }
                     // El eje (la línea gruesa) va casi pegado al corredor: se adelanta un poco más.
-                    Kind3.LINES -> { G.glUniform1f(p.u("uPull"), c.pull(scene.full) * if (q.width >= 3f) 4 else 1); G.glUniform1f(p.u("uWidth"), q.width * f.density); if (q.vertices > 1) G.glDrawArraysInstanced(G.GL_TRIANGLE_STRIP, 0, 4, q.vertices - 1) }
+                    Kind3.LINES -> { G.glUniform1f(p.u("uPull"), c.pull(f.full) * if (q.width >= 3f) 4 else 1); G.glUniform1f(p.u("uWidth"), q.width * f.density); if (q.vertices > 1) G.glDrawArraysInstanced(G.GL_TRIANGLE_STRIP, 0, 4, q.vertices - 1) }
                     Kind3.POINTS -> { G.glUniform1f(p.u("uWidth"), q.width * f.density); G.glDrawArrays(G.GL_POINTS, 0, q.vertices) }
                 }
             }
@@ -167,19 +167,29 @@ class Gl3View(c: Context, scene: Scene3, onError: (String) -> Unit) : GLSurfaceV
     /** Bordes suaves y profundidad de 24 bits si el teléfono los tiene; si no, lo mejor que haya. */
     private object Chooser : EGLConfigChooser {
         private const val ES3 = 0x40
-        override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
+        override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig = find(egl, display) ?: throw IllegalArgumentException("Sin OpenGL ES 3")
+        fun find(egl: EGL10, display: EGLDisplay): EGLConfig? {
             for (samples in intArrayOf(4, 0)) for (depth in intArrayOf(24, 16)) {
                 val want = intArrayOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_DEPTH_SIZE, depth,
                     EGL10.EGL_RENDERABLE_TYPE, ES3, EGL10.EGL_SAMPLE_BUFFERS, if (samples > 0) 1 else 0, EGL10.EGL_SAMPLES, samples, EGL10.EGL_NONE)
                 val n = IntArray(1); val out = arrayOfNulls<EGLConfig>(1)
                 if (egl.eglChooseConfig(display, want, out, 1, n) && n[0] > 0) out[0]?.let { return it }
             }
-            throw IllegalArgumentException("Sin OpenGL ES 3")
+            return null
         }
     }
 
     companion object {
         /** Si el teléfono tiene OpenGL ES 3 (sin él, abrir la vista cerraría la app). */
-        fun works(c: Context): Boolean = (c.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).deviceConfigurationInfo.reqGlEsVersion >= 0x30000
+        fun works(c: Context): Boolean {
+            if ((c.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).deviceConfigurationInfo.reqGlEsVersion < 0x30000) return false
+            // La misma búsqueda que hará la vista: si no encuentra, falla en su hilo y cierra la app. La pantalla gráfica no se
+            // suelta aquí: es la misma de toda la app (también la usa el mapa).
+            return runCatching {
+                val egl = javax.microedition.khronos.egl.EGLContext.getEGL() as EGL10
+                val d = egl.eglGetDisplay(EGL10.EGL_DEFAULT_DISPLAY)
+                egl.eglInitialize(d, IntArray(2)) && Chooser.find(egl, d) != null
+            }.getOrDefault(false)
+        }
     }
 }
