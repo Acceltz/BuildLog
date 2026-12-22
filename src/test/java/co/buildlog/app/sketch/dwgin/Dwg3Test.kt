@@ -213,19 +213,21 @@ class Dwg3Test {
         val files = dir.walkTopDown().filter { it.extension.lowercase() in setOf("dwg", "dxf") }.sortedBy { it.length() }.toList()
         assumeTrue(files.isNotEmpty())
         for (f in files) {
-            fun go(three: Boolean): Pair<DxfDrawing?, Long> {
+            // De cada lectura queda solo su resumen y su 3D: con los dos dibujos de un plano de 100 MB vivos a la vez, la memoria de
+            // las pruebas se llenaba según lo que hubieran dejado las anteriores.
+            class Read(val plan: String?, val three: Plan3?, val ms: Long)
+            fun go(three: Boolean): Read {
                 val t0 = System.nanoTime()
                 val d = try { f.inputStream().use { DxfReader.read(it, DxfLimits(three = three)) } } catch (e: DxfError) { null }
-                return d to (System.nanoTime() - t0) / 1_000_000
+                val ms = (System.nanoTime() - t0) / 1_000_000
+                return Read(d?.let { plan(it) }, d?.three, ms)
             }
-            val (off, offMs) = go(false)
-            val base = off?.let { plan(it) }
-            val (on, onMs) = go(true)
-            assertEquals(base, on?.let { plan(it) })
-            val t = on?.three ?: continue
+            val off = go(false); val on = go(true)
+            assertEquals(off.plan, on.plan)
+            val t = on.three ?: continue
             val lim = DxfLimits()
             assertTrue(t.faces <= lim.maxVertices / 2 && t.lineStart[t.lines] <= lim.maxVertices / 2)
-            println("${f.length() / 1024} KB: sin 3D $offMs ms, con 3D $onMs ms; caras ${t.faces}, líneas ${t.lines}, por fuera ${t.leftOut}")
+            println("${f.length() / 1024} KB: sin 3D ${off.ms} ms, con 3D ${on.ms} ms; caras ${t.faces}, líneas ${t.lines}, por fuera ${t.leftOut}")
         }
     }
 }
