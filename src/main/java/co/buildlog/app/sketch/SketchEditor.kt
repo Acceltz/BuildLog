@@ -360,7 +360,7 @@ fun SketchEditor(vm: MainVm, id: String) {
     var whereBusy by remember { mutableStateOf(false) }
     var whereError by remember { mutableStateOf<String?>(null) }
     val whereFile = meAt?.on?.file?.takeIf { meAt?.partial == true }
-    val whereKey = whereFile?.let { co.buildlog.app.sketch.landxml.LandEdits.key(it, meAt?.on?.edits.orEmpty()) }
+    val whereKey = remember(whereFile, meAt?.on?.edits) { whereFile?.let { co.buildlog.app.sketch.landxml.LandEdits.key(it, meAt?.on?.edits.orEmpty()) } }
     LaunchedEffect(whereOpen, whereKey) {
         whereError = null
         val f = whereFile
@@ -526,9 +526,11 @@ fun SketchEditor(vm: MainVm, id: String) {
     }
 
     // Estado del plano: «Borrador», «Borrador · Rev 2» o «Emitido · Rev 1» (se calcula una vez por cambio del esquema).
-    val state = remember(ed.sk) { PlanIssue.label(ed.sk) to PlanIssue.isDraft(ed.sk) }
+    // Por lo que cuenta en la huella: mover la opacidad o prender una capa no la vuelve a sacar (con miles de puntos medidos trababa la pantalla).
+    val counted = remember(ed.sk) { PlanIssue.counted(ed.sk) }
+    val state = remember(counted, ed.sk.issued) { PlanIssue.label(ed.sk) to PlanIssue.isDraft(ed.sk) }
     // En «solo ver»: «Recibido · DWG 2018 · solo ver», «Emitido Rev 2 · solo ver» o «Borrador · solo ver».
-    val viewState = remember(ed.sk, plan.drawing) { PlanMode.viewState(ed.sk, plan.drawing?.info?.version) }
+    val viewState = remember(counted, ed.sk.issued, plan.drawing) { PlanMode.viewState(ed.sk, plan.drawing?.info?.version) }
     val pinned = id in SketchPrefs.pinned(ctx)
     // ⋮ (0.23, diseño p23 y p24): lo mismo en los dos modos, en este orden; en «editar» además «Quitar el mapa» y «Volver a solo ver».
     // Lo que antes iba aquí y no está sigue en la cinta: Emitir (Disposición), Ir a un sitio y el plano de fondo (Herramienta), poner

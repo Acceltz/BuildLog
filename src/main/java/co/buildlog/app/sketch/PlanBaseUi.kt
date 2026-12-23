@@ -464,13 +464,12 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
     val id0 = id!!
     // El archivo faltaba (una copia de seguridad restaurada) y se vuelve a abrir: los cambios al diseño siguen (0.29.0). Lo que se
     // dijo de sus superficies y contra qué se compara cada grupo de puntos medidos pasa también a una versión nueva: va por nombre.
-    val old = ed.sk.base?.takeIf { st.missing && d.land != null }
     val box = PlanPlace.robustBox(d)?.toList()
     // Si es el mismo archivo, queda donde estaba: los puntos medidos y lo dibujado encima van con esa ubicación.
-    val prev = ed.sk.base?.takeIf { d.land != null }
+    val was = ed.sk.base?.takeIf { d.land != null }
+    val prev = was?.let { co.buildlog.app.sketch.landxml.Made.free(it, d.land!!.surfaces.map { s -> s.name }) }
+    val old = prev?.takeIf { st.missing }
     val same = prev?.takeIf { o -> val a = o.box; a != null && box != null && a.size == box.size && a.indices.all { abs(a[it] - box[it]) <= 0.001 } }
-    val keep = old?.edits.orEmpty()
-    val gone = if (keep.isEmpty()) ed.sk.base?.edits?.size ?: 0 else 0
     st.busy = "Ubicando el plano…"
     val geo = d.geo?.let { PlanPlace.fromGeo(it) }
     val gps: Location?
@@ -481,14 +480,22 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
     } finally { st.busy = null }
     PlanCache.put(id0, d, pasted)
     st.drawing = d; st.pasted = pasted; st.drawingId = id0 // el plano nuevo no tiene planos pegados a mano: su clave es su archivo (planKey)
-    val lines = ArrayList<String>()
-    lines += "«$name»: ${fmtInt(d.lines.count)} líneas, ${fmtInt(d.points.count)} puntos, ${fmtInt(d.texts.size)} textos y " +
-        "${fmtInt(d.layers.count { it.count > 0 })} capas."
-    if (keep.isNotEmpty()) lines += "Se conservaron los cambios al diseño que tenía este esquema (${keep.size}): revísalos en «Objetos del diseño» › «Cambios»."
-    if (gone > 0) lines += "Los cambios al diseño que tenía el plano anterior ($gone) no pasan a este. Si los necesitas, toca «Deshacer» antes de salir."
     val placed = geo?.placement ?: guess.firstOrNull()?.placement()
     // Otra versión del mismo diseño, sin coordenadas del mapa: la ubicación del anterior, para que los puntos medidos sigan sobre él.
     val near = prev?.takeIf { o -> val a = o.box; a != null && box != null && a.size == 4 && box.size == 4 && a[0] <= box[2] && box[0] <= a[2] && a[1] <= box[3] && box[1] <= a[3] }
+    // Las superficies armadas con puntos medidos no son del archivo: siguen si las coordenadas del plano son las mismas (0.31.0).
+    val stay = prev != null && (same != null || (if (placed == null) near != null else ed.sk.geo && co.buildlog.app.sketch.landxml.Made.samePlace(prev, ed.sk.crs, placed)))
+    val keep = prev?.edits.orEmpty().filter { if (it is co.buildlog.app.sketch.landxml.LandEdit.Surf) stay else old != null }
+    val gone = (ed.sk.base?.edits?.size ?: 0) - keep.size
+    // Lo que se dijo de una armada que no pasa tampoco pasa: la próxima que se llame igual no nace como terreno.
+    val roles = prev?.let { o -> o.roles - (o.edits - keep.toSet()).filterIsInstance<co.buildlog.app.sketch.landxml.LandEdit.Surf>().map { co.buildlog.app.sketch.landxml.LandLayers.plain(it.name) }.toSet() }.orEmpty()
+    val lines = ArrayList<String>()
+    lines += "«$name»: ${fmtInt(d.lines.count)} líneas, ${fmtInt(d.points.count)} puntos, ${fmtInt(d.texts.size)} textos y " +
+        "${fmtInt(d.layers.count { it.count > 0 })} capas."
+    if (keep.isNotEmpty()) lines += "Se conservaron ${if (old != null) "los cambios al diseño que tenía este esquema" else "las superficies armadas con puntos medidos"} (${keep.size}): revísalos en «Objetos del diseño» › «Cambios»."
+    for ((a, b) in was?.edits.orEmpty().zip(prev?.edits.orEmpty())) if (a is co.buildlog.app.sketch.landxml.LandEdit.Surf && b is co.buildlog.app.sketch.landxml.LandEdit.Surf && a.name != b.name && b in keep)
+        lines += "El plano trae una superficie «${a.name}»: la que armaste con puntos medidos se llama ahora «${b.name}»."
+    if (gone > 0) lines += "Los cambios y las superficies armadas que tenía el plano anterior ($gone) no pasan a este. Si los necesitas, toca «Deshacer» antes de salir."
     if (same != null) {
         ed.attachPlan(same.copy(file = id0, name = name, box = box, edits = keep), ed.sk.epsg)
         lines += "Quedó donde lo tenías ubicado."
@@ -497,7 +504,7 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
         lines += "Quedó con la ubicación del plano anterior. Si no coincide, ubícalo con dos puntos."
     } else if (placed != null) {
         val how = if (geo?.placement != null) How.GEODATA else How.GUESS
-        val b = PlanBase(id0, name, how, placed.epsg, placed.fit, box, edits = keep, roles = prev?.roles.orEmpty(), built = prev?.built.orEmpty())
+        val b = PlanBase(id0, name, how, placed.epsg, placed.fit, box, edits = keep, roles = roles, built = prev?.built.orEmpty())
         ed.attachPlan(b, placed.epsg)
         lines += placeText(b, placed.epsg) + "."
         val g = guess.firstOrNull()
@@ -520,7 +527,7 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
             val ll = gps?.let { it.latitude to it.longitude } ?: SketchCamera.load(c)?.let { it.first to it.second } ?: (4.6 to -74.1)
             Proj.forward(ed.sk.crs, ll.first, ll.second).let { P(it[0], it[1]) }
         }
-        ed.attachPlan(PlanBase(id0, name, How.MANUAL, 0, Fit(c0, here, u, 0.0), box, edits = keep, roles = prev?.roles.orEmpty(), built = prev?.built.orEmpty()), ed.sk.epsg)
+        ed.attachPlan(PlanBase(id0, name, How.MANUAL, 0, Fit(c0, here, u, 0.0), box, edits = keep, roles = roles, built = prev?.built.orEmpty()), ed.sk.epsg)
     }
     if (d.sheets.isNotEmpty()) lines += (if (d.sheets.size == 1) "Trae una hoja de presentación (como sale impreso): ábrela en las pestañas de abajo."
         else "Trae ${d.sheets.size} hojas de presentación (como sale impreso): ábrelas en las pestañas de abajo.")

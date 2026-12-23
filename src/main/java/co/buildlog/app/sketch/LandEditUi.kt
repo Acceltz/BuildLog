@@ -220,6 +220,7 @@ fun ChangesScreen(ed: Ed, data: LandData) {
                 Text("El archivo que recibiste no se toca. Para que el diseñador vea los cambios, envíale el LandXML: trae solo lo cambiado. Las superficies, los ejes y las redes llevan «(BuildLog)» en el nombre: en Civil 3D no reemplazan los suyos.",
                     style = MaterialTheme.typography.bodyMedium)
                 if (edits.any { it is LandEdit.Grade }) Small("Con la rasante cambiada, las secciones que ves aquí son aproximadas y las superficies no se mueven. El corredor lo tiene que volver a generar el diseñador.")
+                if (edits.any { it is LandEdit.Surf }) Small("Las superficies armadas con puntos medidos llegan a Civil 3D como superficies nuevas, con sus triángulos.")
                 if (edits.any { it is LandEdit.Point }) Small("Los puntos conservan su número: al importarlos, Civil 3D pregunta qué hacer con los repetidos.")
                 Button({
                     if (!busy) {
@@ -253,7 +254,7 @@ fun ChangesScreen(ed: Ed, data: LandData) {
         item { OutlinedButton({ ask = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Volver al diseño original") } }
     }
     if (ask) AlertDialog(onDismissRequest = { ask = false }, title = { Text("¿Volver al diseño original?") },
-        text = { Text(if (edits.size == 1) "Se quita el cambio que hiciste." else "Se quitan los ${edits.size} cambios que hiciste.") },
+        text = { Text(if (edits.size == 1) "Se quita el cambio que hiciste." else "Se quitan los ${edits.size} cambios que hiciste" + (if (edits.any { it is LandEdit.Surf }) ", también las superficies que armaste con puntos medidos. Los puntos se quedan." else ".")) },
         confirmButton = { TextButton({ ask = false; said = null; ed.planEdits(emptyList()) }) { Text("Quitar los cambios") } }, dismissButton = { TextButton({ ask = false }) { Text("Cancelar") } })
 }
 

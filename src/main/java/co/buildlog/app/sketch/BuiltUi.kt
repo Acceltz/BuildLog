@@ -45,11 +45,11 @@ import java.io.IOException
  */
 
 private const val LOOSE = "Puntos sueltos"
-private fun shown(group: String) = group.ifEmpty { LOOSE }
+internal fun shown(group: String) = group.ifEmpty { LOOSE }
 
 /** [start]: un punto recién medido en el plano (en el sistema del esquema): abre de una vez el cuadro para escribir su cota. */
 @Composable
-fun BuiltScreen(ed: Ed, d: LandData, roles: Map<String, SurfRole>, start: P?, onSee: (Box) -> Unit, onReport: (DesignReport, (String) -> Unit) -> Unit) {
+fun BuiltScreen(ed: Ed, d: LandData, roles: Map<String, SurfRole>, start: P?, onSee: (Box) -> Unit, onSurface: (String) -> Unit, onReport: (DesignReport, (String) -> Unit) -> Unit) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     val base = ed.sk.base ?: return
     val options = remember(d, roles) { Built.options(d, roles) }
@@ -148,6 +148,7 @@ fun BuiltScreen(ed: Ed, d: LandData, roles: Map<String, SurfRole>, start: P?, on
                                 else "La tabla lleva $shown de los ${rows.size} puntos: los que no cumplen o no se pudieron comparar.").takeIf { shown < rows.size })
                         onReport(DesignReport(listOf(Components.Part(title, text.joinToString("\n"))) + tables.mapIndexed { i, t -> Components.Part(if (tables.size == 1) title else "$title (${i + 1} de ${tables.size})", table = t) }, what = "la comparación")) { said = it }
                     }, Modifier.fillMaxWidth().heightIn(min = 48.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary, contentColor = MaterialTheme.colorScheme.onSecondary)) { Text("Al informe") }
+                    if (mine.size >= 3) OutlinedButton({ onSurface(group) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Armar una superficie con estos puntos") }
                     OutlinedButton({
                         if (!busy) { busy = true; said = null; scope.launch {
                             try { SketchFiles.share(ctx, withContext(Dispatchers.IO) { builtFiles(ctx, ed.sk, base, mine).also { SketchFiles.keep(ctx, ed.sk, it) } }, ed.sk.title) }
@@ -207,6 +208,7 @@ private fun far(n: Int) = (if (n == 1) "1 punto está" else "$n puntos están") 
 /** Lo que hay que saber del diseño con que se compara: va en la pantalla y en el informe. */
 private fun notes(d: LandData, t: Built.Target, roles: Map<String, SurfRole>): List<String> = when (t) {
     is Built.Target.Surface -> listOfNotNull("Se compara contra el terreno y no contra el diseño: «Cumple» aquí no dice si quedó bien construido.".takeIf { LandQuery.role(d, t.i, roles) == SurfRole.GROUND },
+        "Se compara contra una superficie armada con puntos medidos y no contra el diseño.".takeIf { d.surfaces[t.i].made },
         "Con cotas de superficie cambiadas en BuildLog: no es el diseño original.".takeIf { changed(d, t.i) },
         "La rasante cambiada en BuildLog no mueve las superficies: esta comparación no incluye ese cambio.".takeIf { gradeChanged(d) })
     is Built.Target.Axis -> listOfNotNull(

@@ -103,9 +103,10 @@ class LxAlignment(
 
 /**
  * Una superficie TIN: [xyz] los vértices (x = Este, y = Norte, z = cota; tres números por vértice) y [tri] los triángulos (tres
- * índices de vértice, base 0, por triángulo; ya sin las caras ocultas del archivo).
+ * índices de vértice, base 0, por triángulo; ya sin las caras ocultas del archivo). [made]: no viene en el archivo, se armó en la app
+ * con puntos medidos ([Made]).
  */
-class LxSurface(val name: String, val desc: String, val xyz: DoubleArray, val tri: IntArray) {
+class LxSurface(val name: String, val desc: String, val xyz: DoubleArray, val tri: IntArray, val made: Boolean = false) {
     val nPts get() = xyz.size / 3
     val nTri get() = tri.size / 3
 }
@@ -182,11 +183,12 @@ object LandLayers {
 
     private val BAD = Regex("[<>/\\\\\":;?*|,=`]")
 
+    internal fun plain(n: String) = n.replace(BAD, " ").replace(Regex("\\s+"), " ").trim().take(60).ifBlank { "sin nombre" }
+
     /** El nombre de la superficie [i] de [data] para sus capas: sin caracteres prohibidos, corto y sin repetirse («Terreno (2)»). */
     fun surface(data: LandData, i: Int): String {
-        fun clean(n: String) = n.replace(BAD, " ").replace(Regex("\\s+"), " ").trim().take(60).ifBlank { "sin nombre" }
-        val mine = clean(data.surfaces[i].name)
-        val before = (0 until i).count { clean(data.surfaces[it].name).equals(mine, ignoreCase = true) }
+        val mine = plain(data.surfaces[i].name)
+        val before = (0 until i).count { plain(data.surfaces[it].name).equals(mine, ignoreCase = true) }
         return if (before == 0) mine else "$mine (${before + 1})"
     }
 

@@ -95,10 +95,10 @@ object LandAxes {
      */
     fun load(c: Context, sketches: List<Sketch>, belongs: (Sketch) -> Boolean, cancelled: () -> Boolean = { false }): List<ProjectAxis.Axis> {
         val dir = PlanStore.dir(c)
-        val out = collect(sketches, belongs, { b -> PlanStore.file(dir, b.file)?.let { warnings(it) }.orEmpty() + if (b.edits.isEmpty()) emptyList() else listOf(LandEdits.NOTE) }) { b ->
+        val out = collect(sketches, belongs, { b -> PlanStore.file(dir, b.file)?.let { warnings(it) }.orEmpty() + if (LandEdits.touched(b.edits)) listOf(LandEdits.NOTE) else emptyList() }) { b ->
             // Los cambios van después de la caché: es del archivo, que no cambia.
             PlanStore.file(dir, b.file)?.let { alignments(it, cancelled = cancelled) }?.let { l ->
-                LandEdits.apply(LandData(null, null, "", l, emptyList(), emptyList(), emptyList(), emptyList(), emptyList()), b.edits).alignments }
+                LandEdits.apply(LandData(null, null, "", l, emptyList(), emptyList(), emptyList(), emptyList(), emptyList()), b.edits.filter { it !is LandEdit.Surf }).alignments }
         }
         if (cancelled()) throw CancellationException("Lectura cancelada")
         return out

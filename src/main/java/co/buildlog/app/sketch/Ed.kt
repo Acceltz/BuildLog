@@ -658,8 +658,13 @@ class Ed(first: Sketch) {
     /** Pega el plano [file] a la referencia externa [key] que falta (0.24.0); con «Deshacer». */
     fun planXref(key: String, file: String) { val b = sk.base ?: return; commit(sk.copy(base = b.copy(xrefs = b.xrefs + (key to file)))) }
 
-    /** Los cambios al diseño del LandXML (0.29.0); con «Deshacer». */
-    fun planEdits(l: List<co.buildlog.app.sketch.landxml.LandEdit>) { val b = sk.base ?: return; if (b.edits != l) commit(sk.copy(base = b.copy(edits = l))) }
+    /** Los cambios al diseño del LandXML (0.29.0); con «Deshacer». Una superficie armada que se quita no deja su «Terreno» o «Diseño» a la próxima que se llame igual. */
+    fun planEdits(l: List<co.buildlog.app.sketch.landxml.LandEdit>) {
+        val b = sk.base ?: return
+        if (b.edits == l) return
+        fun names(e: List<co.buildlog.app.sketch.landxml.LandEdit>) = e.filterIsInstance<co.buildlog.app.sketch.landxml.LandEdit.Surf>().map { co.buildlog.app.sketch.landxml.LandLayers.plain(it.name) }.toSet()
+        commit(sk.copy(base = b.copy(edits = l, roles = b.roles - (names(b.edits) - names(l)))))
+    }
 
     /** Quita el plano de fondo (el archivo queda hasta que ningún esquema lo use). */
     fun removePlan() { if (sk.base != null) commit(sk.copy(base = null)) }

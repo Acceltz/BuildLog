@@ -63,7 +63,9 @@ object Built {
         // Un eje puede traer también los perfiles de los bordes: cada uno con su nombre.
         val grades = d.alignments.flatMapIndexed { i, a -> a.profiles.filter { it.design }.let { l -> l.mapIndexed { k, g ->
             Option("r:$i:$k:${a.name}", "Rasante ${if (l.size > 1) "«${g.name}» " else ""}de «${a.name}» (solo en el eje)", Target.Axis(i, null, g)) } } }
-        return design(false) + lines(false) + design(true) + lines(true) + grades + surf(s.filter { it.second == SurfRole.UNKNOWN }) + surf(s.filter { it.second == SurfRole.GROUND })
+        // Las armadas con puntos medidos, al final: comparar los puntos con la superficie que salió de ellos da siempre cero.
+        return (design(false) + lines(false) + design(true) + lines(true) + grades + surf(s.filter { it.second == SurfRole.UNKNOWN }) + surf(s.filter { it.second == SurfRole.GROUND }))
+            .sortedBy { o -> (o.target as? Target.Surface)?.let { d.surfaces[it.i].made } == true }
     }
 
     /** La opción guardada con [key]; si el plano se cambió por otra versión con otro orden, la única de la misma clase y nombre. Nula: ya no está. */

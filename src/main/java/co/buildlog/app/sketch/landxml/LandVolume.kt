@@ -172,7 +172,7 @@ object LandVolume {
     fun moved(s: LxSurface, f: (P) -> P): LxSurface {
         val xyz = s.xyz.copyOf()
         for (i in 0 until s.nPts) f(P(xyz[3 * i], xyz[3 * i + 1])).let { xyz[3 * i] = it.x; xyz[3 * i + 1] = it.y }
-        return LxSurface(s.name, s.desc, xyz, s.tri)
+        return LxSurface(s.name, s.desc, xyz, s.tri, s.made)
     }
 
     /** El área de la figura [p] (m²). */

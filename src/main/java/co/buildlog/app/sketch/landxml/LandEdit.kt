@@ -27,6 +27,13 @@ sealed class LandEdit {
     data class Pipe(val net: String, val name: String, val dia: Double) : LandEdit()
     /** La rasante completa de un eje, quiebre por quiebre. */
     data class Grade(val axis: String, val profile: String, val pvis: List<Pvi>) : LandEdit()
+    /**
+     * Una superficie nueva, armada con los puntos medidos en obra de los grupos [groups] (0.31.0, [Made]): sus puntos ([pts], al milímetro y sin
+     * repetir) y cotas ([z]) como estaban al armarla, las líneas de quiebre y el borde (números de punto) y, sin borde, el lado más largo de
+     * un triángulo ([side], m; nulo: sin límite). No cambia el diseño: se suma.
+     */
+    data class Surf(val name: String, val groups: List<String>, val pts: List<P>, val z: List<Double>, val lines: List<List<Int>> = emptyList(),
+                    val border: List<Int>? = null, val side: Double? = null) : LandEdit()
 }
 
 /** Un quiebre (PVI) de la rasante: abscisa interna, cota y el largo de su curva vertical antes y después. */
@@ -40,6 +47,9 @@ object LandEdits {
     /** Qué tan cerca (m) está un punto para ser el mismo. */
     private const val SAME = 1e-3
     const val NOTE = "Este plano tiene cambios hechos en BuildLog: algunas cotas o datos no son los del diseño original. Míralos en «Objetos del diseño»."
+
+    /** ¿Alguno cambia el diseño? Una superficie nueva no. */
+    fun touched(edits: List<LandEdit>) = edits.any { it !is LandEdit.Surf }
 
     /** Con qué se recuerda lo leído del archivo [file] con estos cambios. */
     fun key(file: String, edits: List<LandEdit>) = if (edits.isEmpty()) file else file + "#e" + json(edits)
@@ -59,6 +69,8 @@ object LandEdits {
             is LandEdit.Struct -> swap { o -> if (o is LandEdit.Struct && o.net == e.net && o.name == e.name) o.copy(rim = e.rim ?: o.rim, sump = e.sump ?: o.sump, inv = o.inv + e.inv) else null }
             is LandEdit.Pipe -> swap { o -> if (o is LandEdit.Pipe && o.net == e.net && o.name == e.name) e else null }
             is LandEdit.Grade -> swap { o -> if (o is LandEdit.Grade && o.axis == e.axis && o.profile == e.profile) e else null }
+            // En su sitio: el orden de las superficies dice sus capas.
+            is LandEdit.Surf -> if (list.any { it is LandEdit.Surf && it.name == e.name }) list.map { if (it is LandEdit.Surf && it.name == e.name) e else it } else list + e
         }
     }
 
@@ -90,7 +102,7 @@ object LandEdits {
         val surfaces = o.surfaces.map { s ->
             val m = Shift(edits, s.name)
             if (m.isEmpty) s else LxSurface(s.name, s.desc, s.xyz.copyOf().also { v -> for (i in 0 until s.nPts) v[3 * i + 2] = m.z(v[3 * i], v[3 * i + 1], v[3 * i + 2]) }, s.tri)
-        }
+        } + edits.filterIsInstance<LandEdit.Surf>().map { Made.surface(it) }
         val st = edits.filterIsInstance<LandEdit.Struct>().associateBy { it.net to it.name }
         val dia = edits.filterIsInstance<LandEdit.Pipe>().associateBy { it.net to it.name }
         val structs = if (st.isEmpty()) o.structs else o.structs.map { s ->
@@ -113,7 +125,7 @@ object LandEdits {
         }
         val grades = edits.filterIsInstance<LandEdit.Grade>()
         val axes = if (grades.isEmpty()) o.alignments else o.alignments.map { a -> grades.filter { it.axis == a.name }.fold(a) { x, g -> regrade(x, g) } }
-        return LandData(o.epsg, o.csName, o.app, axes, surfaces, structs, pipes, points, o.lines, o.notShown, listOf(NOTE) + o.warnings, o.truncated, o.volumes, o.unit, o.diaUnit, o, o.unnamed)
+        return LandData(o.epsg, o.csName, o.app, axes, surfaces, structs, pipes, points, o.lines, o.notShown, (if (touched(edits)) listOf(NOTE) else emptyList()) + o.warnings, o.truncated, o.volumes, o.unit, o.diaUnit, o, o.unnamed)
     }
 
     /**
@@ -135,7 +147,7 @@ object LandEdits {
     // ---------- para las pantallas ----------
 
     /** ¿Se puede cambiar la superficie o el eje [i]? No si hay otro con el mismo nombre o si el archivo no le puso: no se sabría cuál devolver. */
-    fun oneSurface(d: LandData, i: Int) = d.surfaces[i].name !in d.unnamed && d.surfaces.count { it.name == d.surfaces[i].name } == 1
+    fun oneSurface(d: LandData, i: Int) = !d.surfaces[i].made && d.surfaces[i].name !in d.unnamed && d.surfaces.count { !it.made && it.name == d.surfaces[i].name } == 1
     fun oneAxis(d: LandData, i: Int) = d.alignments[i].name !in d.unnamed && d.alignments.count { it.name == d.alignments[i].name } == 1
 
     /** ¿Lo tocado [h] ([d]: el diseño que se ve) tiene algún cambio? */
@@ -210,6 +222,7 @@ object LandEdits {
                 val s = o.structs.firstOrNull { it.network == e.net && it.name == e.name }
                 Told(named("Pozo", e.name), listOfNotNull(row("Tapa", s?.rim, e.rim), row("Fondo", s?.sump, e.sump)) + e.inv.mapNotNull { (k, v) -> row("Batea de $k", s?.inverts?.get(k), v) })
             }
+            is LandEdit.Surf -> Told("Superficie nueva «${e.name}»", listOf("${LandObjects.count(e.pts.size)} puntos medidos en obra" + (if (e.lines.isEmpty()) "" else if (e.lines.size == 1) ", 1 línea de quiebre" else ", ${e.lines.size} líneas de quiebre") + if (e.border != null) ", con borde" else ""))
             is LandEdit.Pipe -> Told(named("Tubo", e.name), listOf("Diámetro: ${o.pipes.firstOrNull { it.network == e.net && it.name == e.name }?.dia?.let { mm(it) } ?: "—"} → ${mm(e.dia)} mm"))
             is LandEdit.Grade -> {
                 val a = o.alignments.firstOrNull { it.name == e.axis }
@@ -245,6 +258,8 @@ object LandEdits {
             is LandEdit.Struct -> o("s").put("r", e.net).put("s", e.name).also { j -> e.rim?.let { j.put("a", it) }; e.sump?.let { j.put("b", it) }
                 if (e.inv.isNotEmpty()) j.put("i", JSONObject().apply { e.inv.forEach { (k, v) -> put(k, v) } }) }
             is LandEdit.Pipe -> o("d").put("r", e.net).put("s", e.name).put("v", e.dia)
+            is LandEdit.Surf -> o("n").put("s", e.name).put("g", JSONArray(e.groups)).put("p", JSONArray(e.pts.indices.flatMap { listOf(e.pts[it].x, e.pts[it].y, e.z[it]) }))
+                .put("l", JSONArray(e.lines.map { JSONArray(it) })).also { j -> e.border?.let { j.put("b", JSONArray(it)) }; e.side?.let { j.put("m", it) } }
             is LandEdit.Grade -> o("g").put("s", e.axis).put("f", e.profile).put("p", JSONArray(e.pvis.flatMap { listOf(it.sta, it.z, it.lenIn, it.lenOut) }))
         }
     })
@@ -253,7 +268,7 @@ object LandEdits {
     fun read(a: JSONArray?): List<LandEdit> {
         if (a == null) return emptyList()
         val out = ArrayList<LandEdit>()
-        for (i in 0 until minOf(a.length(), MAX)) a.optJSONObject(i)?.let { o -> one(o) }?.let { out += it }
+        for (i in 0 until minOf(a.length(), MAX)) a.optJSONObject(i)?.let { o -> one(o) }?.let { if (it !is LandEdit.Surf || out.count { s -> s is LandEdit.Surf } < Made.MAX) out += it }
         return out
     }
 
@@ -277,6 +292,15 @@ object LandEdits {
             "d" -> LandEdit.Pipe(str("r"), str("s"), num("v")?.takeIf { it > 0 } ?: return null)
             "g" -> LandEdit.Grade(str("s"), str("f"), nums("p", 4, MAX_PVI)?.takeIf { it.size >= 8 }?.let { v -> List(v.size / 4) { Pvi(v[4 * it], v[4 * it + 1], v[4 * it + 2], v[4 * it + 3]) } }
                 ?.takeIf { l -> l.zipWithNext().all { (p, q) -> q.sta > p.sta } && l.all { it.lenIn >= 0 && it.lenOut >= 0 } } ?: return null)
+            "n" -> {
+                val v = nums("p", 3, Built.MAX)?.takeIf { l -> l.size >= 9 && l.all { abs(it) < 1e9 } } ?: return null
+                val n = v.size / 3
+                // Un número de punto que no existe daña toda la línea; el resto de la superficie sirve.
+                fun idx(a: JSONArray?, least: Int) = a?.takeIf { it.length() in least..Built.MAX }?.let { l -> List(l.length()) { l.optInt(it, -1) } }?.takeIf { l -> l.all { it in 0 until n } }
+                val l = o.optJSONArray("l"); val g = o.optJSONArray("g")
+                LandEdit.Surf(str("s"), List(minOf(g?.length() ?: 0, Built.MAX)) { Limits.cut(g!!.optString(it), 255) }, List(n) { P(v[3 * it], v[3 * it + 1]) }, List(n) { v[3 * it + 2] },
+                    (0 until minOf(l?.length() ?: 0, Built.MAX)).mapNotNull { idx(l!!.optJSONArray(it), 2) }, idx(o.optJSONArray("b"), 3), num("m")?.takeIf { it > 0 })
+            }
             else -> null
         }
     }

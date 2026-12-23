@@ -44,12 +44,13 @@ internal class LandXmlEdit(private val x: XmlPullParser, private val o: LandData
             each { n ->
                 when (n) {
                     "Units", "CoordinateSystem", "Project", "Application" -> { copy(); w.write("\n") }
-                    "Surfaces" -> group("Surface") { surface() }
+                    "Surfaces" -> group("Surface", { made(pre) }) { surface() }
                     "Alignments" -> group("Alignment") { alignment() }
                     "PipeNetworks" -> group("PipeNetwork") { network() }
                     "CgPoints" -> cgPoints()
                 }
             }
+            if (edits.any { it is LandEdit.Surf && it !in done }) { open = {}; w.write("<${pre}Surfaces>\n"); made(pre); w.write("</${pre}Surfaces>\n") }
             if (points.isNotEmpty()) w.write("<${pre}CgPoints name=\"BuildLog\">\n$points</${pre}CgPoints>\n")
             w.write(end)
         } catch (e: XmlPullParserException) { throw DxfError(BROKEN)
@@ -122,11 +123,12 @@ internal class LandXmlEdit(private val x: XmlPullParser, private val o: LandData
         }
     }
 
-    /** El elemento en que se está con los hijos [child] que [fn] escriba (devuelve si lo hizo ella misma, con [open] antes); sin ninguno, no va. */
-    private fun group(child: String, fn: () -> Unit) {
+    /** El elemento en que se está con los hijos [child] que [fn] escriba (devuelve si lo hizo ella misma, con [open] antes) y, al final, los de [more]; sin ninguno, no va. */
+    private fun group(child: String, more: () -> Unit = {}, fn: () -> Unit) {
         val head = tag() + "\n"; val end = "</${x.name}>\n"; var on = false
         open = { if (!on) { on = true; w.write(head) } }
         each { if (it == child) fn() }
+        more()
         if (on) w.write(end)
     }
     private var open: () -> Unit = {}
@@ -148,6 +150,21 @@ internal class LandXmlEdit(private val x: XmlPullParser, private val o: LandData
             else -> { copy(); w.write("\n") }
         } }
         w.write(end)
+    }
+
+    /** Las superficies armadas en la app ([Made]): solo los puntos y los triángulos. */
+    private fun made(pre: String) {
+        for (e in edits) if (e is LandEdit.Surf && e !in done) {
+            val s = Made.surface(e)
+            if (s.nTri == 0) continue
+            open()
+            w.write("<${pre}Surface name=\"${esc(e.name + SUFFIX)}\" desc=\"${esc(s.desc)}\">\n<${pre}Definition surfType=\"TIN\">\n<${pre}Pnts>\n")
+            val id = IntArray(s.nPts); var n = 0
+            for (v in s.tri) if (id[v] == 0) { id[v] = ++n; w.write("<${pre}P id=\"$n\">${ne(e.pts[v])} ${z(e.z[v])}</${pre}P>\n") }
+            w.write("</${pre}Pnts>\n<${pre}Faces>\n")
+            for (t in 0 until s.nTri) w.write("<${pre}F>${id[s.tri[3 * t]]} ${id[s.tri[3 * t + 1]]} ${id[s.tri[3 * t + 2]]}</${pre}F>\n")
+            w.write("</${pre}Faces>\n</${pre}Definition>\n</${pre}Surface>\n"); done += e
+        }
     }
 
     private fun definition(m: LandEdits.Shift) {

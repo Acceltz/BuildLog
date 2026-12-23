@@ -58,14 +58,17 @@ object PlanIssue {
      * en el PDF, el DXF ni el LandXML (auditoría 2026-12-13).
      */
     fun key(s: Sketch): String {
-        // Las capas propias del plano cambian el PDF y el DXF (ocultas, color, tipo): cuentan (auditoría 2026-12-14, hallazgo 7). Sin
-        // capas propias el JSON no las escribe, así que la huella de lo ya emitido no cambia.
-        val canon = Sketch(s.id, s.title, s.project, geo = s.geo, epsg = s.epsg, els = s.els, plan = s.plan,
-            base = s.base?.copy(vis = emptyMap(), lock = emptySet(), freeze = emptySet(), alpha = KEY_ALPHA, clip = null,
-                xrefs = emptyMap(), roles = emptyMap(), built = emptyMap()), layers = s.layers)
-        return MessageDigest.getInstance("SHA-256").digest(SketchJson.write(canon).toByteArray())
+        return MessageDigest.getInstance("SHA-256").digest(SketchJson.write(counted(s)).toByteArray())
             .take(12).joinToString("") { "%02x".format(it) }
     }
+
+    /** Lo de [s] que cuenta en la huella: mientras sea lo mismo, no hay que volver a sacarla. */
+    fun counted(s: Sketch): Sketch =
+        // Las capas propias del plano cambian el PDF y el DXF (ocultas, color, tipo): cuentan (auditoría 2026-12-14, hallazgo 7). Sin
+        // capas propias el JSON no las escribe, así que la huella de lo ya emitido no cambia.
+        Sketch(s.id, s.title, s.project, geo = s.geo, epsg = s.epsg, els = s.els, plan = s.plan,
+            base = s.base?.copy(vis = emptyMap(), lock = emptySet(), freeze = emptySet(), alpha = KEY_ALPHA, clip = null,
+                xrefs = emptyMap(), roles = emptyMap(), built = emptyMap()), layers = s.layers)
 
     /** La opacidad fija con que el plano de fondo entra en la huella (la de fábrica). */
     private const val KEY_ALPHA = 0.8f

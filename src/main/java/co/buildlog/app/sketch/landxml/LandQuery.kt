@@ -269,9 +269,9 @@ object LandQuery {
         return !(groundWins && isGround(name)) && (DESIGN_WORDS.any { it in f } || f.split(Regex("[^a-z0-9]+")).any { it in DESIGN_TOKENS })
     }
 
-    /** Qué es la superficie [i]: lo que dijo el usuario ([picked], por [LandLayers.surface]) o, si no, lo que dice su nombre. */
+    /** Qué es la superficie [i]: lo que dijo el usuario ([picked], por [LandLayers.surface]) o, si no, lo que dice su nombre (una armada con puntos medidos no es ni terreno ni diseño por llamarse así). */
     fun role(data: LandData, i: Int, picked: Map<String, SurfRole> = emptyMap()): SurfRole =
-        (if (picked.isEmpty()) null else picked[LandLayers.surface(data, i)]) ?: data.surfaces[i].name.let { if (isGround(it)) SurfRole.GROUND else if (isDesign(it)) SurfRole.DESIGN else SurfRole.UNKNOWN }
+        (if (picked.isEmpty()) null else picked[LandLayers.surface(data, i)]) ?: if (data.surfaces[i].made) SurfRole.UNKNOWN else data.surfaces[i].name.let { if (isGround(it)) SurfRole.GROUND else if (isDesign(it)) SurfRole.DESIGN else SurfRole.UNKNOWN }
 
     /**
      * La superficie del terreno de [data] (solo las que tienen triángulos): la que el usuario dijo; si no, la que nombra un perfil de
@@ -281,7 +281,7 @@ object LandQuery {
     fun groundSurface(data: LandData, a: LxAlignment?, picked: Map<String, SurfRole> = emptyMap()): LxSurface? {
         val all = data.surfaces.indices.filter { data.surfaces[it].nTri > 0 }
         if (picked.isNotEmpty()) all.firstOrNull { picked[LandLayers.surface(data, it)] == SurfRole.GROUND }?.let { return data.surfaces[it] }
-        val list = all.filter { role(data, it, picked) != SurfRole.DESIGN }.map { data.surfaces[it] }
+        val list = all.filter { role(data, it, picked) != SurfRole.DESIGN && !data.surfaces[it].made }.map { data.surfaces[it] }
         if (list.isEmpty()) return null
         val names = a?.profiles.orEmpty().filter { !it.design }.map { fold(it.name) }.filter { it.isNotEmpty() }
         for (n in names) list.firstOrNull { fold(it.name) == n }?.let { return it }
