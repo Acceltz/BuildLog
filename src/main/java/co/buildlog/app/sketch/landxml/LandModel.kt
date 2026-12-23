@@ -79,21 +79,25 @@ class LxAlignment(
      * La abscisa interna de la que se muestra [shown]: la primera, en orden por el eje, que cae dentro del eje (con ecuaciones
      * hacia atrás una abscisa mostrada puede salir dos veces) o, con [near], la más cercana a esa. Nula si ninguna cae entre [staStart] y el final.
      */
-    fun internalOf(shown: Double, near: Double? = null): Double? {
-        if (!shown.isFinite()) return null
+    fun internalOf(shown: Double, near: Double? = null): Double? =
+        internalsOf(shown).let { l -> if (near == null) l.firstOrNull() else l.minByOrNull { kotlin.math.abs(it - near) } }
+
+    /** Todas las internas que se muestran como [shown], en orden por el eje: con ecuaciones hacia atrás puede haber dos. */
+    fun internalsOf(shown: Double): List<Double> {
+        if (!shown.isFinite()) return emptyList()
         val end = staStart + length
         val from = listOf(staStart) + eqs.map { it.internal }
         val base = listOf(staStart) + eqs.map { it.ahead }
-        var best: Double? = null
+        val out = ArrayList<Double>()
         for (i in from.indices) {
             val to = if (i + 1 < from.size) from[i + 1] else end
             val k = from[i] + (shown - base[i])
-            if (k < from[i] - 1e-6 || k > to + 1e-6) continue
+            // En las puntas, 1 cm: la abscisa final se muestra redondeada al centímetro.
+            if (k < from[i] - (if (i == 0) 0.01 else 1e-6) || k > to + (if (i == from.lastIndex) 0.01 else 1e-6)) continue
             val v = k.coerceIn(staStart, end)
-            if (near == null) return v
-            if (best.let { it == null || kotlin.math.abs(v - near) < kotlin.math.abs(it - near) }) best = v
+            if (out.none { kotlin.math.abs(it - v) < 1e-3 }) out += v
         }
-        return best
+        return out
     }
 }
 

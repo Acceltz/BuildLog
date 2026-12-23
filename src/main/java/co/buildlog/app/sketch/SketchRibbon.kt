@@ -585,7 +585,7 @@ private fun NewLayerDialog(ed: Ed, onClose: () -> Unit) {
     // AutoCAD no acepta < > / \ " : ; ? * | , = ` en los nombres de capa (la coma faltaba; auditoría 2026-12-14, hallazgo 19), y la
     // capa «0» ya está en todo plano.
     val clean = name.trim().uppercase().replace(Regex("[<>/\\\\\":;?*|,=`]"), "_")
-    val taken = clean in ed.layerNames() || clean == "0"
+    val taken = ed.layerNames().any { it.equals(clean, true) } || clean == "0"
     AlertDialog(onDismissRequest = onClose, title = { Text("Nueva capa") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

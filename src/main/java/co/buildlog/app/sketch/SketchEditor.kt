@@ -446,7 +446,7 @@ fun SketchEditor(vm: MainVm, id: String) {
     var designBusy by remember { mutableStateOf(false) }
 
     /** Lo de «Objetos del diseño» al informe: el texto, la tabla y la imagen, en ese orden. */
-    fun sendDesign(d: DesignReport, done: (String) -> Unit) = toReport("los volúmenes") { rep ->
+    fun sendDesign(d: DesignReport, done: (String) -> Unit) = toReport(d.what) { rep ->
         if (designBusy) return@toReport
         designBusy = true
         scope.launch {
@@ -568,7 +568,8 @@ fun SketchEditor(vm: MainVm, id: String) {
         MeasureCard(measure, mName, { mName = it }, mWhere, mFront, measureBusy, header,
             onClose = { closeMeasure() }, onCopy = { copyMeasure() }, onReport = { sendMeasure() }, modifier = modifier,
             onVolume = if (planLand?.surfaces?.any { it.nTri > 0 } == true) ({ design = DesignStart(area = Geom.clean(measure.pts)) }) else null,
-            onLevel = ed.sk.base?.fit?.let { f -> { landEdit = co.buildlog.app.sketch.landxml.LandTarget.Surf(null, shape = Geom.clean(measure.pts).map { f.inverse(it) }) } })
+            onLevel = ed.sk.base?.fit?.let { f -> { landEdit = co.buildlog.app.sketch.landxml.LandTarget.Surf(null, shape = Geom.clean(measure.pts).map { f.inverse(it) }) } },
+            onBuilt = if (planLand?.let { l -> l.surfaces.any { it.nTri > 0 } || l.alignments.isNotEmpty() } == true) ({ design = DesignStart(point = measure.pts.firstOrNull()) }) else null)
     }
 
     // 0.29.0: cambiar lo tocado o el área medida del diseño.

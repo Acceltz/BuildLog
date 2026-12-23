@@ -266,12 +266,13 @@ object SketchFiles {
         return f
     }
 
-    /** De [files], los que quedan en Documents (el PDF del plano, el DXF y el LandXML, con su tipo); la imagen no. */
+    /** De [files], los que quedan en Documents (el PDF del plano, el DXF, el LandXML y los puntos en texto, con su tipo); la imagen no. */
     fun toKeep(files: List<File>): List<Pair<File, String>> = files.mapNotNull { f ->
         when {
             f.name.endsWith(".pdf", true) -> f to "application/pdf"
             f.name.endsWith(".dxf", true) -> f to "application/octet-stream"
             f.name.endsWith(".xml", true) -> f to "text/xml"
+            f.name.endsWith(".csv", true) -> f to "text/csv"
             else -> null
         }
     }

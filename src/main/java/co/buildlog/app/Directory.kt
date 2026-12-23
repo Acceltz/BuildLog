@@ -18,16 +18,17 @@ object Csv {
     class Row(val line: Int, val cells: List<String>)
 
     /** Excel guarda «CSV UTF-8» o, en el CSV corriente, Windows-1252: si no es UTF-8 válido se lee como Windows-1252. */
-    fun decode(b: ByteArray): String = try {
+    fun decode(b: ByteArray): String = if (b.size > 1 && (b[0].toInt() and b[1].toInt() and 0xFE) == 0xFE && b[0] != b[1]) String(b, Charsets.UTF_16) // «Texto Unicode» de Excel
+    else try {
         Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
             .decode(ByteBuffer.wrap(b)).toString()
     } catch (e: CharacterCodingException) { String(b, charset("windows-1252")) }
 
-    /** Filas con algo escrito. El separador es el que más aparece en la primera línea. */
-    fun parse(text: String): List<Row> {
+    /** Filas con algo escrito. El separador es [by] o, si no se dice, el que más aparece en la primera línea. */
+    fun parse(text: String, by: Char? = null): List<Row> {
         val t = text.removePrefix("\uFEFF")
         val first = t.lineSequence().firstOrNull { it.isNotBlank() } ?: return emptyList()
-        val sep = if (first.count { it == ';' } >= first.count { it == ',' }) ';' else ','
+        val sep = by ?: if (first.count { it == ';' } >= first.count { it == ',' }) ';' else ','
         val rows = ArrayList<Row>()
         var cells = ArrayList<String>()
         val cur = StringBuilder()

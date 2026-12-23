@@ -13,8 +13,8 @@ import java.util.Locale
 object LandXml {
     /** Un alineamiento: nombre, puntos (Este, Norte) y abscisa del primero. */
     data class Align(val name: String, val pts: List<P>, val sta: Double)
-    /** Un punto COGO: número, descripción y dónde. */
-    data class Pt(val number: Int, val desc: String, val at: P)
+    /** Un punto COGO: número, descripción, dónde y, si es uno medido en obra (0.30.0), su cota. */
+    data class Pt(val number: Int, val desc: String, val at: P, val z: Double? = null)
 
     /** Lo que va al LandXML: ejes y ejes de calzadas (alineamientos) y puntos. Nombres sin repetir, como pide Civil 3D. */
     fun content(s: Sketch): Pair<List<Align>, List<Pt>> {
@@ -37,16 +37,18 @@ object LandXml {
         // Número del punto: el de su nombre en el dibujo («P3» → 3) si está libre; los demás, el menor número libre.
         val pts = s.els.filter { it.kind == Kind.POINT }
         val taken = HashSet<Int>()
-        val own = pts.map { e -> POINT_NAME.matchEntire(e.name.trim())?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it >= 1 && taken.add(it) } }
+        val own = pts.map { e -> (if (e.lv == null) POINT_NAME else BUILT_NAME).matchEntire(e.name.trim())?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it >= 1 && taken.add(it) } }
         var free = 1
         val points = pts.mapIndexed { k, e ->
             val n = own[k] ?: run { while (free in taken) free++; free.also { taken.add(it) } }
-            Pt(n, e.name, e.pts[0])
+            Pt(n, if (e.lv == null || own[k] == null) e.name else BUILT_NAME.matchEntire(e.name.trim())?.groupValues?.get(2)?.trim()?.ifBlank { null } ?: e.name, e.pts[0], e.lv)
         }
         return aligns to points
     }
 
     private val POINT_NAME = Regex("^[Pp]\\s*(\\d{1,9})$")
+    /** Los de topografía: «101», «101 BORDE» (número y descripción) o «P3». */
+    private val BUILT_NAME = Regex("^[Pp]?\\s*(\\d{1,9})(\\s.*)?$")
 
     /** ¿Hay algo para el LandXML? (si no, el botón no sirve). */
     fun has(s: Sketch) = content(s).let { (a, p) -> a.isNotEmpty() || p.isNotEmpty() }
@@ -79,7 +81,7 @@ object LandXml {
             for (p in points) {
                 sb.append("    <CgPoint name=\"").append(p.number).append("\"")
                 if (p.desc.isNotBlank()) sb.append(" desc=\"").append(esc(p.desc)).append("\"")
-                sb.append(">").append(ne(p.at)).append("</CgPoint>\n")
+                sb.append(">").append(ne(p.at)); p.z?.let { sb.append(" ").append(f(it)) }; sb.append("</CgPoint>\n")
             }
             sb.append("  </CgPoints>\n")
         }

@@ -280,8 +280,8 @@ class Ed(first: Sketch) {
     private fun defaultsOf(k: Kind): El {
         val name = if (k == Kind.TEXT || k == Kind.LINE || k == Kind.DIM) "" else sk.nextName(k)
         // Las medidas del último, no su capa, color, tipo ni grosor: esos los pone lo escogido para lo nuevo (auditoría 2026-12-14,
-        // hallazgo 12: después de volver a «Por capa» lo siguiente seguía saliendo rojo).
-        last[k]?.let { return it.copy(id = 0, pts = emptyList(), name = name, ks = null, layer = "", color = 0, lt = "", lw = 0.0) }
+        // hallazgo 12: después de volver a «Por capa» lo siguiente seguía saliendo rojo). Tampoco la cota medida de un punto: es de ese.
+        last[k]?.let { return it.copy(id = 0, pts = emptyList(), name = name, ks = null, lv = if (k == Kind.POINT) null else it.lv, layer = "", color = 0, lt = "", lw = 0.0) }
         val base = El(0, k, emptyList(), name = name, h = defaultH())
         // Etapa 7: las medidas guardadas en la biblioteca (Inicio › Bloques), si las hay; si no, las de la app.
         library(k)?.let { return it.copy(id = 0, pts = emptyList(), name = name, h = base.h, ks = null) }

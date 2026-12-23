@@ -251,6 +251,12 @@ fun ElDialog(e: El, title: String, ok: String, onOk: (El) -> Unit, onCancel: () 
     var solid by rememberSaveable { mutableStateOf(e.solid) }
     var lv by rememberSaveable { mutableStateOf(e.lv?.let { fmt(it) } ?: "") }
     val k = e.kind
+    // 0.30.0: la cota de un punto medido en obra; sin tocarla conserva todos sus decimales.
+    val elev0 = e.lv?.let { Geom.num(it, 3) } ?: ""
+    var elev by rememberSaveable { mutableStateOf(elev0) }
+    val elevV = if (elev.trim() == elev0) e.lv else co.buildlog.app.sketch.landxml.Built.number(elev)?.takeIf { it in -10_000.0..10_000.0 }
+    val badElev = k == Kind.POINT && elev.isNotBlank() && elevV == null
+    val pointName = maxOf(Limits.LABEL, if (e.lv != null) co.buildlog.app.sketch.landxml.Built.NAME else 0)
     val kv = if (ks.isBlank()) null else Geom.parseAbscisa(ks)
     val kErr = if (ks.isNotBlank() && kv == null) "Escríbela así: K0+045, K1+200,50 o solo los metros" else null
     val block = k.structural && k.single
@@ -267,14 +273,18 @@ fun ElDialog(e: El, title: String, ok: String, onOk: (El) -> Unit, onCancel: () 
     val ch = if (showH) check(h, 0.01, 1000.0) else e.h to null
     val crad = if (Curves.takes(k)) check(rad.ifBlank { "0" }, 0.0, 100_000.0) else e.r to null
     val clv: Pair<Double?, String?> = if (Solids.takes(k) && solid && lv.isNotBlank()) check(lv, -10_000.0, 10_000.0) else null to null
-    val valid = listOf(cw, cl, cd, cb, cr, cs, ck, ch, crad, clv).all { it.second == null } && kErr == null && (!k.written || name.isNotBlank())
+    val valid = listOf(cw, cl, cd, cb, cr, cs, ck, ch, crad, clv).all { it.second == null } && kErr == null && !badElev && (!k.written || name.isNotBlank())
     AlertDialog(onDismissRequest = onCancel, properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
         title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 when (k) {
                     Kind.TEXT, Kind.LEADER -> TextBox(name, { name = it }, "Texto", Limits.SKETCH_TEXT)
-                    Kind.POINT -> TextBox(name, { name = it }, "Nombre del punto", Limits.LABEL)
+                    Kind.POINT -> {
+                        TextBox(name, { name = it }, "Nombre del punto", pointName)
+                        TextBox(elev, { elev = it }, "Cota medida (m, opcional)", Limits.STATION, keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            hint = if (badElev) "No es un número válido" else elevV?.takeIf { elev.isNotBlank() }?.let { "Cota ${co.buildlog.app.sketch.landxml.Built.z(it)} m" })
+                    }
                     Kind.LINE, Kind.DIM, Kind.PLINE, Kind.CIRCLE, Kind.ARC, Kind.CLOUD, Kind.FREE, Kind.DIMLIN, Kind.DIMANG, Kind.DIMRAD, Kind.DIMDIA, Kind.COORD -> {}
                     else -> TextBox(name, { name = it }, "Nombre", Limits.SKETCH_TEXT)
                 }
@@ -368,10 +378,10 @@ fun ElDialog(e: El, title: String, ok: String, onOk: (El) -> Unit, onCancel: () 
         },
         confirmButton = {
             TextButton(enabled = valid, onClick = {
-                onOk(e.copy(name = Limits.cut(name.trim(), if (k == Kind.POINT) Limits.LABEL else Limits.SKETCH_TEXT), w = cw.first ?: e.w, len = cl.first ?: e.len, d = cd.first ?: e.d,
+                onOk(e.copy(name = Limits.cut(name.trim(), if (k == Kind.POINT) pointName else Limits.SKETCH_TEXT), w = cw.first ?: e.w, len = cl.first ?: e.len, d = cd.first ?: e.d,
                     lanes = lanes, berm = berm, bw = cb.first ?: e.bw, rot = cr.first ?: e.rot, step = cs.first ?: e.step, k0 = ck.first ?: e.k0, h = ch.first ?: e.h,
                     ks = if (k.takesStation) kv else e.ks, r = crad.first ?: e.r,
-                    solid = Solids.takes(k) && solid, lv = if (Solids.takes(k) && solid) clv.first else e.lv))
+                    solid = Solids.takes(k) && solid, lv = if (k == Kind.POINT) elevV else if (Solids.takes(k) && solid) clv.first else e.lv))
             }) { Text(ok) }
         },
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancelar") } })
@@ -467,6 +477,8 @@ object SketchHelp {
                 "terreno y cuál el diseño, y sacas el corte y el relleno: entre dos superficies, dentro de un área («Medir › Área › Volumen») o por secciones.",
             "props" to "Cambiar el diseño (planos LandXML): en «solo ver», toca en el plano un pozo, un tubo, un punto o una superficie y luego «Cambiar»; las cotas de un área, en «Medir › Área › Cambiar cotas»; la rasante, en " +
                 "«Objetos del diseño › Perfil y secciones». El archivo recibido no se toca: en «Cambios» los ves, los quitas y los envías a Civil 3D en un LandXML.",
+            "point" to "Lo construido contra el diseño (planos LandXML): en «Objetos del diseño › Comparar lo construido con el diseño» agregas puntos medidos por abscisa, por coordenadas o de un archivo de " +
+                "topografía, y la app dice cuánto quedaron por encima o por debajo y si cumplen la tolerancia. Un punto tocado en el plano: «Medir › Punto › Comparar su cota con el diseño».",
             "layouts" to "Hojas de presentación (planos DWG o DXF que las traen): las pestañas de abajo, como en AutoCAD: «Modelo» y una por hoja. Se ve cada hoja como sale impresa, " +
                 "con su rótulo, sus notas y sus tablas. Dos dedos acercan y dos toques acercan a ese punto.",
             "target" to "Sobre el mapa: el dibujo queda con coordenadas reales (MAGNA-SIRGAS) y el DXF se monta directo en Civil 3D. " +

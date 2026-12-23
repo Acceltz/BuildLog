@@ -226,8 +226,9 @@ object Shapes {
             if (label.isNotBlank()) listOf(nameLabel(label, pts, e.w / 2 + e.h * 1.2, e.h)) else emptyList()
     }
 
-    /** Lo que se escribe al lado de un elemento: su nombre y, si se escribió a mano, su abscisa («Zapata 1 · K0+045»). */
-    fun label(e: El): String = listOfNotNull(e.name.takeIf { it.isNotBlank() }, e.ks?.let { Geom.abscisa(it) }).joinToString(" · ")
+    /** Lo que se escribe al lado de un elemento: su nombre y, si se escribió a mano, su abscisa (y la cota de un punto medido en obra) («Zapata 1 · K0+045»). */
+    fun label(e: El): String = listOfNotNull(e.name.takeIf { it.isNotBlank() }, e.ks?.let { Geom.abscisa(it) },
+        e.lv?.takeIf { e.kind == Kind.POINT }?.let { Coords.meters(it, 3) }).joinToString(" · ")
 
     private fun axis(e: El, pts: List<P>): List<Prim> {
         if (pts.size < 2) return emptyList()

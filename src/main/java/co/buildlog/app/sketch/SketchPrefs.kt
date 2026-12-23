@@ -44,6 +44,9 @@ object SketchPrefs {
         val normSpeed: Int = 50,
         /** Los bloques nuevos (zapatas, columnas, vigas…) se ponen en 3D (0.19.0). */
         val blocks3d: Boolean = false,
+        /** La tolerancia de «Lo construido» (cm), como se escribió (0.30.0). */
+        val tolUp: String = "2",
+        val tolDown: String = "2",
     )
 
     private fun p(c: Context) = c.getSharedPreferences("esquema", Context.MODE_PRIVATE)
@@ -77,6 +80,8 @@ object SketchPrefs {
             normCat = s.getString("normaCategoria", null) ?: d.normCat,
             normTerrain = s.getString("normaTerreno", null) ?: d.normTerrain,
             normSpeed = s.getInt("normaVelocidad", d.normSpeed),
+            tolUp = s.getString("toleranciaEncima", null) ?: d.tolUp,
+            tolDown = s.getString("toleranciaDebajo", null) ?: d.tolDown,
         )
     }
 
@@ -87,7 +92,7 @@ object SketchPrefs {
             .putBoolean("nombres", o.names).putBoolean("planoGris", o.planGray).putBoolean("cuadricula", o.grid)
             .putBoolean("nuevoEnMapa", o.newOnMap).putStringSet("imanes", o.snaps).putBoolean("imanPlano", o.planSnap)
             .putBoolean("cursorSeparado", o.aim).putBoolean("bloques3d", o.blocks3d).putString("normaCategoria", o.normCat).putString("normaTerreno", o.normTerrain)
-            .putInt("normaVelocidad", o.normSpeed).apply()
+            .putInt("normaVelocidad", o.normSpeed).putString("toleranciaEncima", o.tolUp).putString("toleranciaDebajo", o.tolDown).apply()
         cached = o
     }
 

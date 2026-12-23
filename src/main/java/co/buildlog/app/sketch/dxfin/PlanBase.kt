@@ -44,6 +44,8 @@ data class PlanBase(
     val roles: Map<String, SurfRole> = emptyMap(),
     /** Los cambios al diseño de un LandXML hechos en la app (0.29.0): el archivo no se toca. */
     val edits: List<LandEdit> = emptyList(),
+    /** Contra qué se compara cada grupo de puntos medidos en obra (0.30.0): el grupo → [co.buildlog.app.sketch.landxml.Built.Option.key]. */
+    val built: Map<String, String> = emptyMap(),
 ) {
     /** Si la capa [layer] se ve: lo que escogió el usuario o, si no escogió, lo del archivo ([fileDefault]); congelada, nunca. */
     fun visible(layer: String, fileDefault: Boolean): Boolean = layer !in freeze && (vis[layer] ?: fileDefault)
@@ -78,6 +80,7 @@ object PlanBaseJson {
         if (b.xrefs.isNotEmpty()) o.put("xrefs", JSONObject().apply { b.xrefs.forEach { (k, v) -> put(k, v) } })
         if (b.roles.isNotEmpty()) o.put("roles", JSONObject().apply { b.roles.forEach { (k, v) -> put(k, v.key) } })
         if (b.edits.isNotEmpty()) o.put("edits", LandEdits.json(b.edits))
+        if (b.built.isNotEmpty()) o.put("built", JSONObject().apply { b.built.forEach { (k, v) -> put(k, v) } })
         return o
     }
 
@@ -100,7 +103,7 @@ object PlanBaseJson {
         val alpha = o.optDouble("alpha", 0.8).takeIf { it.isFinite() } ?: 0.8
         return PlanBase(file, Limits.cut(o.optString("name"), NAME_MAX), how(o.optString("how")), epsg, fit, box, vis,
             alpha.coerceIn(0.1, 1.0).toFloat(), clip(o.optJSONObject("clip")), lock, freeze, xrefs(o.optJSONObject("xrefs")), roles(o.optJSONObject("roles")),
-            LandEdits.read(o.optJSONArray("edits")))
+            LandEdits.read(o.optJSONArray("edits")), o.optJSONObject("built")?.let { j -> j.keys().asSequence().take(XREFS_MAX).associate { Limits.cut(it, 255) to Limits.cut(j.optString(it), 300) } }.orEmpty())
     }
 
     private fun roles(o: JSONObject?): Map<String, SurfRole> {

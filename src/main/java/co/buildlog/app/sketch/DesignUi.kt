@@ -59,28 +59,29 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Por dónde se abre «Objetos del diseño»: la lista, un eje ([axis]) o el volumen de un área medida ([area], en el sistema del esquema). */
-class DesignStart(val axis: Int? = null, val area: List<P>? = null)
+/** Por dónde se abre «Objetos del diseño»: la lista, un eje ([axis]) el volumen de un área medida ([area]) o un punto medido para comparar ([point]), en el sistema del esquema. */
+class DesignStart(val axis: Int? = null, val area: List<P>? = null, val point: P? = null)
 
-/** Lo que va al informe: textos y tablas, y si la hay la imagen con su título y su nota. */
-class DesignReport(val parts: List<Components.Part>, val image: Bitmap? = null, val title: String = "", val note: String = "")
+/** Lo que va al informe ([what]: cómo se nombra al preguntar a cuál): textos y tablas, y si la hay la imagen con su título y su nota. */
+class DesignReport(val parts: List<Components.Part>, val image: Bitmap? = null, val title: String = "", val note: String = "", val what: String = "el volumen")
 
 private sealed class At {
     object List : At()
     class Axis(val i: Int) : At()
     object Volume : At()
     object Changes : At()
+    object Built : At()
 }
 
 /**
  * «Objetos del diseño» (0.28.0), a pantalla completa y encima del editor: lo que trae el LandXML, el perfil y las secciones de cada
- * eje, los volúmenes y, desde la 0.29.0, los cambios al diseño (en el esquema: el archivo no se toca). [onSee]: «Ver en el plano» (caja en coordenadas del
+ * eje, los volúmenes, lo construido contra el diseño (0.30.0) y, desde la 0.29.0, los cambios al diseño (en el esquema: el archivo no se toca). [onSee]: «Ver en el plano» (caja en coordenadas del
  * archivo); [onReport]: llevar algo al informe y decir cómo quedó.
  */
 @Composable
 fun DesignDialog(ed: Ed, d: DxfDrawing, start: DesignStart, fresh: () -> Boolean, onSee: (Box) -> Unit, onReport: (DesignReport, (String) -> Unit) -> Unit, onClose: () -> Unit) {
     val data = d.land ?: return
-    val first = remember(start) { when { start.axis != null -> At.Axis(start.axis); start.area != null -> At.Volume; else -> At.List } }
+    val first = remember(start) { when { start.axis != null -> At.Axis(start.axis); start.area != null -> At.Volume; start.point != null -> At.Built; else -> At.List } }
     var at by remember { mutableStateOf<At>(first) }
     val back = { if (at === first || at === At.List) onClose() else at = At.List }
     val roles = ed.sk.base?.roles.orEmpty()
@@ -93,12 +94,13 @@ fun DesignDialog(ed: Ed, d: DxfDrawing, start: DesignStart, fresh: () -> Boolean
                 val here = at
                 Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") }
-                    Text(when (here) { At.List -> "Objetos del diseño"; At.Volume -> "Volumen entre superficies"; At.Changes -> "Cambios"; is At.Axis -> data.alignments[here.i].name.ifBlank { "Eje" } },
+                    Text(when (here) { At.List -> "Objetos del diseño"; At.Volume -> "Volumen entre superficies"; At.Changes -> "Cambios"; At.Built -> "Lo construido"; is At.Axis -> data.alignments[here.i].name.ifBlank { "Eje" } },
                         Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 when (here) {
                     At.Changes -> ChangesScreen(ed, data)
-                    At.List -> ObjectList(data, roles, ed.sk.base?.edits.orEmpty(), onChanges = { at = At.Changes }, onLevel = { if (fresh()) level = it }, onAxis = { at = At.Axis(it) }, onVolume = { at = At.Volume }, onSee = onSee) { name, r ->
+                    At.Built -> BuiltScreen(ed, data, roles, start.point.takeIf { at === first }, onSee, onReport)
+                    At.List -> ObjectList(data, roles, ed.sk.base?.edits.orEmpty(), onChanges = { at = At.Changes }, onBuilt = { at = At.Built }, onLevel = { if (fresh()) level = it }, onAxis = { at = At.Axis(it) }, onVolume = { at = At.Volume }, onSee = onSee) { name, r ->
                         ed.sk.base?.let { b -> ed.planLook(b.copy(roles = if (r == null) b.roles - name else b.roles + (name to r))) }
                     }
                     is At.Axis -> AxisScreen(data, here.i, roles, fresh, { e -> add(listOf(e)) }, onReport)
@@ -115,7 +117,7 @@ fun DesignDialog(ed: Ed, d: DxfDrawing, start: DesignStart, fresh: () -> Boolean
 // ---------- la lista ----------
 
 @Composable
-private fun ObjectList(data: LandData, roles: Map<String, SurfRole>, edits: List<LandEdit>, onChanges: () -> Unit, onLevel: (Int) -> Unit, onAxis: (Int) -> Unit, onVolume: () -> Unit, onSee: (Box) -> Unit, onRole: (String, SurfRole?) -> Unit) {
+private fun ObjectList(data: LandData, roles: Map<String, SurfRole>, edits: List<LandEdit>, onChanges: () -> Unit, onBuilt: () -> Unit, onLevel: (Int) -> Unit, onAxis: (Int) -> Unit, onVolume: () -> Unit, onSee: (Box) -> Unit, onRole: (String, SurfRole?) -> Unit) {
     val made by produceState<Triple<List<LandObjects.Item>, List<LandObjects.Item>, List<LandObjects.Group>>?>(null, data) {
         value = withContext(Dispatchers.Default) { Triple(data.alignments.map { LandObjects.axis(it) }, data.surfaces.map { LandObjects.surface(it) }, LandObjects.others(data)) }
     }
@@ -125,6 +127,7 @@ private fun ObjectList(data: LandData, roles: Map<String, SurfRole>, edits: List
             if (edits.isEmpty()) Small("Para cambiar un pozo, un tubo, un punto o la cota de una superficie, tócalo en el plano en «solo ver» (si estás editando: ⋮ › «Volver a solo ver»). La rasante, en «Perfil y secciones».")
             else FilledTonalButton(onChanges, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cambios (${edits.size}): ver y enviar a Civil 3D") }
         }
+        item { FilledTonalButton(onBuilt, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Comparar lo construido con el diseño") } }
         if (axes.isNotEmpty()) item { Head("Ejes") }
         items(axes.size) { i ->
             ObjectCard(axes[i], onSee, edits.any { it is LandEdit.Grade && it.axis == data.alignments[i].name }) { FilledTonalButton({ onAxis(i) }, Modifier.heightIn(min = 48.dp)) { Text("Perfil y secciones") } }
@@ -550,8 +553,8 @@ private fun ProfileView(a: LxAlignment, p: LandObjects.Profile, was: DoubleArray
 /** Una superficie para escoger: [label] como se ve en la lista; [own]: es del plano abierto; [changed]: con cotas cambiadas en BuildLog. */
 private class Surf(val label: String, val s: LxSurface, val own: Boolean, val changed: Boolean, val still: Boolean)
 /** Con la rasante cambiada las superficies de ese plano no se mueven: hay que decirlo. */
-private fun gradeChanged(d: LandData) = d.original?.let { o -> d.alignments.any { a -> o.alignments.none { it === a } } } == true
-private fun changed(d: LandData, i: Int) = d.original?.surfaces?.none { it === d.surfaces[i] } == true
+internal fun gradeChanged(d: LandData) = d.original?.let { o -> d.alignments.any { a -> o.alignments.none { it === a } } } == true
+internal fun changed(d: LandData, i: Int) = d.original?.surfaces?.none { it === d.surfaces[i] } == true
 private class Other(val title: String, val sketch: Sketch)
 private class Done(val r: LandVolume.Result, val map: Bitmap?, val same: String?)
 

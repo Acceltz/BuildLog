@@ -13,8 +13,8 @@ object Coords {
     val CHOICES: List<Pair<String, String>> = Proj.KNOWN.map { it.epsg.toString() to "${it.short} (EPSG:${it.epsg})" } +
         listOf("WGS84" to "Grados decimales (latitud, longitud)", "DMS" to "Grados, minutos y segundos")
 
-    /** «4.877.123,45»: metros con puntos de miles y dos decimales. */
-    fun meters(v: Double): String = String.format(Locale.US, "%,.2f", v).replace(',', ' ').replace('.', ',').replace(' ', '.')
+    /** «4.877.123,45»: metros con puntos de miles y [dec] decimales. */
+    fun meters(v: Double, dec: Int = 2): String = String.format(Locale.US, "%,.${dec}f", v).replace(',', ' ').replace('.', ',').replace(' ', '.')
 
     fun dms(v: Double, pos: String, neg: String): String {
         val a = abs(v)
