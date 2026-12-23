@@ -59,6 +59,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
     private var nParcels = 0
     private var nFeatures = 0
     /** Lo que quedó por fuera por los topes, por clase («ejes» → 2). */
+    private val unnamed = HashSet<String>()
     private val left = LinkedHashMap<String, Int>()
     private var epsg: Int? = null
     private var csName: String? = null
@@ -144,12 +145,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
     private fun dia(n: String) = (dbl(n) * diaU).takeIf { it.isFinite() && it > 0 }
 
     /** Texto para el usuario: sin caracteres de control y corto. */
-    private fun clean(s: String?): String {
-        if (s == null) return ""
-        val b = StringBuilder(minOf(s.length, MAX_NAME))
-        for (c in s) { if (b.length >= MAX_NAME) break; if (!c.isISOControl()) b.append(c) }
-        return b.toString().trim()
-    }
+    private fun clean(s: String?) = Companion.clean(s)
 
     /** Los hijos del elemento en que se está: [fn] recibe el nombre de cada uno; lo que [fn] no lee se salta. */
     private fun each(fn: (String) -> Unit) {
@@ -303,7 +299,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
     }
 
     private fun alignment() {
-        val name = clean(attr("name")).ifEmpty { "Eje ${aligns.size + (left["ejes"] ?: 0) + 1}" }
+        val name = clean(attr("name")).ifEmpty { "Eje ${aligns.size + (left["ejes"] ?: 0) + 1}".also { unnamed += it } }
         val desc = clean(attr("desc"))
         val sta0 = len("staStart").takeIf { it.isFinite() } ?: 0.0
         if (!ents.take(1)) { out("ejes"); return }
@@ -628,7 +624,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
     // ---------- superficies ----------
 
     private fun surface() {
-        val name = clean(attr("name")).ifEmpty { "Superficie ${surfaces.size + 1}" }
+        val name = clean(attr("name")).ifEmpty { "Superficie ${surfaces.size + 1}".also { unnamed += it } }
         val desc = clean(attr("desc"))
         var def = false
         each { n -> if (n == "Definition") { def = true; definition(name, desc) } }
@@ -972,7 +968,7 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
         all += warnings
         if (moreWarnings > 0) all += "Hay ${fmt(moreWarnings)} avisos más como los de arriba."
         val d = LandData(e, csName, app, aligns, surfaces, structs, pipes, points, lines, LinkedHashMap(notShown), all.take(MAX_WARNINGS),
-            truncated = abort == CUT || abort == SIZE, volumes = volumes)
+            truncated = abort == CUT || abort == SIZE, volumes = volumes, unit = lin, diaUnit = diaU, unnamed = unnamed)
         if (d.isEmpty) throw DxfError(when {
             abort == SIZE -> "El archivo pasa de $mb MB y en esa parte no hay ejes, superficies, tuberías ni puntos."
             abort != 0 -> LandXmlReader.DAMAGED
@@ -1005,6 +1001,13 @@ internal class LandXmlParse(private val x: XmlPullParser, private val g: LandXml
         const val MAX_SECTIONS = 100_000
         const val MAX_INVERTS = 64
         const val MAX_VOLUMES = 200
+        /** Un nombre del archivo como lo guarda la app. */
+        internal fun clean(s: String?): String {
+            if (s == null) return ""
+            val b = StringBuilder(minOf(s.length, MAX_NAME))
+            for (c in s) { if (b.length >= MAX_NAME) break; if (!c.isISOControl()) b.append(c) }
+            return b.toString().trim()
+        }
         const val FT_US = 1200.0 / 3937.0
         private val WKT_NAME = Regex("^\\s*(?:PROJCS|PROJCRS|GEOGCS|GEOGCRS)\\s*\\[\\s*\"([^\"]+)\"")
         private val ONE = mapOf("ejes" to "eje", "perfiles" to "perfil", "secciones" to "sección", "superficies" to "superficie",

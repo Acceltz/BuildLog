@@ -77,19 +77,23 @@ class LxAlignment(
 
     /**
      * La abscisa interna de la que se muestra [shown]: la primera, en orden por el eje, que cae dentro del eje (con ecuaciones
-     * hacia atrás una abscisa mostrada puede salir dos veces). Nula si ninguna cae entre [staStart] y el final.
+     * hacia atrás una abscisa mostrada puede salir dos veces) o, con [near], la más cercana a esa. Nula si ninguna cae entre [staStart] y el final.
      */
-    fun internalOf(shown: Double): Double? {
+    fun internalOf(shown: Double, near: Double? = null): Double? {
         if (!shown.isFinite()) return null
         val end = staStart + length
         val from = listOf(staStart) + eqs.map { it.internal }
         val base = listOf(staStart) + eqs.map { it.ahead }
+        var best: Double? = null
         for (i in from.indices) {
             val to = if (i + 1 < from.size) from[i + 1] else end
             val k = from[i] + (shown - base[i])
-            if (k >= from[i] - 1e-6 && k <= to + 1e-6) return k.coerceIn(staStart, end)
+            if (k < from[i] - 1e-6 || k > to + 1e-6) continue
+            val v = k.coerceIn(staStart, end)
+            if (near == null) return v
+            if (best.let { it == null || kotlin.math.abs(v - near) < kotlin.math.abs(it - near) }) best = v
         }
-        return null
+        return best
     }
 }
 
@@ -147,6 +151,13 @@ class LandData(
     val warnings: List<String> = emptyList(),
     val truncated: Boolean = false,
     val volumes: List<LxVolume> = emptyList(),
+    /** Metros por unidad del archivo: en largos y cotas ([unit]) y en diámetros ([diaUnit]). Para devolverlo en sus unidades (0.29.0). */
+    val unit: Double = 1.0,
+    val diaUnit: Double = 0.001,
+    /** Lo leído del archivo, si esto ya trae cambios hechos en la app ([LandEdits.apply]). */
+    val original: LandData? = null,
+    /** Los nombres que puso la app a superficies y ejes que venían sin nombre. */
+    val unnamed: Set<String> = emptySet(),
 ) {
     val isEmpty get() = alignments.isEmpty() && surfaces.isEmpty() && structs.isEmpty() && pipes.isEmpty() && points.isEmpty() && lines.isEmpty()
 }

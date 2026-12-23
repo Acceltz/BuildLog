@@ -465,6 +465,8 @@ object SketchHelp {
                 "deja ver las tuberías.",
             "road" to "Objetos del diseño (planos LandXML de Civil 3D), en ⋮: ejes con su perfil y sus secciones, superficies, redes, puntos y parcelas. Ahí dices cuál superficie es el " +
                 "terreno y cuál el diseño, y sacas el corte y el relleno: entre dos superficies, dentro de un área («Medir › Área › Volumen») o por secciones.",
+            "props" to "Cambiar el diseño (planos LandXML): en «solo ver», toca en el plano un pozo, un tubo, un punto o una superficie y luego «Cambiar»; las cotas de un área, en «Medir › Área › Cambiar cotas»; la rasante, en " +
+                "«Objetos del diseño › Perfil y secciones». El archivo recibido no se toca: en «Cambios» los ves, los quitas y los envías a Civil 3D en un LandXML.",
             "layouts" to "Hojas de presentación (planos DWG o DXF que las traen): las pestañas de abajo, como en AutoCAD: «Modelo» y una por hoja. Se ve cada hoja como sale impresa, " +
                 "con su rótulo, sus notas y sus tablas. Dos dedos acercan y dos toques acercan a ese punto.",
             "target" to "Sobre el mapa: el dibujo queda con coordenadas reales (MAGNA-SIRGAS) y el DXF se monta directo en Civil 3D. " +

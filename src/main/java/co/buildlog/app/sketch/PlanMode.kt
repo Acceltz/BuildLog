@@ -58,7 +58,7 @@ object PlanMode {
         val issued = s.issued
         val head = when {
             issued != null && !PlanIssue.isDraft(s) -> "Emitido Rev ${issued.rev}"
-            s.base != null && s.els.isEmpty() -> "Recibido · " + fileKind(s.base.name, version)
+            s.base != null && s.els.isEmpty() && issued == null -> "Recibido · " + fileKind(s.base.name, version)
             else -> PlanIssue.label(s)
         }
         return "$head · solo ver"

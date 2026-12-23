@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import co.buildlog.app.sketch.landxml.LandData
 import co.buildlog.app.sketch.landxml.LandPick
 import co.buildlog.app.sketch.landxml.LandQuery
+import co.buildlog.app.sketch.landxml.LandTarget
 import co.buildlog.app.sketch.landxml.LxAlignment
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -307,13 +308,15 @@ internal fun LegendKey(c: Color, name: String, dot: Boolean = false) {
 /** La hoja chica de lo tocado en un plano LandXML en «solo ver» (0.25.0): [LandPick.Hit.title] y sus datos. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TapSheet(hit: LandPick.Hit, onAxis: (Int) -> Unit, onClose: () -> Unit) {
+fun TapSheet(hit: LandPick.Hit, changed: Boolean, onAxis: (Int) -> Unit, onEdit: (LandTarget) -> Unit, onClose: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(hit.title, style = MaterialTheme.typography.titleLarge)
+            if (changed) Text("Modificado en BuildLog", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
             for ((k, v) in hit.rows) InfoRow(k, v)
             hit.axis?.let { i -> FilledTonalButton({ onAxis(i) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Perfil y secciones") } }
+            hit.edit?.let { t -> OutlinedButton({ onEdit(t) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (t is LandTarget.Surf) "Cambiar la cota" else "Cambiar datos") } }
             TextButton(onClose, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cerrar") }
         }
     }

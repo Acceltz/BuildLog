@@ -467,7 +467,7 @@ object LandQuery {
             if (!visible(LandLayers.contours(data, i)) && !visible(LandLayers.colors(data, i))) continue
             val z = surfaceZ(data.surfaces[i], p) ?: continue
             val what = when (role(data, i, picked)) { SurfRole.GROUND -> "Cota del terreno"; SurfRole.DESIGN -> "Cota del diseño"; else -> "Cota de la superficie" }
-            return LandPick.Hit("$what: ${Coords.meters(z)} m", listOf("Superficie" to LandLayers.surface(data, i)), p)
+            return LandPick.Hit("$what: ${Coords.meters(z)} m", listOf("Superficie" to LandLayers.surface(data, i)), p, edit = LandTarget.Surf(i, p).takeIf { LandEdits.oneSurface(data, i) })
         }
         return null
     }

@@ -3,6 +3,7 @@ package co.buildlog.app.sketch.three
 import co.buildlog.app.sketch.Geom
 import co.buildlog.app.sketch.P
 import co.buildlog.app.sketch.dxfin.DxfLimits
+import co.buildlog.app.sketch.landxml.LandEdits
 import co.buildlog.app.sketch.landxml.LandData
 import co.buildlog.app.sketch.landxml.LandLayers
 import co.buildlog.app.sketch.landxml.LandQuery
@@ -286,6 +287,7 @@ object LandScene {
         if (apart > 0) notes += "El corredor tiene " + many(apart, "tramo sin unir: sus secciones están muy separadas.", "tramos sin unir: sus secciones están muy separadas.")
         if (outside > 0) notes += many(outside, "sección queda por fuera de su eje: no se ve.", "secciones quedan por fuera de su eje: no se ven.")
         if (over) notes += "El archivo es muy grande: en 3D se ve solo una parte de las secciones, tuberías, puntos o líneas."
+        if (data.original != null) notes += LandEdits.NOTE
         val used = parts.map { it.layer }.toSet() + labels.map { it.layer }
         // Las capas vacías (las abscisas de un eje sin puntos) se quedan: los números de capa no se corren; la hoja no las muestra.
         return Scene3(ox, oy, oz, layers, parts, labels.filter { it.layer in used && it.layer < layers.size }.sortedBy { it.rank }, notes, rampOn = parts.count { it.ramp } == 1)

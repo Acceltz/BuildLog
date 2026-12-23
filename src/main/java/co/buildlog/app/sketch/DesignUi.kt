@@ -25,6 +25,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -68,61 +69,74 @@ private sealed class At {
     object List : At()
     class Axis(val i: Int) : At()
     object Volume : At()
+    object Changes : At()
 }
 
 /**
  * «Objetos del diseño» (0.28.0), a pantalla completa y encima del editor: lo que trae el LandXML, el perfil y las secciones de cada
- * eje, y los volúmenes. No cambia el plano: solo guarda qué es cada superficie. [onSee]: «Ver en el plano» (caja en coordenadas del
+ * eje, los volúmenes y, desde la 0.29.0, los cambios al diseño (en el esquema: el archivo no se toca). [onSee]: «Ver en el plano» (caja en coordenadas del
  * archivo); [onReport]: llevar algo al informe y decir cómo quedó.
  */
 @Composable
-fun DesignDialog(ed: Ed, d: DxfDrawing, start: DesignStart, onSee: (Box) -> Unit, onReport: (DesignReport, (String) -> Unit) -> Unit, onClose: () -> Unit) {
+fun DesignDialog(ed: Ed, d: DxfDrawing, start: DesignStart, fresh: () -> Boolean, onSee: (Box) -> Unit, onReport: (DesignReport, (String) -> Unit) -> Unit, onClose: () -> Unit) {
     val data = d.land ?: return
     val first = remember(start) { when { start.axis != null -> At.Axis(start.axis); start.area != null -> At.Volume; else -> At.List } }
     var at by remember { mutableStateOf<At>(first) }
     val back = { if (at === first || at === At.List) onClose() else at = At.List }
     val roles = ed.sk.base?.roles.orEmpty()
+    var level by remember { mutableStateOf<Int?>(null) }
+    var full by remember { mutableStateOf(false) }
+    fun add(l: List<LandEdit>) { val n = l.fold(ed.sk.base?.edits.orEmpty()) { a, e -> LandEdits.add(a, e) }; if (n.size > LandEdits.MAX) full = true else ed.planEdits(n) }
     Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val here = at
                 Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") }
-                    Text(when (here) { At.List -> "Objetos del diseño"; At.Volume -> "Volumen entre superficies"; is At.Axis -> data.alignments[here.i].name.ifBlank { "Eje" } },
+                    Text(when (here) { At.List -> "Objetos del diseño"; At.Volume -> "Volumen entre superficies"; At.Changes -> "Cambios"; is At.Axis -> data.alignments[here.i].name.ifBlank { "Eje" } },
                         Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 when (here) {
-                    At.List -> ObjectList(data, roles, onAxis = { at = At.Axis(it) }, onVolume = { at = At.Volume }, onSee = onSee) { name, r ->
+                    At.Changes -> ChangesScreen(ed, data)
+                    At.List -> ObjectList(data, roles, ed.sk.base?.edits.orEmpty(), onChanges = { at = At.Changes }, onLevel = { if (fresh()) level = it }, onAxis = { at = At.Axis(it) }, onVolume = { at = At.Volume }, onSee = onSee) { name, r ->
                         ed.sk.base?.let { b -> ed.planLook(b.copy(roles = if (r == null) b.roles - name else b.roles + (name to r))) }
                     }
-                    is At.Axis -> AxisScreen(data, data.alignments[here.i], roles, onReport)
-                    At.Volume -> VolumeScreen(ed, d, data, roles, start.area, onReport)
+                    is At.Axis -> AxisScreen(data, here.i, roles, fresh, { e -> add(listOf(e)) }, onReport)
+                    At.Volume -> key(data) { VolumeScreen(ed, d, data, roles, start.area, onReport) } // con las superficies de ahora
                 }
             }
         }
+        level?.let { i -> LandEditDialog(data, LandTarget.Surf(i), onSave = { level = null; add(it) }) { level = null } }
+        if (full) AlertDialog(onDismissRequest = { full = false }, title = { Text("No caben más cambios") }, text = { Text("Este plano ya tiene ${LandEdits.MAX} cambios. Quita alguno en «Cambios».") },
+            confirmButton = { TextButton({ full = false }) { Text("Entendido") } })
     }
 }
 
 // ---------- la lista ----------
 
 @Composable
-private fun ObjectList(data: LandData, roles: Map<String, SurfRole>, onAxis: (Int) -> Unit, onVolume: () -> Unit, onSee: (Box) -> Unit, onRole: (String, SurfRole?) -> Unit) {
+private fun ObjectList(data: LandData, roles: Map<String, SurfRole>, edits: List<LandEdit>, onChanges: () -> Unit, onLevel: (Int) -> Unit, onAxis: (Int) -> Unit, onVolume: () -> Unit, onSee: (Box) -> Unit, onRole: (String, SurfRole?) -> Unit) {
     val made by produceState<Triple<List<LandObjects.Item>, List<LandObjects.Item>, List<LandObjects.Group>>?>(null, data) {
         value = withContext(Dispatchers.Default) { Triple(data.alignments.map { LandObjects.axis(it) }, data.surfaces.map { LandObjects.surface(it) }, LandObjects.others(data)) }
     }
     val (axes, surfaces, others) = made ?: return Busy("Leyendo los objetos…")
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            if (edits.isEmpty()) Small("Para cambiar un pozo, un tubo, un punto o la cota de una superficie, tócalo en el plano en «solo ver» (si estás editando: ⋮ › «Volver a solo ver»). La rasante, en «Perfil y secciones».")
+            else FilledTonalButton(onChanges, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cambios (${edits.size}): ver y enviar a Civil 3D") }
+        }
         if (axes.isNotEmpty()) item { Head("Ejes") }
         items(axes.size) { i ->
-            ObjectCard(axes[i], onSee) { FilledTonalButton({ onAxis(i) }, Modifier.heightIn(min = 48.dp)) { Text("Perfil y secciones") } }
+            ObjectCard(axes[i], onSee, edits.any { it is LandEdit.Grade && it.axis == data.alignments[i].name }) { FilledTonalButton({ onAxis(i) }, Modifier.heightIn(min = 48.dp)) { Text("Perfil y secciones") } }
         }
         if (surfaces.isNotEmpty()) item { Head("Superficies") }
         items(surfaces.size) { i ->
             val name = remember(data) { LandLayers.surface(data, i) }
             val role = LandQuery.role(data, i, roles)
-            ObjectCard(surfaces[i], onSee) {
+            ObjectCard(surfaces[i], onSee, !LandEdits.Shift(edits, data.surfaces[i].name).isEmpty) {
                 for (r in listOf(SurfRole.GROUND, SurfRole.DESIGN))
                     FilterChip(role == r, { onRole(name, if (roles[name] == r) null else r) }, { Text(r.label) }, Modifier.heightIn(min = 48.dp))
+                if (data.surfaces[i].nTri > 0 && LandEdits.oneSurface(data, i)) TextButton({ onLevel(i) }, Modifier.heightIn(min = 48.dp)) { Text("Cambiar cotas") }
             }
         }
         if (data.surfaces.any { it.nTri > 0 }) item {
@@ -136,7 +150,7 @@ private fun ObjectList(data: LandData, roles: Map<String, SurfRole>, onAxis: (In
             items(data.volumes) { v ->
                 ObjectCard(LandObjects.Item(v.name, listOf("De" to v.base, "A" to v.compare, "Corte" to LandObjects.m3(v.cut), "Relleno" to LandObjects.m3(v.fill)), null), onSee) {}
             }
-            item { Small("Calculados en Civil 3D, tal como vienen en el archivo.") }
+            item { Small("Calculados en Civil 3D, tal como vienen en el archivo" + if (edits.isEmpty()) "." else ": de antes de los cambios hechos aquí.") }
         }
         for (g in others) {
             item { Head(g.title) }
@@ -152,10 +166,11 @@ private fun ObjectList(data: LandData, roles: Map<String, SurfRole>, onAxis: (In
 }
 
 @Composable
-private fun ObjectCard(o: LandObjects.Item, onSee: (Box) -> Unit, actions: @Composable RowScope.() -> Unit) {
+private fun ObjectCard(o: LandObjects.Item, onSee: (Box) -> Unit, changed: Boolean = false, actions: @Composable RowScope.() -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(o.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (changed) Text("Modificado en BuildLog", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
             for ((k, v) in o.rows) InfoRow(k, v)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 actions()
@@ -166,10 +181,10 @@ private fun ObjectCard(o: LandObjects.Item, onSee: (Box) -> Unit, actions: @Comp
 }
 
 @Composable private fun Head(t: String) = Text(t, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-@Composable private fun Small(t: String) = Text(t, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+@Composable internal fun Small(t: String) = Text(t, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun Busy(text: String, progress: Float? = null, onCancel: (() -> Unit)? = null) {
+internal fun Busy(text: String, progress: Float? = null, onCancel: (() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (progress != null) CircularProgressIndicator({ progress }) else CircularProgressIndicator()
         Text(text, style = MaterialTheme.typography.bodyMedium)
@@ -179,7 +194,7 @@ private fun Busy(text: String, progress: Float? = null, onCancel: (() -> Unit)? 
 
 /** Una lista desplegable: [label] y lo escogido. */
 @Composable
-private fun Pick(label: String, value: String?, options: List<String>, onPick: (Int) -> Unit) {
+internal fun Pick(label: String, value: String?, options: List<String>, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton({ open = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = options.isNotEmpty(), contentPadding = PaddingValues(horizontal = 16.dp)) {
@@ -222,14 +237,15 @@ private class SectionPick(a: LxAlignment, data: LandData, roles: Map<String, Sur
 }
 
 @Composable
-private fun AxisScreen(data: LandData, a: LxAlignment, roles: Map<String, SurfRole>, onReport: (DesignReport, (String) -> Unit) -> Unit) {
+private fun AxisScreen(data: LandData, i: Int, roles: Map<String, SurfRole>, fresh: () -> Boolean, onEdit: (LandEdit) -> Unit, onReport: (DesignReport, (String) -> Unit) -> Unit) {
+    val a = data.alignments[i]
     var tab by remember { mutableIntStateOf(0) }
-    val pick = remember(a, roles) { SectionPick(a, data, roles) }
+    val pick = remember(data, a, roles) { SectionPick(a, data, roles) }
     TabRow(tab) { listOf("Perfil", "Secciones", "Volumen").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }) } }
-    if (tab == 0) return ProfileTab(data, a, roles)
+    if (tab == 0) return ProfileTab(data, a, roles, fresh, onEdit.takeIf { LandEdits.oneAxis(data, i) })
     // Las secciones (nulo: armándolas), cada una con la del archivo de la que sale.
     val key = listOf(pick.fromFile, pick.ground, pick.design, pick.groundS, pick.designS, if (pick.fromFile) 0.0 else pick.step, if (pick.fromFile) 0.0 else pick.half)
-    var made by remember(a, roles) { mutableStateOf<Pair<Any, List<Pair<LandQuery.Section, LxSection?>>>?>(null) }
+    var made by remember(data, a, roles) { mutableStateOf<Pair<Any, List<Pair<LandQuery.Section, LxSection?>>>?>(null) }
     LaunchedEffect(key, pick) {
         made = key to withContext(Dispatchers.Default) {
             // Sin escoger, un nombre que ninguna línea tiene: el vacío sí es el de una línea sin nombre.
@@ -308,6 +324,10 @@ private fun SectionsTab(data: LandData, a: LxAlignment, pick: SectionPick, list:
     }
 }
 
+/** Va en la pantalla y en el informe: que nadie tome por del diseñador lo que se cambió aquí. */
+private const val CHANGED = "Con cotas de superficie cambiadas en BuildLog: no es el diseño original."
+private const val STILL = "La rasante cambiada en BuildLog no mueve las superficies: este volumen no incluye ese cambio."
+private fun surfaceChanged(d: LandData) = d.original?.let { o -> d.surfaces.any { s -> o.surfaces.none { it === s } } } == true
 private const val NO_SECTIONS = "No hay secciones para mostrar. Escoge las superficies de terreno y de diseño, o pide al diseñador que exporte las líneas de muestreo del eje."
 
 private fun widthText(w: LandObjects.Width) = when (w) {
@@ -358,7 +378,7 @@ private fun VolumeTab(data: LandData, a: LxAlignment, pick: SectionPick, list: L
         if (r == null) { item { Busy("Calculando…") }; return@LazyColumn }
         val last = r.lastOrNull()
         if (last == null || r.count { it.cut != null } < 2) { item { Text("En este tramo no hay dos secciones con terreno y diseño: no se puede calcular el volumen.", style = MaterialTheme.typography.bodyMedium) }; return@LazyColumn }
-        val method = method(a, pick, r)
+        val method = method(data, a, pick, r)
         item {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -385,12 +405,19 @@ private fun VolumeTab(data: LandData, a: LxAlignment, pick: SectionPick, list: L
 private fun m3Cell(v: Double) = if (v >= 1000) Coords.meters(kotlin.math.round(v)).substringBefore(',') else Coords.meters(v)
 
 /** Cómo se calculó, en frases: van en la pantalla y en el informe. */
-private fun method(a: LxAlignment, pick: SectionPick, r: List<LandVolume.Row>): List<String> {
+private fun method(data: LandData, a: LxAlignment, pick: SectionPick, r: List<LandVolume.Row>): List<String> {
     val out = ArrayList<String>()
     out += if (pick.fromFile) "Terreno «${pick.ground}» y diseño «${pick.design}», de las secciones del archivo."
         else "Superficies «${pick.groundS?.name}» (terreno) y «${pick.designS?.name}» (diseño), cortadas cada ${Geom.numShort(pick.step)} m."
     out += "Método de áreas medias. ${widthText(pick.width)}" + (if (!pick.fromFile && pick.width === LandObjects.Width.All) ", hasta ${Geom.numShort(LandQuery.HALF)} m a cada lado." else ".")
     out += "Volumen geométrico: sin expansión ni compactación."
+    val o = data.original
+    if (o != null) {
+        if (pick.fromFile && o.alignments.none { it === a }) out += "Con la rasante cambiada en BuildLog: el diseño de las secciones se movió con ella (aproximado)."
+        if (pick.fromFile && surfaceChanged(data)) out += "Las cotas de superficie cambiadas en BuildLog no cuentan aquí: las secciones son las del archivo."
+        if (!pick.fromFile && o.alignments.none { it === a }) out += STILL
+        if (!pick.fromFile && listOf(pick.groundS, pick.designS).any { s -> s != null && o.surfaces.none { it === s } }) out += CHANGED
+    }
     val none = r.count { it.cut == null }
     val lack = if (pick.width === LandObjects.Width.Corridor) "terreno, diseño o ancho del corredor" else "terreno o diseño"
     if (none > 0) out += (if (none == 1) "1 sección no tiene $lack" else "$none secciones no tienen $lack") + ": se unieron las vecinas."
@@ -412,20 +439,25 @@ private fun Cells(c: List<String>, head: Boolean) {
 // ---------- perfil ----------
 
 @Composable
-private fun ProfileTab(data: LandData, a: LxAlignment, roles: Map<String, SurfRole>) {
+private fun ProfileTab(data: LandData, a: LxAlignment, roles: Map<String, SurfRole>, fresh: () -> Boolean, onEdit: ((LandEdit) -> Unit)?) {
     var done by remember(a, roles) { mutableStateOf(false) }
-    val p by produceState<LandObjects.Profile?>(null, a, roles) {
+    val p by produceState<LandObjects.Profile?>(null, data, a, roles) {
         value = withContext(Dispatchers.Default) { LandObjects.profile(a, LandQuery.groundSurface(data, a, roles)) { !isActive } }
         done = true
     }
-    var sta by remember(a) { mutableDoubleStateOf(a.staStart) }
-    var zoom by remember(a) { mutableIntStateOf(1) }
+    // Sin clave: al cambiar la rasante se sigue en el mismo sitio.
+    var sta by remember { mutableDoubleStateOf(a.staStart) }
+    var zoom by remember { mutableIntStateOf(1) }
     val prof = p ?: return if (done) Text("Este eje no trae rasante ni terreno: no hay perfil para mostrar.", Modifier.padding(16.dp)) else Busy("Armando el perfil…")
     val breaks = remember(a) { LandObjects.breaks(a) }
+    // La rasante del archivo, si aquí se cambió: se dibuja punteada debajo.
+    val was = remember(a, prof) { data.original?.alignments?.firstOrNull { it.name == a.name }?.design()?.takeIf { it !== a.design() }?.let { g -> DoubleArray(prof.sta.size) { LandQuery.grade(g, prof.sta[it]) ?: Double.NaN } } }
+    var pvi by remember { mutableStateOf<Int?>(null) } // -1: uno nuevo
+    val here = a.internalOf(kotlin.math.round(a.shown(sta)), sta)?.takeIf { abs(it - sta) <= 1 } ?: sta
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Column {
-                ProfileView(a, prof, sta, zoom) { sta = it }
+                ProfileView(a, prof, was, sta, zoom) { sta = it }
                 Slider(((sta - a.staStart) / a.length).toFloat().coerceIn(0f, 1f), { sta = a.staStart + a.length * it }, modifier = Modifier.semantics { contentDescription = "Recorrer el perfil" })
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton({ zoom /= 2 }, Modifier.heightIn(min = 48.dp), enabled = zoom > 1) { Text("Alejar") }
@@ -436,20 +468,28 @@ private fun ProfileTab(data: LandData, a: LxAlignment, roles: Map<String, SurfRo
                 d?.let { InfoRow("Cota de rasante", MeWhere.elev(it)) }
                 g?.let { InfoRow("Cota del terreno", MeWhere.elev(it), prof.from?.replaceFirstChar { c -> c.uppercase() }) }
                 if (g != null && d != null) InfoRow(if (g >= d) "Corte" else "Relleno", Geom.num(abs(g - d)) + " m")
+                if (a.ground() != null && surfaceChanged(data)) Small("El terreno es el del archivo: no tiene las cotas de superficie cambiadas en BuildLog.")
             }
         }
         if (breaks.isNotEmpty()) {
             item { Head("Quiebres de la rasante") }
             item { Cells(listOf("Abscisa", "Cota", "Largo de curva (m)", "Pendiente que sigue"), true) }
-            items(breaks) { Cells(it, false) }
+            items(breaks.size) { i -> Box(if (onEdit == null) Modifier else Modifier.clickable(onClickLabel = "Cambiar el quiebre") { if (fresh()) pvi = i }.heightIn(min = 48.dp)) { Cells(breaks[i], false) } }
+            if (onEdit != null) item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Small("Toca un quiebre para cambiarlo.")
+                    OutlinedButton({ if (fresh()) pvi = -1 }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Agregar un quiebre en la ${LandObjects.station(a, here)}") }
+                }
+            }
         }
     }
+    pvi?.let { k -> if (onEdit != null) PviDialog(a, k.takeIf { it >= 0 }, here, onSave = { pvi = null; onEdit(it) }) { pvi = null } }
 }
 
 private fun near(s: DoubleArray, z: DoubleArray, at: Double): Double? = s.indices.minByOrNull { abs(s[it] - at) }?.let { z[it] }?.takeIf { it.isFinite() }
 
 @Composable
-private fun ProfileView(a: LxAlignment, p: LandObjects.Profile, sta: Double, zoom: Int, onSta: (Double) -> Unit) {
+private fun ProfileView(a: LxAlignment, p: LandObjects.Profile, was: DoubleArray?, sta: Double, zoom: Int, onSta: (Double) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val tm = rememberTextMeasurer()
     val small = MaterialTheme.typography.labelSmall.copy(color = cs.onSurfaceVariant)
@@ -465,7 +505,7 @@ private fun ProfileView(a: LxAlignment, p: LandObjects.Profile, sta: Double, zoo
         if (w <= 0 || h <= 0) return@Canvas
         // Las cotas de lo que se ve (con una abscisa más a cada lado).
         var lo = Double.MAX_VALUE; var hi = -Double.MAX_VALUE
-        for (i in p.sta.indices) if (p.sta[i] in from - span / 50..from + span * 1.02) for (z in doubleArrayOf(p.ground[i], p.design[i])) if (z.isFinite()) { lo = min(lo, z); hi = max(hi, z) }
+        for (i in p.sta.indices) if (p.sta[i] in from - span / 50..from + span * 1.02) for (z in doubleArrayOf(p.ground[i], p.design[i], was?.get(i) ?: Double.NaN)) if (z.isFinite()) { lo = min(lo, z); hi = max(hi, z) }
         if (lo > hi) return@Canvas
         if (hi - lo < 1) { val c = (hi + lo) / 2; lo = c - 0.5; hi = c + 0.5 }
         fun x(s: Double) = (padL + (s - from) / span * w).toFloat()
@@ -483,16 +523,17 @@ private fun ProfileView(a: LxAlignment, p: LandObjects.Profile, sta: Double, zoo
             s += step
         }
         clipRect(padL, 0f, padL + w, size.height) {
-            fun line(z: DoubleArray, c: Color, width: Float) {
+            fun line(z: DoubleArray, c: Color, width: Float, dash: PathEffect? = null) {
                 val path = Path(); var pen = false
                 for (i in p.sta.indices) {
                     if (!z[i].isFinite()) { pen = false; continue }
                     if (pen) path.lineTo(x(p.sta[i]), y(z[i])) else path.moveTo(x(p.sta[i]), y(z[i]))
                     pen = true
                 }
-                drawPath(path, c, style = Stroke(width))
+                drawPath(path, c, style = Stroke(width, pathEffect = dash))
             }
             line(p.ground, cs.tertiary, 2.dp.toPx())
+            was?.let { line(it, cs.outline, 2.dp.toPx(), PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))) }
             line(p.design, cs.primary, 2.5.dp.toPx())
             drawLine(cs.secondary, Offset(x(sta), padT), Offset(x(sta), padT + h), 2.dp.toPx())
         }
@@ -500,20 +541,24 @@ private fun ProfileView(a: LxAlignment, p: LandObjects.Profile, sta: Double, zoo
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         if (p.ground.any { it.isFinite() }) LegendKey(cs.tertiary, "Terreno")
         if (p.design.any { it.isFinite() }) LegendKey(cs.primary, "Rasante")
+        if (was != null) LegendKey(cs.outline, "La original")
     }
 }
 
 // ---------- volumen entre superficies ----------
 
-/** Una superficie para escoger: [label] como se ve en la lista; [own]: es del plano abierto. */
-private class Surf(val label: String, val s: LxSurface, val own: Boolean)
+/** Una superficie para escoger: [label] como se ve en la lista; [own]: es del plano abierto; [changed]: con cotas cambiadas en BuildLog. */
+private class Surf(val label: String, val s: LxSurface, val own: Boolean, val changed: Boolean, val still: Boolean)
+/** Con la rasante cambiada las superficies de ese plano no se mueven: hay que decirlo. */
+private fun gradeChanged(d: LandData) = d.original?.let { o -> d.alignments.any { a -> o.alignments.none { it === a } } } == true
+private fun changed(d: LandData, i: Int) = d.original?.surfaces?.none { it === d.surfaces[i] } == true
 private class Other(val title: String, val sketch: Sketch)
 private class Done(val r: LandVolume.Result, val map: Bitmap?, val same: String?)
 
 @Composable
 private fun VolumeScreen(ed: Ed, d: DxfDrawing, data: LandData, roles: Map<String, SurfRole>, area: List<P>?, onReport: (DesignReport, (String) -> Unit) -> Unit) {
     val ctx = LocalContext.current
-    val own = remember(data) { data.surfaces.indices.filter { data.surfaces[it].nTri > 0 }.map { Surf(LandLayers.surface(data, it), data.surfaces[it], true) } }
+    val own = remember(data) { data.surfaces.indices.filter { data.surfaces[it].nTri > 0 }.map { Surf(LandLayers.surface(data, it), data.surfaces[it], true, changed(data, it), gradeChanged(data)) } }
     var extra by remember { mutableStateOf<List<Surf>>(emptyList()) }
     val all = own + extra
     var ground by remember { mutableStateOf(LandQuery.groundSurface(data, null, roles)?.let { g -> own.firstOrNull { it.s === g } }) }
@@ -548,11 +593,11 @@ private fun VolumeScreen(ed: Ed, d: DxfDrawing, data: LandData, roles: Map<Strin
         extra = emptyList() // las del plano anterior que no se escogieron
         try {
             extra = withContext(Dispatchers.IO) {
-                val x = LandAxes.full(ctx, b!!.file, d) { !isActive }
+                val x = LandAxes.full(ctx, b!!.file, d, b.edits) { !isActive }
                 // Del archivo de allá al de aquí, pasando por el mapa. Si alguno no está ubicado, valen las coordenadas de los archivos.
                 val by = if (b0 != null && LandAxes.located(s0) && LandAxes.located(o.sketch) && !(b0.fit == b.fit && s0.crs == o.sketch.crs))
                     { p: P -> val w = b.fit.map(p); val q = if (s0.crs == o.sketch.crs) w else Proj.convert(o.sketch.crs, s0.crs, w.x, w.y).let { P(it[0], it[1]) }; b0.fit.inverse(q) } else null
-                x.surfaces.indices.filter { x.surfaces[it].nTri > 0 }.map { i -> Surf("${LandLayers.surface(x, i)} · ${o.title}", if (by == null) x.surfaces[i] else LandVolume.moved(x.surfaces[i], by), false) }
+                x.surfaces.indices.filter { x.surfaces[it].nTri > 0 }.map { i -> Surf("${LandLayers.surface(x, i)} · ${o.title}", if (by == null) x.surfaces[i] else LandVolume.moved(x.surfaces[i], by), false, changed(x, i), gradeChanged(x)) }
             }
             if (extra.isEmpty()) error = "El plano «${o.title}» no trae superficies."
         } catch (e: CancellationException) { throw e }
@@ -577,7 +622,7 @@ private fun VolumeScreen(ed: Ed, d: DxfDrawing, data: LandData, roles: Map<Strin
                 if (r.area < 1e-6) throw DxfError(if (shape != null) "Dentro del área no están las dos superficies." else "Las dos superficies no se montan una sobre otra: no hay volumen que calcular.")
                 val map = LandVolume.grid(g.s, s.s, shape) { !isActive }?.let { heatMap(it) }
                 val v = data.volumes.firstOrNull { it.base.equals(g.s.name, true) && it.compare.equals(s.s.name, true) || it.base.equals(s.s.name, true) && it.compare.equals(g.s.name, true) }
-                Done(r, map, if (v != null && shape == null && g.own && s.own) LandObjects.compare(v, r) else null)
+                Done(r, map, if (v != null && shape == null && g.own && s.own && data.original == null) LandObjects.compare(v, r) else null)
             } finally {
                 // El índice guarda los puntos: el de otro plano no se queda en la memoria después del cálculo.
                 if (!g.own) LandQuery.forget(g.s)
@@ -616,7 +661,8 @@ private fun VolumeScreen(ed: Ed, d: DxfDrawing, data: LandData, roles: Map<Strin
                         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { LegendKey(Color(CUT), "Corte"); LegendKey(Color(FILL), "Relleno") }
                         Small("Más fuerte el color, más altura. El norte del archivo va hacia arriba.")
                     }
-                    val how = listOf("Terreno «${g.label}» contra diseño «${s.label}».", "Volumen exacto entre los triángulos de las dos superficies. Volumen geométrico: sin expansión ni compactación.") + listOfNotNull(x.same)
+                    val how = listOf("Terreno «${g.label}» contra diseño «${s.label}».", "Volumen exacto entre los triángulos de las dos superficies. Volumen geométrico: sin expansión ni compactación.") + listOfNotNull(CHANGED.takeIf { g.changed || s.changed },
+                        STILL.takeIf { g.still || s.still }, x.same)
                     for (t in how) Small(t)
                     Button({
                         val title = "Volumen entre «${g.label}» y «${s.label}»"

@@ -525,7 +525,7 @@ class EjeLandXmlTest {
         assertTrue(ed.contains("mFrontOf = r to withContext(Dispatchers.Default)"))
         assertTrue(ed.contains("ProjectAxis.load(ctx, it, groups, skip = s0.base?.file, cancelled = { !isActive })"))
         assertTrue(ed.contains("DisposableEffect(Unit) { onDispose { co.buildlog.app.sketch.landxml.LandAxes.forget() } }"))
-        assertTrue(ed.contains("LandAxes.full(ctx, f, open) { !isActive }"))
+        assertTrue(ed.contains("LandAxes.full(ctx, f, open, edits) { !isActive }"))
         assertTrue(File("src/main/java/co/buildlog/app/sketch/AbscisaGps.kt").readText().contains("ProjectAxis.load(ctx, groupId, groups, cancelled = { !isActive })"))
     }
 }

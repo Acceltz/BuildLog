@@ -4,6 +4,8 @@ import co.buildlog.app.sketch.P
 import co.buildlog.app.sketch.dwgin.DwgReader
 import co.buildlog.app.sketch.dwgin.LongMap
 import co.buildlog.app.sketch.landxml.LandDrawing
+import co.buildlog.app.sketch.landxml.LandEdit
+import co.buildlog.app.sketch.landxml.LandEdits
 import co.buildlog.app.sketch.landxml.LandPart
 import co.buildlog.app.sketch.landxml.LandXmlReader
 import java.io.BufferedInputStream
@@ -106,9 +108,9 @@ object DxfReader {
     /**
      * Lee [input] (no lo cierra): un DXF de texto o, si empieza como un DWG, con [DwgReader]; un LandXML, un `.zip` o cualquier XML
      * (0.25.0), con [LandXmlReader] (el dibujo lo arma [LandDrawing] y los datos van en [DxfDrawing.land]). [progress]: bytes leídos
-     * (cada ~1 MB); [cancelled]: se consulta seguido y, si da verdadero, la lectura se corta con [CancellationException].
+     * (cada ~1 MB); [edits]: los cambios al diseño hechos en la app (0.29.0); [cancelled]: se consulta seguido y, si da verdadero, la lectura se corta con [CancellationException].
      */
-    fun read(input: InputStream, limits: DxfLimits = DxfLimits(), progress: ((Long) -> Unit)? = null, cancelled: () -> Boolean = { false }): DxfDrawing {
+    fun read(input: InputStream, limits: DxfLimits = DxfLimits(), progress: ((Long) -> Unit)? = null, edits: List<LandEdit> = emptyList(), cancelled: () -> Boolean = { false }): DxfDrawing {
         val inp = if (input.markSupported()) input else BufferedInputStream(input, 1 shl 16)
         inp.mark(LandXmlReader.HEAD + 16)
         val head = ByteArray(LandXmlReader.HEAD)
@@ -119,7 +121,7 @@ object DxfReader {
         if (LandXmlReader.isLandFile(head, n)) {
             // «Cancelar» también mientras se arma el dibujo (curvas de nivel y colores de una superficie grande: segundos en un
             // teléfono; revisión final de la 0.25.0), y una última vez al terminar.
-            val d = LandDrawing.build(LandXmlReader.read(inp, limits, LandPart.ALL, progress, cancelled), limits, cancelled)
+            val d = LandDrawing.build(LandEdits.apply(LandXmlReader.read(inp, limits, LandPart.ALL, progress, cancelled), edits), limits, cancelled)
             if (cancelled()) throw CancellationException("Lectura cancelada")
             return d
         }

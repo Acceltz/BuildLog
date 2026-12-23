@@ -69,7 +69,7 @@ object LandObjects {
         return out
     }
 
-    private fun count(n: Int) = String.format(java.util.Locale.US, "%,d", n).replace(',', '.')
+    internal fun count(n: Int) = String.format(java.util.Locale.US, "%,d", n).replace(',', '.')
     fun station(a: LxAlignment, internal: Double): String = Geom.abscisa(a.shown(internal).let { if (abs(it - it.roundToLong()) < 0.005) it.roundToLong().toDouble() else it })
 
     // ---------- perfil ----------

@@ -269,7 +269,7 @@ class MeasureUi(private val ed: Ed, private val ui: EdUi) {
  */
 @Composable
 fun MeasureCard(m: MeasureUi, name: String, onName: (String) -> Unit, where: String?, front: String?, busy: Boolean, header: String?,
-                onClose: () -> Unit, onCopy: () -> Unit, onReport: () -> Unit, modifier: Modifier = Modifier, onVolume: (() -> Unit)? = null) {
+                onClose: () -> Unit, onCopy: () -> Unit, onReport: () -> Unit, modifier: Modifier = Modifier, onVolume: (() -> Unit)? = null, onLevel: (() -> Unit)? = null) {
     Column(modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         m.snap?.takeIf { m.res != null || m.pts.isNotEmpty() }?.let { s ->
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
@@ -309,7 +309,10 @@ fun MeasureCard(m: MeasureUi, name: String, onName: (String) -> Unit, where: Str
                     if (front != null) Text(front, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextBox(name, onName, "Nombre para el informe", Limits.ITEM_TITLE, voice = true, placeholder = "Por ejemplo: zona de acopio de material")
-                if (onVolume != null && m.tool == MTool.AREA && r != null) OutlinedButton(onVolume, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Volumen") }
+                if (onVolume != null && m.tool == MTool.AREA && r != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onVolume, Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Volumen") }
+                    if (onLevel != null) OutlinedButton(onLevel, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Cambiar cotas", maxLines = 1) }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     // Menos relleno a los lados: a 360 dp «Al informe» se partía en dos renglones.
                     val pad = PaddingValues(horizontal = 12.dp)

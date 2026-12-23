@@ -75,7 +75,11 @@ object LandXmlReader {
      * archivo no se puede leer.
      */
     fun read(input: InputStream, limits: DxfLimits = DxfLimits(), parts: Set<LandPart> = LandPart.ALL,
-             progress: ((Long) -> Unit)? = null, cancelled: () -> Boolean = { false }): LandData {
+             progress: ((Long) -> Unit)? = null, cancelled: () -> Boolean = { false }): LandData =
+        open(input, limits, progress, cancelled) { x, g -> LandXmlParse(x, g, limits, parts, cancelled).run() }
+
+    /** Abre [input] como en [read] (mismos topes y mismos mensajes) y le pasa a [body] el lector de XML del LandXML. */
+    internal fun <T : Any> open(input: InputStream, limits: DxfLimits, progress: ((Long) -> Unit)?, cancelled: () -> Boolean, body: (XmlPullParser, LandXmlGuard) -> T): T {
         val raw = LandXmlCount(input, progress, cancelled)
         val buf = BufferedInputStream(raw, 1 shl 16)
         buf.mark(16)
@@ -87,10 +91,10 @@ object LandXmlReader {
             // Lo descomprimido tiene su propio tope (revisión final de la 0.25.0): el de tamaño del teléfono (8 GB, para copiar
             // archivos) dejaba inflar un .zip armado a propósito durante minutos. Va con lo comprimido leído (segunda revisión):
             // un .zip de verdad se lee hasta el mismo tope que el archivo sin comprimir.
-            return zip(buf, LandXmlBytes(limits.maxBytes, { raw.total }, zipBytes(limits)), limits, parts, cancelled)
+            return zip(buf, LandXmlBytes(limits.maxBytes, { raw.total }, zipBytes(limits)), cancelled, body)
         }
         val bytes = LandXmlBytes(limits.maxBytes)
-        return xml(LandXmlGuard(buf, bytes), limits, parts, cancelled, inZip = false)!!
+        return xml(LandXmlGuard(buf, bytes), inZip = false, body)!!
     }
 
     /** Lo descomprimido de un .zip que se deja siempre: [ZIP_MB_PER_MILLION] MB por cada millón de vértices del tope de dibujo, no menos de [ZIP_MIN_BYTES]. */
@@ -120,7 +124,7 @@ object LandXmlReader {
      * Un .zip: la primera parte «.xml» que sea un LandXML; las demás se saltan (contando lo descomprimido contra el tope de tamaño,
      * así un .zip armado para inflarse no llena nada ni se demora sin fin). A lo sumo [MAX_ENTRIES] partes.
      */
-    private fun zip(buf: InputStream, bytes: LandXmlBytes, limits: DxfLimits, parts: Set<LandPart>, cancelled: () -> Boolean): LandData {
+    private fun <T : Any> zip(buf: InputStream, bytes: LandXmlBytes, cancelled: () -> Boolean, body: (XmlPullParser, LandXmlGuard) -> T): T {
         val z = ZipInputStream(buf, Charsets.ISO_8859_1)
         val scratch = ByteArray(1 shl 16)
         var entries = 0
@@ -131,7 +135,7 @@ object LandXmlReader {
             if (++entries > MAX_ENTRIES) throw DxfError(ZIP_MANY)
             if (!e.isDirectory && e.name.lowercase().endsWith(".xml")) {
                 val g = LandXmlGuard(z, bytes)
-                xml(g, limits, parts, cancelled, inZip = true)?.let { return it }
+                xml(g, inZip = true, body)?.let { return it }
                 if (g.stop == LandXmlGuard.SIZE) throw DxfError(zipBig(bytes))
             }
             // Lo que queda de esta parte: se salta contando lo descomprimido.
@@ -150,7 +154,7 @@ object LandXmlReader {
     private fun zipBig(bytes: LandXmlBytes) = "Lo que trae el .zip pasa de ${mb(bytes.cap)} MB y no se encontró el plano LandXML."
 
     /** El XML que entrega [g]: se mira su comienzo y se lee. Nulo (solo dentro de un .zip) si no es un LandXML. */
-    private fun xml(g: LandXmlGuard, limits: DxfLimits, parts: Set<LandPart>, cancelled: () -> Boolean, inZip: Boolean): LandData? {
+    private fun <T : Any> xml(g: LandXmlGuard, inZip: Boolean, body: (XmlPullParser, LandXmlGuard) -> T): T? {
         val bin = BufferedInputStream(g, PEEK)
         bin.mark(PEEK)
         val head = ByteArray(PEEK)
@@ -169,7 +173,7 @@ object LandXmlReader {
         runCatching { x.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false) }
         // El lector mira aquí la codificación del archivo: una que no existe es un archivo dañado.
         try { x.setInput(bin, null) } catch (e: CancellationException) { throw e } catch (e: Exception) { throw DxfError(DAMAGED) }
-        return LandXmlParse(x, g, limits, parts, cancelled).run()
+        return body(x, g)
     }
 
     private fun readFull(inp: InputStream, b: ByteArray): Int {

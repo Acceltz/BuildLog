@@ -326,7 +326,7 @@ private fun Layers(scene: Scene3, on: MutableList<Boolean>, ramp: Boolean, onRam
             }
             items(used) { i -> Switched(scene.layers[i].name, null, on[i]) { on[i] = it } }
             if (scene.notes.isNotEmpty()) {
-                item { HorizontalDivider(Modifier.padding(vertical = 6.dp)); Text("Lo que falta en 3D", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
+                item { HorizontalDivider(Modifier.padding(vertical = 6.dp)); Text("Avisos", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
                 items(scene.notes) { Text("• $it", Modifier.padding(vertical = 3.dp), style = MaterialTheme.typography.bodyMedium) }
             }
         }

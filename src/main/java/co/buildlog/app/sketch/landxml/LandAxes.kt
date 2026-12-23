@@ -36,11 +36,11 @@ object LandAxes {
      * avisos de la lectura del archivo). Los sin largo se saltan.
      */
     fun of(data: List<LxAlignment>, planId: String, plan: String, rev: Int, file: String, fit: Fit, crs: Crs,
-           warnings: List<String> = emptyList(), roles: Map<String, SurfRole> = emptyMap()): List<ProjectAxis.Axis> =
+           warnings: List<String> = emptyList(), roles: Map<String, SurfRole> = emptyMap(), edits: List<LandEdit> = emptyList()): List<ProjectAxis.Axis> =
         data.mapNotNull { a ->
             if (a.pts.size < 2 || !a.staStart.isFinite() || !(a.length > 1e-6) || a.pts.any { !it.x.isFinite() || !it.y.isFinite() }) null
             else ProjectAxis.Axis(planId, plan, rev, a.name.ifBlank { "Eje" }, a.staStart, a.pts.map { fit.map(it) }, crs, a.eqs, a, file, fit,
-                warnings, roles)
+                warnings, roles, edits)
         }
 
     /**
@@ -67,7 +67,7 @@ object LandAxes {
      */
     fun own(s: Sketch, data: List<LxAlignment>, warnings: List<String> = emptyList()): List<ProjectAxis.Axis> {
         val b = s.base ?: return emptyList()
-        return of(data, s.id, s.title, s.issued?.rev ?: 0, b.file, b.fit, s.crs, warnings, b.roles)
+        return of(data, s.id, s.title, s.issued?.rev ?: 0, b.file, b.fit, s.crs, warnings, b.roles, b.edits)
     }
 
     /**
@@ -77,12 +77,12 @@ object LandAxes {
      */
     fun collect(sketches: List<Sketch>, belongs: (Sketch) -> Boolean, warn: (PlanBase) -> List<String> = { emptyList() },
                 read: (PlanBase) -> List<LxAlignment>?): List<ProjectAxis.Axis> {
-        val seen = HashSet<Pair<String, Fit>>()
+        val seen = HashSet<Triple<String, Fit, List<LandEdit>>>()
         val out = ArrayList<ProjectAxis.Axis>()
         for (s in sketches) {
             val b = s.base ?: continue
             if (s.deletedAt != 0L || !located(s) || !belongs(s)) continue
-            if (!seen.add(b.file to b.fit)) continue
+            if (!seen.add(Triple(b.file, b.fit, b.edits))) continue
             val axes = runCatching { read(b) }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: continue
             out += of(s, axes, runCatching { warn(b) }.getOrNull().orEmpty())
         }
@@ -95,8 +95,10 @@ object LandAxes {
      */
     fun load(c: Context, sketches: List<Sketch>, belongs: (Sketch) -> Boolean, cancelled: () -> Boolean = { false }): List<ProjectAxis.Axis> {
         val dir = PlanStore.dir(c)
-        val out = collect(sketches, belongs, { b -> PlanStore.file(dir, b.file)?.let { warnings(it) }.orEmpty() }) { b ->
-            PlanStore.file(dir, b.file)?.let { alignments(it, cancelled = cancelled) }
+        val out = collect(sketches, belongs, { b -> PlanStore.file(dir, b.file)?.let { warnings(it) }.orEmpty() + if (b.edits.isEmpty()) emptyList() else listOf(LandEdits.NOTE) }) { b ->
+            // Los cambios van después de la caché: es del archivo, que no cambia.
+            PlanStore.file(dir, b.file)?.let { alignments(it, cancelled = cancelled) }?.let { l ->
+                LandEdits.apply(LandData(null, null, "", l, emptyList(), emptyList(), emptyList(), emptyList(), emptyList()), b.edits).alignments }
         }
         if (cancelled()) throw CancellationException("Lectura cancelada")
         return out
@@ -184,12 +186,13 @@ object LandAxes {
 
     /**
      * Lo que ya está en memoria del plano [file], sin leer nada: si es el plano abierto, sus datos ([PlanCache]; entonces la copia
-     * leída con [full], si había, se suelta); si no, lo leído con [full]. Nulo si no está.
+     * leída con [full], si había, se suelta); si no, lo leído con [full]. Nulo si no está. [edits]: los cambios de ese plano (0.29.0).
      */
-    fun fullCached(file: String): LandData? {
-        val open = runCatching { PlanCache.get(file)?.land }.getOrNull()
-        if (open != null) { forget(file); return open }
-        return synchronized(this) { last?.takeIf { it.first == file }?.second }
+    fun fullCached(file: String, edits: List<LandEdit> = emptyList()): LandData? {
+        val key = LandEdits.key(file, edits)
+        val open = runCatching { PlanCache.get(key)?.land }.getOrNull()
+        if (open != null) { forget(key); return open }
+        return synchronized(this) { last?.takeIf { it.first == key }?.second }
     }
 
     /** Suelta los datos de otro plano leídos con [full]: los del archivo [file] o, sin él, los que haya. */
@@ -217,18 +220,18 @@ object LandAxes {
      * que queda de los topes del teléfono después del plano abierto [open]; se guarda a lo sumo uno (el anterior se suelta antes de
      * leer). Hacerlo fuera del hilo de la pantalla. Lanza [DxfError] con el mensaje para el usuario si no se puede leer o no cabe.
      */
-    fun full(c: Context, file: String, open: DxfDrawing?, cancelled: () -> Boolean = { false }): LandData =
-        full(file, PlanStore.file(PlanStore.dir(c), file), open, DxfLimits.forDevice(null), cancelled)
+    fun full(c: Context, file: String, open: DxfDrawing?, edits: List<LandEdit> = emptyList(), cancelled: () -> Boolean = { false }): LandData =
+        full(file, PlanStore.file(PlanStore.dir(c), file), open, DxfLimits.forDevice(null), edits, cancelled)
 
-    internal fun full(file: String, f: File?, open: DxfDrawing?, lim: DxfLimits, cancelled: () -> Boolean = { false }): LandData {
-        fullCached(file)?.let { return it }
+    internal fun full(file: String, f: File?, open: DxfDrawing?, lim: DxfLimits, edits: List<LandEdit> = emptyList(), cancelled: () -> Boolean = { false }): LandData {
+        fullCached(file, edits)?.let { return it }
         forget()
         val room = room(lim, open) ?: throw DxfError(NO_ROOM)
         val src = f?.takeIf { it.isFile } ?: throw DxfError("El archivo de ese plano no está en este teléfono.")
-        val data = src.inputStream().buffered(1 shl 16).use {
+        val data = LandEdits.apply(src.inputStream().buffered(1 shl 16).use {
             LandXmlReader.read(it, room, setOf(LandPart.ALIGNMENTS, LandPart.SURFACES), cancelled = cancelled)
-        }
-        synchronized(this) { last = file to data }
+        }, edits)
+        synchronized(this) { last = LandEdits.key(file, edits) to data }
         return data
     }
 }

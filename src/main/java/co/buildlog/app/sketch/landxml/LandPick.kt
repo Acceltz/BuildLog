@@ -7,14 +7,22 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToLong
 
+/** Algo del diseño que se puede cambiar (0.29.0): por su nombre y, en una superficie, el punto [Surf.at], el área [Surf.shape] o toda. */
+sealed class LandTarget {
+    class Struct(val net: String, val name: String) : LandTarget()
+    class Pipe(val net: String, val name: String) : LandTarget()
+    class Point(val name: String, val at: P) : LandTarget()
+    class Surf(val surface: Int?, val at: P? = null, val shape: List<P>? = null) : LandTarget()
+}
+
 /**
  * Lo que se toca en un plano de LandXML (0.25.0): un pozo, un tubo o un punto, con sus datos. Primero los pozos (dentro de su
  * círculo o cerca); si no, el tubo o el punto más cercano. Lo que el archivo no trae no sale.
  */
 object LandPick {
     /** Lo tocado: [title] («Pozo PZ-3»), [rows] pares (dato, valor ya con sus unidades) y [at] dónde está (coordenadas del archivo). */
-    /** [axis]: si es un eje, cuál de [LandData.alignments] (para abrir su perfil y sus secciones). */
-    class Hit(val title: String, val rows: List<Pair<String, String>>, val at: P, val axis: Int? = null)
+    /** [axis]: si es un eje, cuál de [LandData.alignments] (para abrir su perfil y sus secciones). [edit]: lo que se puede cambiar. */
+    class Hit(val title: String, val rows: List<Pair<String, String>>, val at: P, val axis: Int? = null, val edit: LandTarget? = null)
 
     /**
      * Lo de [data] a menos de [tol] (m, en coordenadas del archivo) de [p], solo en las capas que se ven ([visible], por el nombre
@@ -69,7 +77,7 @@ object LandPick {
         }
         rows.row("Tamaño", s.size?.takeIf { it.isFinite() && it > 0 }?.let { m(it) })
         rows.row("Red", s.network.trim())
-        return Hit(title("Pozo", s.name), rows, s.at)
+        return Hit(title("Pozo", s.name), rows, s.at, edit = LandTarget.Struct(s.network, s.name).takeIf { s.name.isNotBlank() && (s.rim != null || s.sump != null || s.inverts.isNotEmpty()) && data.structs.count { it.network == s.network && it.name == s.name } == 1 })
     }
 
     private fun pipe(data: LandData, p: P, tol: Double): Hit? {
@@ -96,7 +104,7 @@ object LandPick {
         rows.row("Pendiente", slope?.let { Geom.num(it * 100) + " %" })
         rows.row("Largo", m(len))
         rows.row("Red", q.network.trim())
-        return Hit(title("Tubo", q.name), rows, bestAt)
+        return Hit(title("Tubo", q.name), rows, bestAt, edit = LandTarget.Pipe(q.network, q.name).takeIf { q.name.isNotBlank() && (q.dia != null || q.invA != null || q.invB != null) && data.pipes.count { it.network == q.network && it.name == q.name } == 1 })
     }
 
     private fun point(data: LandData, p: P, tol: Double): Hit? {
@@ -113,7 +121,7 @@ object LandPick {
         rows.row("Cota", elev(q.z))
         rows.row("Este", Coords.meters(q.at.x))
         rows.row("Norte", Coords.meters(q.at.y))
-        return Hit(title("Punto", q.name), rows, q.at)
+        return Hit(title("Punto", q.name), rows, q.at, edit = LandTarget.Point(q.name, q.at))
     }
 
     /** Un eje a menos de [tol] m de [p]: la abscisa del punto tocado, con su rasante y su terreno (0.28.0). */

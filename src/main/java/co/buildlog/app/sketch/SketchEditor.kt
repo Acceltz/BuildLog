@@ -262,6 +262,7 @@ fun SketchEditor(vm: MainVm, id: String) {
     val doubleTap = remember(id) { PlanMode.DoubleTap() }
     // 0.25.0: en un plano LandXML, un toque (fuera de «Pantalla completa») dice qué se tocó: pozo, tubo, punto o la cota del terreno.
     var tapHit by remember { mutableStateOf<co.buildlog.app.sketch.landxml.LandPick.Hit?>(null) }
+    var landEdit by remember { mutableStateOf<co.buildlog.app.sketch.landxml.LandTarget?>(null) }
     fun tapInfo(w: P) {
         val d = plan.drawing ?: return
         val land = d.land ?: return
@@ -348,8 +349,8 @@ fun SketchEditor(vm: MainVm, id: String) {
                     when {
                         a.file == null -> null
                         own != null && a.file == file -> own
-                        other?.first == a.file -> other.second
-                        else -> co.buildlog.app.sketch.landxml.LandAxes.fullCached(a.file)
+                        other?.first == co.buildlog.app.sketch.landxml.LandEdits.key(a.file, a.edits) -> other.second
+                        else -> co.buildlog.app.sketch.landxml.LandAxes.fullCached(a.file, a.edits)
                     }
                 }
             }.getOrNull()
@@ -359,17 +360,18 @@ fun SketchEditor(vm: MainVm, id: String) {
     var whereBusy by remember { mutableStateOf(false) }
     var whereError by remember { mutableStateOf<String?>(null) }
     val whereFile = meAt?.on?.file?.takeIf { meAt?.partial == true }
-    LaunchedEffect(whereOpen, whereFile) {
+    val whereKey = whereFile?.let { co.buildlog.app.sketch.landxml.LandEdits.key(it, meAt?.on?.edits.orEmpty()) }
+    LaunchedEffect(whereOpen, whereKey) {
         whereError = null
         val f = whereFile
-        if (!whereOpen || f == null || otherLand?.first == f) return@LaunchedEffect
+        if (!whereOpen || f == null || whereKey == null || otherLand?.first == whereKey) return@LaunchedEffect
         whereBusy = true
         // A lo sumo los de un plano: los del anterior se sueltan antes de leer el nuevo.
         otherLand = null
-        val open = plan.drawing
+        val open = plan.drawing; val edits = meAt?.on?.edits.orEmpty()
         try {
-            val r = withContext(Dispatchers.IO) { runCatching { co.buildlog.app.sketch.landxml.LandAxes.full(ctx, f, open) { !isActive } } }
-            r.onSuccess { otherLand = f to it }.onFailure { e ->
+            val r = withContext(Dispatchers.IO) { runCatching { co.buildlog.app.sketch.landxml.LandAxes.full(ctx, f, open, edits) { !isActive } } }
+            r.onSuccess { otherLand = whereKey to it }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 whereError = if (e is co.buildlog.app.sketch.dxfin.DxfError) e.message else "No se pudieron leer las cotas de ese plano."
             }
@@ -565,13 +567,27 @@ fun SketchEditor(vm: MainVm, id: String) {
     val card: @Composable (String?, Modifier) -> Unit = { header, modifier ->
         MeasureCard(measure, mName, { mName = it }, mWhere, mFront, measureBusy, header,
             onClose = { closeMeasure() }, onCopy = { copyMeasure() }, onReport = { sendMeasure() }, modifier = modifier,
-            onVolume = if (planLand?.surfaces?.any { it.nTri > 0 } == true) ({ design = DesignStart(area = Geom.clean(measure.pts)) }) else null)
+            onVolume = if (planLand?.surfaces?.any { it.nTri > 0 } == true) ({ design = DesignStart(area = Geom.clean(measure.pts)) }) else null,
+            onLevel = ed.sk.base?.fit?.let { f -> { landEdit = co.buildlog.app.sketch.landxml.LandTarget.Surf(null, shape = Geom.clean(measure.pts).map { f.inverse(it) }) } })
     }
 
+    // 0.29.0: cambiar lo tocado o el área medida del diseño.
+    landEdit?.takeIf { plan.fresh(ed.sk.base) }?.let { t -> planLand?.let { d ->
+        LandEditDialog(d, t, onSave = { l ->
+            landEdit = null
+            val now = ed.sk.base?.edits.orEmpty(); val next = l.fold(now) { a, e -> co.buildlog.app.sketch.landxml.LandEdits.add(a, e) }
+            if (next.size > co.buildlog.app.sketch.landxml.LandEdits.MAX) vm.message = "Ya hay ${now.size} cambios en este plano: no caben más"
+            else {
+                val rev = ed.sk.issued?.takeIf { !PlanIssue.isDraft(ed.sk) }?.rev
+                ed.planEdits(next)
+                vm.message = if (rev != null) "Cambio guardado. El plano queda en borrador de la Rev ${rev + 1} hasta que lo emitas" else "Cambio guardado. Para enviarlo a Civil 3D: ⋮ › «Objetos del diseño» › «Cambios»"
+            }
+        }) { landEdit = null }
+    } }
     if (plan.hoja != null) plan.drawing?.let { d -> HojasDialog(ed, plan, d) }
     design?.let { st ->
         plan.drawing?.takeIf { it.land != null }?.let { d ->
-            DesignDialog(ed, d, st, onSee = { b ->
+            DesignDialog(ed, d, st, fresh = { plan.fresh(ed.sk.base) }, onSee = { b ->
                 design = null
                 val f = ed.sk.base?.fit
                 if (f != null) LandObjects.box(listOf(P(b.x0, b.y0), P(b.x1, b.y0), P(b.x1, b.y1), P(b.x0, b.y1)).map { f.map(it) })?.let { ed.port.fit(it.grow(maxOf(5.0, it.w * 0.1, it.h * 0.1))) }
@@ -896,7 +912,7 @@ fun SketchEditor(vm: MainVm, id: String) {
     // 0.25.0: «Dónde estás» y lo tocado en un plano LandXML.
     if (whereOpen && view) WhereSheet(meAt, whereBusy, meAt?.plan ?: "", whereError) { whereOpen = false }
     LaunchedEffect(view) { if (!view) { tapHit = null; whereOpen = false } }
-    tapHit?.takeIf { view }?.let { h -> TapSheet(h, onAxis = { i -> tapHit = null; design = DesignStart(axis = i) }) { tapHit = null } }
+    tapHit?.takeIf { view }?.let { h -> TapSheet(h, planLand?.let { co.buildlog.app.sketch.landxml.LandEdits.touches(it, h, ed.sk.base?.edits.orEmpty()) } == true, onAxis = { i -> tapHit = null; design = DesignStart(axis = i) }, onEdit = { tapHit = null; landEdit = it }) { tapHit = null } }
 }
 
 /** Botón chico de la barra de arriba (dibujo de 22 dp). */

@@ -28,6 +28,7 @@ import co.buildlog.app.Geo
 import co.buildlog.app.Limits
 import co.buildlog.app.sketch.dxfin.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -77,6 +78,12 @@ class PlanState {
     var progress by mutableFloatStateOf(-1f)
     /** El usuario tocó «Cancelar» mientras se leía. */
     @Volatile var cancel = false
+    /** ¿Lo que se ve ya tiene los cambios guardados en [b]? Mientras no, no se abre otro cambio: saldría de datos viejos (0.29.0). */
+    fun fresh(b: PlanBase?) = b != null && drawingId == planKey(b)
+    /** Se está aplicando un cambio al diseño (0.29.0): es corto y no se cancela. */
+    var applying by mutableStateOf(false)
+    /** La última lectura que empezó: una cancelada no apaga el aviso de la que sigue. */
+    var turn: Any? = null
     var missing by mutableStateOf(false)
     /** Las líneas de lo que se muestra, con sus versiones para ver de lejos (0.18.1: ya no van al mapa como GeoJSON). */
     var lines by mutableStateOf<PlanLines?>(null)
@@ -124,7 +131,7 @@ fun rememberPlan(ed: Ed): PlanState {
     val base = ed.sk.base
     val file = base?.file
     // Con los planos pegados a mano a sus referencias externas (0.24.0): cambiar uno vuelve a armar el dibujo.
-    val key = base?.let { planKey(it) }
+    val key = remember(base?.file, base?.xrefs, base?.edits) { base?.let { planKey(it) } }
     LaunchedEffect(key) {
         st.missing = false
         if (file == null || key == null) { st.drawing = null; st.drawingId = null; st.lines = null; st.texts = null; st.shown = null; st.pasted = emptyList(); return@LaunchedEffect }
@@ -139,20 +146,28 @@ fun rememberPlan(ed: Ed): PlanState {
         }
         // Otro archivo: el de antes no se queda en pantalla con la ubicación de este (0.27.1).
         if (st.drawingId?.substringBefore('#') != file) { st.drawing = null; st.drawingId = null; st.pasted = emptyList() }
-        st.busy = "Leyendo el plano…"; st.cancel = false
+        // Solo cambió el diseño del LandXML (0.29.0): sale de lo que ya se leyó.
+        val src = st.drawing?.takeIf { base.xrefs.isEmpty() && st.drawingId?.substringBefore('#') == file }?.land?.let { it.original ?: it }
+        val me = Any(); st.turn = me
+        st.cancel = false; st.applying = src != null
+        // En un plano normal se aplica en un parpadeo: el aviso solo si se demora.
+        val wait = if (src == null) { st.busy = "Leyendo el plano…"; null } else launch { delay(400); st.busy = "Aplicando el cambio…" }
         val len = f.length().coerceAtLeast(1L)
         val r = try {
             withContext(Dispatchers.IO) {
                 runCatching {
                     val lim = DxfLimits.forDevice(java.io.File(ctx.cacheDir, "planos-tmp"))
-                    val d0 = f.inputStream().use { DxfReader.read(it, lim, progress = { b -> st.progress = b.toFloat() / len }, cancelled = { st.cancel }) }
+                    if (src != null) return@runCatching co.buildlog.app.sketch.landxml.LandDrawing.build(co.buildlog.app.sketch.landxml.LandEdits.apply(src, base.edits), lim) { !isActive } to emptyList<Pasted>()
+                    val d0 = f.inputStream().use { DxfReader.read(it, lim, progress = { b -> st.progress = b.toFloat() / len }, edits = base.edits, cancelled = { st.cancel }) }
                     withXrefs(ctx, d0, file, ed.sk.project, base.xrefs, lim) { st.cancel }.let { (dd, p) -> dd.orSheet() to p }
                 }
             }
-        } finally { st.busy = null; st.progress = -1f }
+        } finally { wait?.cancel(); if (st.turn === me) { st.busy = null; st.progress = -1f; st.applying = false } }
         r.onSuccess { (dd, p) -> PlanCache.put(key, dd, p); st.drawing = dd; st.pasted = p; st.drawingId = key }
             .onFailure { e ->
                 if (e is CancellationException && !st.cancel) throw e
+                // El dibujo de antes no dice lo que ya quedó cambiado: no se deja en pantalla.
+                if (src != null) { st.drawing = null; st.drawingId = null; st.error = "No alcanzó la memoria del teléfono para aplicar el cambio. Deshazlo o vuelve a abrir el plano."; return@onFailure }
                 if (!st.cancel) st.error = e.message ?: "No se pudo leer el plano"
             }
     }
@@ -180,7 +195,7 @@ fun rememberPlan(ed: Ed): PlanState {
 }
 
 /** Con qué se guarda en [PlanCache] el dibujo del plano de [b]: su archivo y los planos pegados a sus referencias externas. */
-fun planKey(b: PlanBase): String = if (b.xrefs.isEmpty()) b.file else b.file + "#" + b.xrefs.entries.sortedBy { it.key }.joinToString(",") { it.key + "=" + it.value }
+fun planKey(b: PlanBase): String = if (b.xrefs.isEmpty()) co.buildlog.app.sketch.landxml.LandEdits.key(b.file, b.edits) else b.file + "#" + b.xrefs.entries.sortedBy { it.key }.joinToString(",") { it.key + "=" + it.value }
 
 /** Un plano pegado a una referencia externa (0.24.0): su nombre corto, su archivo y el título del esquema del que se tomó por llamarse
  * igual (nulo: lo buscó el usuario). */
@@ -231,7 +246,7 @@ fun withXrefs(c: Context, d: DxfDrawing, self: String, project: String, xrefs: M
         val f = PlanStore.file(dir, id)?.takeIf { id != self && it.exists() } ?: continue
         // Uno que no se puede leer (dañado, o sin memoria) sigue en «Lo que el plano no muestra».
         val x = try {
-            f.inputStream().use { DxfReader.read(it, lim.copy(maxVertices = room.toInt(), maxEntities = roomEnt.toInt()), cancelled = cancelled) }
+            f.inputStream().use { DxfReader.read(it, lim.copy(maxVertices = room.toInt(), maxEntities = roomEnt.toInt()), edits = s?.base?.edits.orEmpty(), cancelled = cancelled) }
         } catch (e: Exception) { null } catch (e: OutOfMemoryError) { null }
         if (x == null || x.info.limit != null || x.info.truncated) continue
         found[k] = x; from += Pasted(k, id, s?.title)
@@ -447,6 +462,9 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
         st.busy = null; st.progress = -1f
     }
     val id0 = id!!
+    // El archivo faltaba (una copia de seguridad restaurada) y se vuelve a abrir: los cambios al diseño siguen (0.29.0).
+    val keep = if (st.missing && d.land != null) ed.sk.base?.edits.orEmpty() else emptyList()
+    val gone = if (keep.isEmpty()) ed.sk.base?.edits?.size ?: 0 else 0
     st.busy = "Ubicando el plano…"
     val geo = d.geo?.let { PlanPlace.fromGeo(it) }
     val gps: Location?
@@ -461,10 +479,12 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
     val lines = ArrayList<String>()
     lines += "«$name»: ${fmtInt(d.lines.count)} líneas, ${fmtInt(d.points.count)} puntos, ${fmtInt(d.texts.size)} textos y " +
         "${fmtInt(d.layers.count { it.count > 0 })} capas."
+    if (keep.isNotEmpty()) lines += "Se conservaron los cambios al diseño que tenía este esquema (${keep.size}): revísalos en «Objetos del diseño» › «Cambios»."
+    if (gone > 0) lines += "Los cambios al diseño que tenía el plano anterior ($gone) no pasan a este. Si los necesitas, toca «Deshacer» antes de salir."
     val placed = geo?.placement ?: guess.firstOrNull()?.placement()
     if (placed != null) {
         val how = if (geo?.placement != null) How.GEODATA else How.GUESS
-        val b = PlanBase(id0, name, how, placed.epsg, placed.fit, box)
+        val b = PlanBase(id0, name, how, placed.epsg, placed.fit, box, edits = keep)
         ed.attachPlan(b, placed.epsg)
         lines += placeText(b, placed.epsg) + "."
         val g = guess.firstOrNull()
@@ -487,7 +507,7 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
             val ll = gps?.let { it.latitude to it.longitude } ?: SketchCamera.load(c)?.let { it.first to it.second } ?: (4.6 to -74.1)
             Proj.forward(ed.sk.crs, ll.first, ll.second).let { P(it[0], it[1]) }
         }
-        ed.attachPlan(PlanBase(id0, name, How.MANUAL, 0, Fit(c0, here, u, 0.0), box), ed.sk.epsg)
+        ed.attachPlan(PlanBase(id0, name, How.MANUAL, 0, Fit(c0, here, u, 0.0), box, edits = keep), ed.sk.epsg)
     }
     if (d.sheets.isNotEmpty()) lines += (if (d.sheets.size == 1) "Trae una hoja de presentación (como sale impreso): ábrela en las pestañas de abajo."
         else "Trae ${d.sheets.size} hojas de presentación (como sale impreso): ábrelas en las pestañas de abajo.")
@@ -568,7 +588,7 @@ fun PlanDialogs(ed: Ed, st: PlanState, onPoints: () -> Unit = {}) {
         AlertDialog(onDismissRequest = {}, title = { Text(msg) }, text = {
             if (st.progress in 0f..1f) LinearProgressIndicator(progress = { st.progress }, Modifier.fillMaxWidth())
             else LinearProgressIndicator(Modifier.fillMaxWidth())
-        }, confirmButton = { TextButton(onClick = { st.cancel = true }, enabled = !st.cancel) { Text("Cancelar") } })
+        }, confirmButton = { if (!st.applying) TextButton(onClick = { st.cancel = true }, enabled = !st.cancel) { Text("Cancelar") } })
     }
     st.error?.let { msg ->
         AlertDialog(onDismissRequest = { st.error = null }, title = { Text("No se pudo abrir el plano") }, text = { Text(msg) },
