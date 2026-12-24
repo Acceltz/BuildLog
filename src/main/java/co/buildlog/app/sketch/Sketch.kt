@@ -196,7 +196,8 @@ object SketchJson {
      * tiene algo, así un esquema que no lo usa queda igual que antes; la 0.16 lee los de la v2 y se salta lo que no conoce. */
     const val VERSION = 2
 
-    private fun f(v: Double) = if (v.isFinite()) v else 0.0
+    /** Sin «menos cero»: Android lo escribe «-0» y lo lee «0», y la huella de un plano emitido dejaba de coincidir (0.33.1). */
+    internal fun f(v: Double) = if (v.isFinite()) v + 0.0 else 0.0
 
     /** Un elemento en JSON (también las piezas de un bloque, 0.19.0). */
     fun elJson(e: El): JSONObject {

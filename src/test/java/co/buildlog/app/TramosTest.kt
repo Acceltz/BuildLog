@@ -89,4 +89,11 @@ class TramosTest {
         assertEquals(ProjectStats.Cover.None, ProjectStats.pickCover(ProjectInfo(autoCover = false), null, null, shot(1, 5), item(2, 1)))
         assertEquals(ProjectStats.Cover.None, ProjectStats.pickCover(ProjectInfo(), null, null, null, null))
     }
+
+    /** 0.33.1: lo que escribe «Usar K…» («K12+338 costado izquierdo») no contaba. */
+    @Test fun abscisaConElCostado_cuentaYSeEncuentra() {
+        assertEquals(listOf(12338.0, 120.5, 45.0), ProjectStats.meters(listOf("K12+338 costado izquierdo", "k0 + 120,5, eje", "45", "Piso 3, eje B", "K0+1200 raro")))
+        assertEquals(4.9 to -74.9, ProjectStats.near(listOf(ProjectStats.StationRow(1, "K0+900 costado derecho", 4.9, -74.9)), 700.0))
+        assertNull("los campos de solo número siguen estrictos", co.buildlog.app.sketch.Geom.parseAbscisa("K12+338 costado izquierdo"))
+    }
 }

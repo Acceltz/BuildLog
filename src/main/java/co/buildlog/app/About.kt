@@ -46,11 +46,14 @@ val privacy = listOf(
         "ubicación GPS (con la cámara de BuildLog, también la altitud, la dirección y hacia dónde apuntaba la cámara); los " +
         "datos de empresa y el logo que escribas en Configuración. Las fotos de la cámara de BuildLog quedan además en la carpeta " +
         "DCIM/BuildLog del teléfono (ver «Cámara»).",
-    "Dónde quedan" to "Todo se guarda solo en este teléfono: dentro de la app y, las fotos de la cámara de BuildLog, en DCIM/BuildLog. " +
+    "Dónde quedan" to "Todo se guarda en este teléfono: dentro de la app y, las fotos de la cámara de BuildLog, en DCIM/BuildLog. " +
         "El PDF de los informes y el PDF, el DXF y el LandXML de los planos que exportas quedan además en Documents/BuildLog (Android 10 o más). " +
         "El resumen de los contratos de «Gerencial», si te conectas, también (ver «Gerencial»). BuildLog no tiene servidores propios, no usa publicidad " +
-        "ni analítica y no envía tus datos a su desarrollador.",
-    "Cuándo salen del teléfono" to "Solo cuando tú lo decides: al compartir o exportar un PDF, una foto o un esquema, al crear una copia de seguridad, " +
+        "ni analítica y no envía tus datos a su desarrollador. " +
+        "Si en el teléfono está activada la copia de seguridad de Google, Android puede guardar ahí también los informes, los " +
+        "textos, las fotos (con su ubicación), los esquemas (con sus coordenadas) y la firma, hasta 25 MB; si pasan de eso, no guarda nada. Se apaga en los " +
+        "ajustes de Android, y no reemplaza la copia de seguridad de BuildLog.",
+    "Cuándo salen del teléfono" to "Aparte de la copia de Google (ver «Dónde quedan»), solo cuando tú lo decides: al compartir o exportar un PDF, una foto o un esquema, al crear una copia de seguridad, " +
         "si te conectas a «Gerencial» (ver esa parte) o si te unes a un equipo de Dropbox. En ese último caso los informes en PDF (con sus fotos, fechas y ubicación, si está activa), " +
         "los planos emitidos (PDF, DXF y LandXML, con sus coordenadas) y los videos de la cámara se suben a la carpeta de su " +
         "proyecto en el Dropbox del administrador, con el nombre que escribiste. Al abrir el modo Mapa, o un esquema " +
@@ -65,7 +68,7 @@ val privacy = listOf(
         "leer dónde se tomaron, para el mapa; BuildLog no lee otras carpetas. Notificaciones (opcional): para los recordatorios de hacer " +
         "el informe. Internet: solo para el equipo de Dropbox, para «Gerencial» si te conectas, para el fondo del mapa (modo Mapa, esquemas y el minimapa de la marca), " +
         "para descargar los mapas sin internet que elijas y para buscar actualizaciones en GitHub: al " +
-        "abrir la app (como máximo una vez al día) consulta si hay una versión estable nueva para avisarte, y también cuando lo pides en " +
+        "abrir la app y unas cuatro veces al día, aunque esté cerrada, consulta si hay una versión nueva (estable o de prueba) para avisarte, y también cuando lo pides en " +
         "Configuración › Actualizaciones; GitHub ve la dirección IP de la consulta, pero no recibe tus datos. Instalar apps: para " +
         "instalar esas actualizaciones. Huella o PIN (opcional): para bloquear la app; la huella la verifica Android y BuildLog nunca " +
         "la recibe. Dictado por voz (opcional): al tocar el micrófono de un campo, la voz la pasa a texto el reconocedor de voz del " +
@@ -99,7 +102,8 @@ val privacy = listOf(
         "Dentro de una zona descargada el fondo sale del teléfono, aunque haya internet; fuera de ella, de OpenFreeMap. Sin " +
         "internet y sin zona descargada se ven los puntos sin el fondo. La imagen del mapa que " +
         "agregas a un informe queda en él como una foto más. Los esquemas sobre el mapa usan el mismo fondo; el dibujo se " +
-        "guarda solo en el teléfono y sale únicamente si exportas o compartes el DXF, el LandXML o la imagen.",
+        "guarda en el teléfono y, aparte de la copia de Google (ver «Dónde quedan») y de los planos que emitas con un equipo de Dropbox, " +
+        "sale únicamente si exportas o compartes el DXF, el LandXML o la imagen.",
     "Equipo de Dropbox" to "El código del equipo se guarda cifrado en el teléfono. Con él la app solo sube archivos (informes en PDF, " +
         "planos emitidos y videos) y lee los nombres de las carpetas de proyecto: la app no cambia ni borra nada en Dropbox. El código " +
         "no deja abrir ni descargar archivos, pero quien lo tenga podría, por fuera de la app, borrar o reemplazar archivos de la " +

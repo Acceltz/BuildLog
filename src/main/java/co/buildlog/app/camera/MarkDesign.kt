@@ -64,7 +64,6 @@ data class MarkDesign(
         val DEFAULT = MarkDesign()
         val TEMPLATES = listOf("CLASSIC", "MINIMAL", "BAR", "CARD", "REPORT", "BIG", "TAG", "RETRO") + MarkPlates.KEYS
         val FONTS = listOf("SANS", "SERIF", "MONO", "CONDENSED", "LIGHT", "BLACK")
-        val POSITIONS = listOf("TL", "TC", "TR", "ML", "MC", "MR", "BL", "BC", "BR")
         val CLOCKS = listOf("", "24", "12")
 
         @Volatile private var last: Pair<String, MarkDesign> = "" to DEFAULT
@@ -147,12 +146,4 @@ object MarkLook {
     /** Posición «BR» → (columna 0 izquierda / 1 centro / 2 derecha, fila 0 arriba / 1 en medio / 2 abajo). */
     fun hv(pos: String): Pair<Int, Int> =
         when (pos.getOrElse(1) { 'R' }) { 'L' -> 0; 'C' -> 1; else -> 2 } to when (pos.getOrElse(0) { 'B' }) { 'T' -> 0; 'M' -> 1; else -> 2 }
-
-    /** Nombres para las opciones. */
-    val TEMPLATE_NAMES = mapOf("CLASSIC" to "BuildLog (recuadro)", "MINIMAL" to "Mínima", "BAR" to "Barra", "CARD" to "Tarjeta con mapa",
-        "REPORT" to "Informe de obra", "BIG" to "Hora grande", "TAG" to "Etiqueta", "RETRO" to "Fecha retro",
-        "STRIP" to "Franja de obra", "CORNER" to "Esquina", "SHEET" to "Ficha técnica", "COORD" to "Coordenadas grandes",
-        "HEADER" to "Encabezado de informe", "PLATE" to "Placa de obra")
-    val FONT_NAMES = mapOf("SANS" to "Normal", "SERIF" to "Con remates", "MONO" to "Máquina", "CONDENSED" to "Angosta",
-        "LIGHT" to "Delgada", "BLACK" to "Gruesa")
 }

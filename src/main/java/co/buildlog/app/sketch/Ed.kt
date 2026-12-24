@@ -202,12 +202,18 @@ class Ed(first: Sketch) {
     fun undo() {
         if (draft.isNotEmpty()) { draft = draft.dropLast(1); return }
         val p = undoStack.removeLastOrNull() ?: return
-        redoStack.add(sk); sk = p; fix(); flags()
+        redoStack.add(sk); sk = looks(p); fix(); flags()
     }
 
     fun redo() {
         val n = redoStack.removeLastOrNull() ?: return
-        undoStack.add(sk); sk = n; fix(); flags()
+        undoStack.add(sk); sk = looks(n); fix(); flags()
+    }
+
+    /** [n] con el plano de fondo como se ve ahora: apagar capas, la opacidad y contra qué se compara no son del historial ([planLook]). */
+    private fun looks(n: Sketch): Sketch {
+        val now = sk.base ?: return n; val b = n.base?.takeIf { it.file == now.file } ?: return n
+        return n.copy(base = b.copy(vis = now.vis, lock = now.lock, freeze = now.freeze, alpha = now.alpha, built = now.built))
     }
 
     private fun fix() {
@@ -431,7 +437,8 @@ class Ed(first: Sketch) {
         val els = sk.els.filter { it.id in t }
         if (els.isEmpty()) return null
         val b = Inserts.make(name, els, base).copy(id = sk.nextId(), layer = curLayer)
-        commit(sk.copy(els = sk.els.filterNot { it.id in t } + b))
+        val still = allFixed()
+        commit(sk.copy(els = sk.els.filterNot { it.id in t } + b)); fix(listOf(b.id), still)
         sel = b.id; many = false; picked = emptySet()
         return b
     }
@@ -446,9 +453,15 @@ class Ed(first: Sketch) {
     /** Los nombres que se numeran solos (la copia de «Zapata Z-1» sale «Z-2»). */
     private fun renames(k: Kind) = k != Kind.TEXT && k != Kind.LINE && k != Kind.DIM && k.ordinal <= Kind.PIT.ordinal
 
+    /** Todo lo escogido ya estaba antes de abrir el plano: lo que sale de ahí (copias, piezas, un bloque) tampoco se mueve con él. */
+    private fun allFixed(): Boolean = fixedNow().let { f -> f.isNotEmpty() && targets().let { t -> t.isNotEmpty() && f.containsAll(t) } }
+    /** Un número se puede volver a usar: lo nuevo queda fijo o no por lo que es, no por el de antes. */
+    private fun fix(ids: List<Long>, still: Boolean) { sk.base?.let { fixed[it.file] = if (still) fixedNow() + ids else fixedNow() - ids.toSet() } }
+
     /** [base] con [made] agregados (ids nuevos y nombres numerados), y lo nuevo queda escogido. */
     private fun commitMade(base: Sketch, made: List<El>) {
         if (made.isEmpty()) return
+        val still = allFixed()
         // Ids y números contados una vez, y una sola lista: antes cada copia recorría y copiaba todo el dibujo (una matriz de 100 × 100
         // congelaba la app; auditoría 2026-12-14, hallazgo 13).
         var id = base.nextId()
@@ -464,7 +477,7 @@ class Ed(first: Sketch) {
             val e = m.copy(id = id++, name = name)
             out += e; ids += e.id
         }
-        commit(base.copy(els = out))
+        commit(base.copy(els = out)); fix(ids, still)
         if (ids.size == 1) { sel = ids[0]; picked = emptySet(); many = false } else { sel = null; picked = ids.toSet(); many = true }
     }
 
@@ -604,31 +617,39 @@ class Ed(first: Sketch) {
 
     /**
      * Pone el plano [b] de fondo. [b].fit lleva el plano al sistema [sketchEpsg]: el esquema pasa a ese sistema y lo que ya tenía se
-     * convierte sin moverse del mapa.
+     * convierte sin moverse del mapa. [same]: es el mismo plano u otra versión en el mismo sitio; lo dibujado encima sigue siendo suyo.
      */
-    fun attachPlan(b: PlanBase, sketchEpsg: Int = if (b.epsg != 0) b.epsg else sk.epsg) {
+    fun attachPlan(b: PlanBase, sketchEpsg: Int = if (b.epsg != 0) b.epsg else sk.epsg, same: Boolean = false) {
         val from = sk.crs
         val to = Proj.byEpsg(sketchEpsg)
         val els = if (sk.geo && from != to) sk.els.map { e -> e.copy(pts = e.pts.map { q -> Proj.convert(from, to, q.x, q.y).let { P(it[0], it[1]) } }) }
         else sk.els
+        fixed[b.file] = if (same) fixedNow() else sk.els.map { it.id }.toSet()
         commit(sk.copy(geo = true, epsg = to.epsg, els = els, base = b))
     }
 
     /**
      * Reubica el plano: ahora es del sistema [planEpsg] (0 = local) y [fit] lo lleva al sistema [sketchEpsg] del esquema. Lo dibujado
-     * encima se mueve con el plano (se hizo sobre él): cada punto pasa por el plano con la ubicación vieja y vuelve con la nueva.
+     * encima se mueve con el plano (se hizo sobre él): cada punto pasa por el plano con la ubicación vieja y vuelve con la nueva. Lo que ya
+     * estaba al abrir el plano ([fixed]) no: tiene su sitio propio (el GPS, el mapa).
      */
     fun placePlan(how: How, planEpsg: Int, fit: Fit, sketchEpsg: Int) {
         val b = sk.base ?: return
         val old = b.fit
         val dRot = fit.rotDeg - old.rotDeg
+        val fix = fixedNow(); val from = sk.crs; val to = Proj.byEpsg(sketchEpsg)
         val els = sk.els.map { e ->
+            if (e.id in fix) return@map if (from == to) e else e.copy(pts = e.pts.map { q -> Proj.convert(from, to, q.x, q.y).let { P(it[0], it[1]) } })
             val turned = if (dRot != 0.0 && (e.kind == Kind.RECT || e.kind == Kind.TEXT || (e.kind.structural && e.kind.single)))
                 ((e.rot + dRot) % 360.0) else e.rot
             e.copy(pts = e.pts.map { fit.map(old.inverse(it)) }, rot = turned)
         }
         commit(sk.copy(geo = true, epsg = Proj.byEpsg(sketchEpsg).epsg, els = els, base = b.copy(how = how, epsg = planEpsg, fit = fit)))
     }
+
+    /** Lo que estaba dibujado antes de abrir cada plano de fondo, por su archivo (en esta sesión): al deshacer vuelve lo de ese plano. */
+    private val fixed = HashMap<String, Set<Long>>()
+    private fun fixedNow(): Set<Long> = fixed[sk.base?.file].orEmpty()
 
     /** A cuántos km de ([lat], [lon]) queda el centro del plano de fondo; nulo sin plano o sin mapa. */
     fun planKm(lat: Double, lon: Double): Double? {

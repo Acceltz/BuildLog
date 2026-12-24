@@ -11,7 +11,7 @@ internal enum class Ver(val magic: String, val label: String) {
 }
 
 /** Las secciones que hacen falta: encabezado, clases, mapa de objetos y objetos ([objects]: a donde apunta el mapa). */
-internal class DwgSections(val ver: Ver, val maint: Int, val header: ByteArray, val classes: ByteArray, val handles: ByteArray, val objects: Bytes)
+internal class DwgSections(val ver: Ver, val header: ByteArray, val classes: ByteArray, val handles: ByteArray, val objects: Bytes)
 
 /** El archivo: en memoria ([ArraySrc]) o en el disco ([ChannelSrc], que lee solo las páginas que hacen falta). */
 internal abstract class Src {
@@ -105,7 +105,7 @@ internal object DwgFile {
         }
         val handles = get(2)
         if (handles.isEmpty()) throw DxfError("El DWG está dañado: no se encontró el mapa de objetos.")
-        return DwgSections(ver, file[0x0b].toInt() and 0xFF, get(0), get(1), handles, ArrayBytes(file))
+        return DwgSections(ver, get(0), get(1), handles, ArrayBytes(file))
     }
 
     // ---------- 2004 en adelante ----------
@@ -207,7 +207,7 @@ internal object DwgFile {
         val od = descs.firstOrNull { it.name == "AcDb:AcDbObjects" }
         val objects: Bytes = if (od != null && spill != null && sizeOf(od) > maxSection) spillTo(sizeOf(od), spill) { use -> pagesOf(od, sizeOf(od), use) } else ArrayBytes(read("AcDb:AcDbObjects"))
         if (handles.isEmpty() || objects.size == 0L) throw DxfError("El DWG está dañado: faltan sus objetos.")
-        return DwgSections(ver, head[0x0b].toInt() and 0xFF, header, classes, handles, objects)
+        return DwgSections(ver, header, classes, handles, objects)
     }
 
     // Los objetos que no caben en la memoria van a un archivo temporal mapeado (se borra al terminar; Android lo deja leer mientras
@@ -250,7 +250,7 @@ internal object DwgFile {
         val od = desc("AcDb:AcDbObjects")
         val objects: Bytes = if (od != null && spill != null && od.size > maxSection) spillTo(od.size, spill) { use -> f.each(od, use) } else ArrayBytes(read("AcDb:AcDbObjects"))
         if (handles.isEmpty() || objects.size == 0L) throw DxfError("El DWG está dañado: faltan sus objetos.")
-        return DwgSections(Ver.R2007, head[0x0b].toInt() and 0xFF, read("AcDb:Header"), read("AcDb:Classes"), handles, objects)
+        return DwgSections(Ver.R2007, read("AcDb:Header"), read("AcDb:Classes"), handles, objects)
     }
 
     /** Una sección del sistema (mapa de páginas o de secciones): encabezado de 20 bytes y datos, comprimidos si el tipo es 2. */

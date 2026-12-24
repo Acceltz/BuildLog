@@ -285,8 +285,6 @@ class MainVm(app: Application, private val state: androidx.lifecycle.SavedStateH
     fun updateSettings(s: PdfSettings) { settings = s; SettingsStore.save(getApplication(), s) }
 
     /** Carpetas e informes en cuadrícula o en lista. */
-    var grid by mutableStateOf(app.getSharedPreferences("app", 0).getBoolean("grid", true))
-    fun updateGrid(v: Boolean) { grid = v; appPrefs.edit().putBoolean("grid", v).apply() }
 
     /** Tema de la app: "system" (como el teléfono), "light" o "dark". */
     var theme by mutableStateOf(app.getSharedPreferences("app", 0).getString("theme", "system") ?: "system")
@@ -967,7 +965,7 @@ class MainVm(app: Application, private val state: androidx.lifecycle.SavedStateH
             sb.append('+').append(Sync.fingerprint(gname(xr.groupId), xr, dao.itemsOf(xr.id), settings, dao.itemsOfGroup(xr.groupId).associateBy { it.id }))
         }
         ann.forEach { sb.append('#').append(it.second) }
-        sb.append(CompanyStore.load(app)).append(CompanyStore.images(app).map { it.lastModified() })
+        sb.append(CompanyStore.key(app))
         return sb.toString()
     }
 

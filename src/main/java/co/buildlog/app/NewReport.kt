@@ -77,8 +77,4 @@ object NewReport {
         val shown = names.take(3).joinToString(", ")
         return "(" + shown + (if (names.size > 3) " y ${names.size - 3} más" else "") + ")"
     }
-
-    /** El día escogido ([y], [m] de 1 a 12, [d]) a la hora de [now]: el informe queda con esa fecha y la hora de crearlo. */
-    fun onDay(now: Long, y: Int, m: Int, d: Int, tz: TimeZone = TimeZone.getDefault()): Long =
-        cal(now, tz).apply { set(y, m - 1, d) }.timeInMillis
 }

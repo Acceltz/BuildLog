@@ -76,9 +76,6 @@ object PlanIssue {
     /** Borrador: nunca se emitió, o cambió después de emitir. */
     fun isDraft(s: Sketch): Boolean = s.issued?.let { it.key != key(s) } ?: true
 
-    /** La revisión emitida que se puede meter en un informe; nula si nunca se emitió. */
-    fun issuedRev(s: Sketch): Int? = s.issued?.rev
-
     /** «Borrador», «Borrador · Rev 2» (cambiado después de emitir la 1) o «Emitido · Rev 1». */
     fun label(s: Sketch): String {
         val i = s.issued ?: return "Borrador"

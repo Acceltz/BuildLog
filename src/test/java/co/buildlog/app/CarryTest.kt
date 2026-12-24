@@ -167,4 +167,17 @@ class CarryTest {
         assertEquals("Fecha:\nFrente / tramo: K0+100\nHora de inicio:\nHorario de trabajo: 7 a 5\n1. Excavación\nSin campo: fecha: hoy",
             Carry.text("Fecha: 11/12/2026\nFrente / tramo: K0+100\nHora de inicio: 7:00\nHorario de trabajo: 7 a 5\n1. Excavación\nSin campo: fecha: hoy"))
     }
+
+    /** 0.33.1: el informe de hoy nacía con los «Sí», «No» y observaciones de la inspección de ayer. */
+    @Test fun laListaDeChequeo_llegaSinLasRespuestasDeAyer() {
+        val sst = Components.byKey("SST")!!.template; val epp = sst.first { it.table != null && co.buildlog.app.ui.Checklist.isChecklist(it.table!!) }
+        val llena = epp.table!!.let { t -> TableData(t.cols, t.rows.map { r -> r.mapIndexed { k, v -> if (k == 0) v else "Sí" } } + listOf(listOf("Línea de vida", "No", "Rota"))) }
+        val ayer = listOf(table(1, epp.title, llena), table(2, "Personal", personal))
+        for (plan in listOf(Carry.plan(sst, ayer), Carry.plan(null, ayer))) {
+            val t = plan.parts.first { it.title == epp.title }.table!!
+            assertEquals("los aspectos, también los agregados", llena.rows.map { it[0] }, t.rows.map { it[0] }); assertTrue(t.rows.all { r -> r.drop(1).all { it.isEmpty() } })
+        }
+        assertEquals(personal.rows, Carry.plan(null, ayer).parts[1].table!!.rows)
+        assertTrue(Carry.missing(emptyList(), ayer)[0].table!!.rows.all { r -> r.drop(1).all { it.isEmpty() } })
+    }
 }

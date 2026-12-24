@@ -98,14 +98,6 @@ interface AppDao {
     @Query("SELECT r.*, (SELECT COUNT(*) FROM items i WHERE i.reportId = r.id AND i.type = 'photo') AS photos " +
         "FROM reports r WHERE r.groupId = :g AND r.deletedAt = 0 ORDER BY r.createdAt DESC")
     fun reportRows(g: Long): Flow<List<ReportRow>>
-    /**
-     * La foto de vista previa de cada informe del proyecto [g] (0 = de todos): la portada elegida o, si no hay, la primera foto
-     * (igual que [co.buildlog.app.ui.coverOf]), sin leer los demás elementos.
-     */
-    @Query("SELECT i.* FROM items i JOIN reports r ON r.id = i.reportId WHERE r.deletedAt = 0 AND (:g = 0 OR r.groupId = :g) AND i.id = COALESCE(" +
-        "(SELECT c.id FROM items c WHERE c.id = r.coverId AND c.reportId = r.id AND c.type = 'photo' AND c.photo != ''), " +
-        "(SELECT f.id FROM items f WHERE f.reportId = r.id AND f.type = 'photo' AND f.photo != '' ORDER BY f.position LIMIT 1))")
-    fun covers(g: Long): Flow<List<ItemE>>
     /** Lo marcado como hallazgo en los informes del proyecto [g] (para [Finding.current]). */
     @Query("SELECT i.* FROM items i JOIN reports r ON r.id = i.reportId WHERE r.groupId = :g AND r.deletedAt = 0 AND i.status != ''")
     fun findingsOf(g: Long): Flow<List<ItemE>>

@@ -133,7 +133,7 @@ fun PhotosScreen(vm: MainVm, reportId: Long = 0L) {
     // El texto donde van las fotos (0.23, desde «Editar texto»): solo mientras se esté en esta pantalla.
     // Guardado aunque Android cierre la app: si no, las fotos entraban sueltas al informe (revisión final 0.23).
     val parentId = rememberSaveable { vm.photosParent.also { vm.photosParent = 0L } }
-    val parentText = items.firstOrNull { it.id == parentId && it.type == "text" }
+    val parentText = co.buildlog.app.ui.rememberDb(parentId) { liveItem(parentId) }?.takeIf { it.type == "text" } // [items] solo trae fotos
     LaunchedEffect(parentId) { if (parentId != 0L) vm.message = "Toca las fotos para ponerlas en el texto (hasta $MAX_TEXT_PHOTOS)." }
     var choosing by remember { mutableStateOf(false) }
     // Las fotos de los informes del proyecto del elegido: si la foto está en él, y si otra es su «después».
@@ -178,6 +178,7 @@ fun PhotosScreen(vm: MainVm, reportId: Long = 0L) {
         val r = targetReport ?: return
         if (p.uri in working) return
         // Desde «Editar texto › Fotos › Del proyecto»: las fotos van a ese texto (hasta 4); una que está en otra parte del informe no se quita.
+        if (parentId != 0L && parentText == null) return // se está leyendo: sin él, la foto quedaría suelta
         val into = parentText?.takeIf { it.reportId == r.id }
         when (val t = ReportShots.tap(p.name, p.shot, r, near)) {
             ReportShots.Tap.Video -> vm.message = "Los videos no van a los informes"
@@ -370,11 +371,11 @@ fun PhotosScreen(vm: MainVm, reportId: Long = 0L) {
     if (attaching) ReportPickDialog(groups, reports, onPick = { r ->
         attaching = false
         val ps = chosen
-        scope.launch { actions.attach(r, ps) }
+        vm.viewModelScope.launch { actions.attach(r, ps) }
     }, onCancel = { attaching = false }, onNew = { g ->
         attaching = false
         val ps = chosen
-        scope.launch { actions.newReportWith(g.id, ps) }
+        vm.viewModelScope.launch { actions.newReportWith(g.id, ps) }
     }, newLabel = if (chosen.size == 1) "Nuevo informe con esta foto" else "Nuevo informe con estas fotos")
     editing?.let { list ->
         EditDialog(list, vm.settings.stationLbl(), onOk = { t, st, n, a ->

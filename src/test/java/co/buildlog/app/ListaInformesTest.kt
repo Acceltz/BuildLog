@@ -72,10 +72,4 @@ class ListaInformesTest {
         assertEquals("(A, B, C y 2 más)", NewReport.copyParts(listOf("A", "B", "C", "D", "E")))
         assertEquals("(sin título)", NewReport.copyParts(listOf(" ")))
     }
-
-    @Test fun fechaEscogida_conservaLaHoraDeAhora() {
-        val now = at(2026, 12, 14, 10)
-        val picked = NewReport.onDay(now, 2026, 12, 9, tz)
-        assertEquals(at(2026, 12, 9, 10), picked)
-    }
 }

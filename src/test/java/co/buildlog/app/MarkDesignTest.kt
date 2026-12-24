@@ -261,10 +261,8 @@ class MarkDesignTest {
         // Una nueva se guarda solo en markDesign y se lee de vuelta; de fábrica la huella sigue igual.
         MarkPlates.KEYS.forEach { k ->
             assertEquals("tpl=$k", MarkDesign(tpl = k).encode()); assertEquals(k, MarkDesign.of("tpl=$k").tpl)
-            assertNotNull("nombre de $k", MarkLook.TEMPLATE_NAMES[k])
         }
         assertFalse(Sync.settingsKey(PdfSettings()).contains("markDesign"))
-        assertEquals(MarkDesign.TEMPLATES.size, MarkLook.TEMPLATE_NAMES.size)
     }
 
     @Test fun plantillas_nuevas_no_se_salen_con_todo_y_textos_largos() {

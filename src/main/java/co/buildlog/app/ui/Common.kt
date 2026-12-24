@@ -156,45 +156,6 @@ fun coverOf(r: ReportE, items: List<ItemE>): ItemE? {
     return photos.firstOrNull { it.id == r.coverId } ?: photos.minByOrNull { it.position }
 }
 
-/** Etiquetas del tipo de informe, como texto corto («SST · Ambiental»). */
-fun tagsText(r: ReportE) = r.tagList().joinToString(" · ") { Components.tagName(it) }
-
-/** Tarjeta de la cuadrícula: ícono (o foto de vista previa), nombre (cortado con «…»), etiquetas y un dato debajo. */
-@Composable
-fun Tile(glyph: String, title: String, sub: String, onClick: () -> Unit, cover: ItemE? = null, tags: String = "", menu: @Composable () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().aspectRatio(if (cover != null) 0.82f else 1f)) {
-        Box(Modifier.fillMaxSize()) {
-            if (cover != null) Column(Modifier.fillMaxSize()) {
-                CoverThumb(cover, Modifier.fillMaxWidth().weight(1f))
-                Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                    Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                    if (tags.isNotEmpty()) Text(tags, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary)
-                    if (sub.isNotEmpty()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center) {
-                Glyph(glyph, Modifier.size(42.dp))
-                Spacer(Modifier.height(8.dp))
-                Text(title, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                if (tags.isNotEmpty()) Text(tags, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                if (sub.isNotEmpty()) Text(sub, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Box(Modifier.align(Alignment.TopEnd).then(if (cover != null) Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), RoundedCornerShape(50)) else Modifier)) { menu() }
-        }
-    }
-}
-
-/** Botones de la barra: cuadrícula o lista, y buscar. */
-@Composable
-fun ViewActions(vm: MainVm, onSearch: () -> Unit) {
-    IconButton(onClick = { vm.updateGrid(!vm.grid) }) { Glyph(if (vm.grid) "list" else "grid", Modifier.size(22.dp)) }
-    IconButton(onClick = onSearch) { Icon(Icons.Default.Search, "Buscar") }
-}
-
 @Composable
 fun <T> kotlinx.coroutines.flow.StateFlow<List<T>>.collectAsStateCompat(): List<T> = collectAsState().value
 

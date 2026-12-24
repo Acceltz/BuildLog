@@ -42,4 +42,10 @@ class LeftoversTest {
         val items = listOf(text(20), text(21), text(22, created = now - 5_000), text(23))
         assertEquals(listOf(23L), leftovers(items, editing = setOf(20L), drafts = setOf(21L)))
     }
+
+    /** 0.33.1: «Guardar» borraba un hallazgo sin título ni texto; ahora el editor usa esta misma regla. */
+    @Test fun unHallazgoSinTexto_noEsVacio() {
+        assertTrue(Leftovers.empty(text(1))); assertFalse(Leftovers.empty(text(1).copy(status = Finding.OPEN))); assertFalse(Leftovers.empty(text(1).copy(station = "K0+120")))
+        assertFalse(Leftovers.empty(ItemE(id = 1, reportId = 1, position = 0, type = "photo")))
+    }
 }

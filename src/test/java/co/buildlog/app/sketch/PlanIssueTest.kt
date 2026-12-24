@@ -1,6 +1,9 @@
 package co.buildlog.app.sketch
 
 import co.buildlog.app.ItemE
+import co.buildlog.app.sketch.dxfin.Fit
+import co.buildlog.app.sketch.dxfin.How
+import co.buildlog.app.sketch.dxfin.PlanBase
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -76,7 +79,7 @@ class PlanIssueTest {
     @Test fun nuevoEsBorrador() {
         assertTrue(PlanIssue.isDraft(base))
         assertEquals("Borrador", PlanIssue.label(base))
-        assertNull(PlanIssue.issuedRev(base))
+        assertNull(base.issued)
     }
 
     @Test fun emitirCongelaLaRev1() {
@@ -87,7 +90,7 @@ class PlanIssueTest {
         assertEquals(Purpose.EXECUTION.key, e.plan.purpose)
         assertEquals(1_765_600_000_000, e.updated)
         assertEquals("Emitido · Rev 1", PlanIssue.label(e))
-        assertEquals(1, PlanIssue.issuedRev(e))
+        assertEquals(1, e.issued?.rev)
     }
 
     @Test fun cambiarDespuesDeEmitirEsBorradorDeLaSiguiente() {
@@ -96,7 +99,7 @@ class PlanIssueTest {
         assertTrue(PlanIssue.isDraft(c))
         assertEquals("Borrador · Rev 2", PlanIssue.label(c))
         // La revisión emitida sigue siendo la 1 (es la que se puede meter en un informe).
-        assertEquals(1, PlanIssue.issuedRev(c))
+        assertEquals(1, c.issued?.rev)
         // Deshacer el cambio: vuelve a ser la Rev 1 emitida.
         assertFalse(PlanIssue.isDraft(c.copy(els = e.els)))
         val e2 = PlanIssue.issue(c, Purpose.RECORD, " Se agrega el punto P1 ", "20/12/2026", 2)
@@ -224,5 +227,19 @@ class PlanIssueTest {
         )
         assertEquals(listOf(1L, 2L), PlanIssue.usedIn(items, "k1").map { it.id })
         assertEquals(emptyList<ItemE>(), PlanIssue.usedIn(items, "k9"))
+    }
+
+    /** 0.33.1: Android escribe «-0» y lo lee «0»: un plano sin mapa se volvía borrador solo al volver a abrirlo. */
+    @Test fun menosCero_noCambiaLaHuella() {
+        fun s(z: Double) = base.copy(els = listOf(El(1, Kind.POINT, listOf(P(z, 2.0)), "P1", rot = z)), base = PlanBase("p1", "a.dxf", How.MANUAL, 0, Fit(P(z, z), P(z, 5.0), 1.0, z), listOf(z, z, 1.0, 1.0)))
+        assertEquals(PlanIssue.key(s(0.0)), PlanIssue.key(s(-0.0))); assertEquals(SketchJson.write(s(0.0)), SketchJson.write(s(-0.0)))
+    }
+
+    /** 0.33.1: el PDF del plano salía con el color y el trazo de la capa, no con los propios. */
+    @Test fun elPdf_llevaElColorYElTrazoDeCadaElemento() {
+        val capa = Shapes.all(Sketch("a", "t", els = listOf(El(1, Kind.LINE, listOf(P(0.0, 0.0), P(9.0, 0.0)), "L")))).filterIsInstance<PLine>().first()
+        val rojo = Shapes.all(Sketch("a", "t", els = listOf(El(1, Kind.LINE, listOf(P(0.0, 0.0), P(9.0, 0.0)), "L", color = 1, lt = Layers.HIDDEN)))).filterIsInstance<PLine>().first()
+        assertEquals(capa.layer.argb.toInt(), PlanImage.color(capa)); assertEquals(Layers.argb(1).toInt(), PlanImage.color(rojo)); assertNotEquals(PlanImage.color(capa), PlanImage.color(rojo))
+        assertEquals(0, PlanImage.dash(capa).size); for (t in Layers.LTYPES - Layers.CONTINUOUS) assertTrue(t, PlanImage.dash(rojo.copy(lt = t)).isNotEmpty())
     }
 }

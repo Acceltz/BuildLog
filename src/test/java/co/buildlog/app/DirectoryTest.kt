@@ -197,6 +197,12 @@ class DirectoryTest {
         assertEquals(carpetas, Directory.projects(null, carpetas))
     }
 
+    /** 0.33.1: con el código nuevo del equipo y el directorio todavía del viejo, llegaban los proyectos de toda la empresa. */
+    @Test fun esperandoElDirectorio_soloLasCarpetasQueYaTenia() {
+        val carpetas = listOf("Parque 2", "PUENTE 3", "vía 1")
+        assertEquals(listOf("vía 1"), Directory.waiting(carpetas, listOf("VIA 1", "Una que ya no está"))); assertTrue(Directory.waiting(carpetas, emptyList()).isEmpty())
+    }
+
     // ---------- enlace ----------
 
     @Test fun enlace_descargaDirecta() {

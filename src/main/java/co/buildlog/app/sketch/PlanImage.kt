@@ -158,6 +158,17 @@ object PlanImage {
         if (p.weight > 0) (p.weight * ptPerMm).toFloat()
         else if (p.layer == Layers.CALZADA_BORDE || p.layer == Layers.ANDEN) 0.7f else if (p.layer == Layers.MARQUILLA) 0.4f else 0.5f
 
+    /** El color y el trazo de cada figura, como en pantalla y en el DXF: los propios y, sin ellos, los de su capa. */
+    internal fun color(p: Prim): Int = (if (p.aci != 0) Layers.argb(p.aci) else p.layer.argb).toInt()
+    internal fun dash(p: PLine): FloatArray = when (p.lt.ifEmpty { p.layer.ltype }) {
+        Layers.DASHED -> floatArrayOf(4f, 2.5f)
+        Layers.CENTER -> floatArrayOf(7f, 1.8f, 1.8f, 1.8f)
+        Layers.HIDDEN -> floatArrayOf(2.5f, 1.7f)
+        Layers.DOT -> floatArrayOf(0.6f, 1.8f)
+        Layers.DASHDOT -> floatArrayOf(4.5f, 1.8f, 0.6f, 1.8f)
+        else -> floatArrayOf()
+    }
+
     /**
      * Dibuja el plano en una página de [doc] que mide [pw] puntos de ancho (la hoja ocupa todo el ancho, desde abajo a la
      * izquierda). Lo usan el PDF del plano y la página del plano dentro del PDF del informe (etapa 2).
@@ -187,18 +198,14 @@ object PlanImage {
         }
         cs.setLineCapStyle(1)
         for (p in prims) {
-            val c = p.layer.argb.toInt()
+            val c = color(p)
             val r = android.graphics.Color.red(c) / 255f; val g = android.graphics.Color.green(c) / 255f; val b = android.graphics.Color.blue(c) / 255f
             when (p) {
                 is PLine -> {
                     if (p.pts.size < 2) continue
                     cs.setStrokingColor(r, g, b)
                     cs.setLineWidth(lineWidth(p, pw / plan.paper.w.toFloat()))
-                    cs.setLineDashPattern(when (p.layer.ltype) {
-                        Layers.DASHED -> floatArrayOf(4f, 2.5f)
-                        Layers.CENTER -> floatArrayOf(7f, 1.8f, 1.8f, 1.8f)
-                        else -> floatArrayOf()
-                    }, 0f)
+                    cs.setLineDashPattern(dash(p), 0f)
                     cs.moveTo(px(p.pts[0]), py(p.pts[0]))
                     for (i in 1 until p.pts.size) cs.lineTo(px(p.pts[i]), py(p.pts[i]))
                     if (p.closed) cs.closePath()

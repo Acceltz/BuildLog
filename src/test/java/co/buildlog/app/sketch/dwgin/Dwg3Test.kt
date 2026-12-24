@@ -106,7 +106,7 @@ class Dwg3Test {
             val mb = body.toByteArray()
             val size = mb.size + 2
             val handles = byteArrayOf((size ushr 8).toByte(), size.toByte()) + mb + byteArrayOf(0, 0, 0, 2, 0, 0)
-            return DwgSections(Ver.R2000, 0, ByteArray(20), ByteArray(24), handles, ArrayBytes(objects))
+            return DwgSections(Ver.R2000, ByteArray(20), ByteArray(24), handles, ArrayBytes(objects))
         }
     }
 

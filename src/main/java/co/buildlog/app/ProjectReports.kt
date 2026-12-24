@@ -75,7 +75,4 @@ object ProjectReports {
 
     /** Informes del proyecto que dicen [q] en su título. */
     fun byTitle(reports: List<ReportE>, q: String): List<ReportE> = if (q.isBlank()) emptyList() else reports.filter { it.title.contains(q.trim(), true) }
-
-    /** Los informes de esos elementos, sin repetirse y en el orden en que salen. */
-    fun reportsOf(items: List<ItemE>): List<Long> = items.map { it.reportId }.distinct()
 }

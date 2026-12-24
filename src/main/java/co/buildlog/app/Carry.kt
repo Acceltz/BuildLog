@@ -115,8 +115,11 @@ object Carry {
         if (i.type == "table") Components.Part(p.title, layout = p.layout, table = table(TableData.parse(i.body)))
         else Components.Part(p.title, text(i.body), p.layout)
 
-    /** Tabla para el informe nuevo: las mismas columnas y filas, con las columnas «del día» en blanco. */
-    fun table(t: TableData) = TableData(t.cols, t.rows.map { r -> r.mapIndexed { k, v -> if (dailyCol(t.cols.getOrElse(k) { "" })) "" else v } })
+    /** Tabla para el informe nuevo: las mismas columnas y filas, con las columnas «del día» en blanco. De una lista de chequeo, solo los aspectos: sus respuestas y observaciones son de ese día. */
+    fun table(t: TableData): TableData {
+        val check = co.buildlog.app.ui.Checklist.isChecklist(t)
+        return TableData(t.cols, t.rows.map { r -> r.mapIndexed { k, v -> if (check && k > 0 || dailyCol(t.cols.getOrElse(k) { "" })) "" else v } })
+    }
 
     private val FIELD = Regex("""^(\s*[^:\n]{1,40}:).*$""")
 

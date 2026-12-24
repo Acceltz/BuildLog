@@ -191,7 +191,6 @@ fun ExportScreen(vm: MainVm, id: Long) {
     // La hoja «PDF listo» sube sola solo si se abre después de «Generar PDF» o «Generar con los cambios»; nunca con la vista previa.
     // Sobrevive a girar el teléfono.
     var uploadOnSheet by rememberSaveable { mutableStateOf(false) }
-    var symbols by remember { mutableStateOf(false) }
     val pickPdf = rememberLauncherForActivityResultCompat(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         for (u in uris) if (vm.exportAnnex.none { it.second == u }) vm.exportAnnex += displayName(ctx, u) to u
     }
@@ -421,10 +420,6 @@ fun rememberSaveAs(f: File): () -> Unit {
     }
     return { pick.launch(f.name) }
 }
-
-/** Aviso del PDF recién generado (signos que no salen, textos cortados), en el color de los errores para que se vea. */
-@Composable
-fun NoticeText(t: String) = Text(t, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
 
 /** Una línea de estado de la hoja (ámbar o verde, con los colores de [StatusColors]) y, si hace falta, su botón. */
 @Composable

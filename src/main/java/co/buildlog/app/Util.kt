@@ -76,6 +76,10 @@ object Fmt {
 inline fun <T> writeOrDelete(f: File, write: () -> T): T =
     try { write() } catch (e: Throwable) { f.delete(); throw e }
 
+/** Escribe [bmp] en [f]. Con el teléfono lleno, `compress` no lanza nada: devuelve falso y deja la imagen cortada. Aquí es un error, y no queda el archivo. */
+fun writeImage(f: File, bmp: Bitmap, format: Bitmap.CompressFormat, quality: Int) =
+    writeOrDelete(f) { if (!f.outputStream().use { bmp.compress(format, quality, it) }) throw java.io.IOException("No hay espacio en el teléfono") }
+
 /** Hay internet ahora (para no esperar a que falle el fondo del mapa o una descarga). */
 fun hasInternet(c: Context): Boolean {
     val cm = c.getSystemService(ConnectivityManager::class.java) ?: return false
@@ -119,7 +123,7 @@ object Img {
         val bmp = c.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, o2) }!!
         val out = upright(bmp, orient)
         val name = UUID.randomUUID().toString() + ".jpg"
-        file(c, name).outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        writeImage(file(c, name), out, Bitmap.CompressFormat.JPEG, 92)
         name
     } catch (e: Exception) { null }
 

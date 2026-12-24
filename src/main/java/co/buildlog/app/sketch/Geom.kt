@@ -104,6 +104,11 @@ object Geom {
         return parse(t)?.takeIf { it >= 0 }
     }
 
+    private val STATION = Regex("^[Kk]?\\s*\\d+\\s*\\+\\s*\\d+(?:[.,]\\d+)?")
+
+    /** La abscisa de un texto libre, como la escribe la app en las fotos: «K12+338 costado izquierdo». */
+    fun stationOf(s: String): Double? = parseAbscisa(s) ?: STATION.find(s.trim())?.let { parseAbscisa(it.value) }
+
     /** Dónde cae un punto sobre un eje: abscisa [k] (m), distancia al eje [off] (m; positiva a la izquierda) y si cae entre sus extremos. */
     data class Chainage(val k: Double, val off: Double, val within: Boolean)
 

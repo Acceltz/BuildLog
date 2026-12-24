@@ -61,6 +61,9 @@ object CompanyStore {
     fun letterhead(c: Context) = File(c.filesDir, "membrete.png")
     fun images(c: Context) = listOf(logo(c), entityLogo(c), signature(c), letterhead(c))
 
+    /** Cambia cuando cambia algo de esto: los datos o una de las imágenes. */
+    fun key(c: Context): String = load(c).toString() + images(c).map { it.lastModified() }
+
     /** Copia el logo elegido como PNG de máximo 800 px (conserva la transparencia). */
     fun setLogo(c: Context, uri: Uri, to: File = logo(c)): Boolean = try {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }

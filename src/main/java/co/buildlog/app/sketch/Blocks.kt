@@ -11,8 +11,6 @@ object Blocks {
     /** Los de la biblioteca, en el orden del menú «Bloques». */
     val KINDS = listOf(Kind.ROAD, Kind.WALK, Kind.AXIS, Kind.FOOTING, Kind.COLUMN, Kind.BEAM, Kind.PEDESTAL, Kind.PIT, Kind.RECT, Kind.POINT)
 
-    fun isBlock(k: Kind) = k in KINDS
-
     /** Nombre en la biblioteca (el rectángulo es el lote y el punto, el mojón). */
     fun title(k: Kind) = when (k) { Kind.RECT -> "Lote"; Kind.POINT -> "Mojón"; else -> k.label }
 

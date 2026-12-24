@@ -626,10 +626,7 @@ class FeaturesDeviceTest {
         assertEquals(listOf(0L, 0L, 0L, 0L, 20L), nums(rows.getValue(g2)))
         assertTrue(rows.getValue(g2).g.archived)
         assertEquals(listOf("dos" to 0, "uno" to 2), dao.reportRows(g1).first().map { it.r.title to it.photos })
-        // Sin portada elegida, la primera foto por posición; con portada, esa.
-        assertEquals(listOf(f0), dao.covers(g1).first().map { it.id })
         dao.updateReport(dao.report(r1)!!.copy(coverId = f1))
-        assertEquals(listOf(f1), dao.covers(g1).first().map { it.id })
         assertEquals(listOf(f0), dao.findingsOf(g1).first().map { it.id })
         assertEquals(listOf(r1), dao.filledReports().map { it.id })
         // Al borrar el proyecto del todo, sus fotos de DCIM quedan sin proyecto.

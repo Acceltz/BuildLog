@@ -21,7 +21,7 @@ sealed interface Outcome {
 }
 
 /** Una zona descargada: su ficha (la del catálogo cuando se bajó) y su archivo. */
-data class Installed(val zone: Zone, val file: File, val installedAt: Long)
+data class Installed(val zone: Zone, val file: File)
 
 /**
  * Las zonas en el teléfono, en [dir] (filesDir/mapas). Por zona:
@@ -46,7 +46,7 @@ class ZoneFiles(val dir: File) {
         val name = o.getString("archivo")
         val file = File(dir, name)
         if (name.contains('/') || name.contains('\\') || !file.isFile || "zona-${z.id}.json" != f.name) null
-        else Installed(z, file, o.optLong("instalada"))
+        else Installed(z, file)
     }.getOrNull()
 
     /** Descargas sin terminar: id de la zona → bytes bajados. */

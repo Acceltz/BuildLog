@@ -110,27 +110,12 @@ class FichaHallazgoTest {
 
     private fun informe(id: Long, creado: Long, cerrado: Long = 0, borrado: Long = 0) = ReportE(id = id, groupId = 1, title = "I$id", createdAt = creado, closedAt = cerrado, deletedAt = borrado)
 
-    @Test fun laFotoDeDespuesVaAlInformeDelHallazgoSiEstaAbierto() {
-        val r = listOf(informe(1, 100), informe(2, 200))
-        assertEquals(1L, FichaHallazgo.reportForAfter(1, r)?.id)
-    }
-
-    @Test fun siEstaCerradoVaAlAbiertoMasReciente() {
-        val r = listOf(informe(1, 100, cerrado = 5), informe(2, 200), informe(3, 300), informe(4, 400, borrado = 9))
-        assertEquals(3L, FichaHallazgo.reportForAfter(1, r)?.id)
-    }
-
     /** 0.23 (revisión final de la 0.22): con el suyo cerrado y varios abiertos, se pregunta a cuál; el más nuevo primero. */
     @Test fun conVariosAbiertosSePregunta() {
         val r = listOf(informe(1, 100, cerrado = 5), informe(2, 200), informe(3, 300), informe(4, 400, borrado = 9))
         assertEquals(listOf(3L, 2L), FichaHallazgo.afterChoices(1, r).map { it.id })
         assertEquals(listOf(2L), FichaHallazgo.afterChoices(2, r).map { it.id }) // el suyo abierto: directo
         assertTrue(FichaHallazgo.afterChoices(1, listOf(informe(1, 100, cerrado = 5))).isEmpty())
-    }
-
-    @Test fun sinInformeAbiertoNoHayDondeIr() {
-        assertNull(FichaHallazgo.reportForAfter(1, listOf(informe(1, 100, cerrado = 5))))
-        assertNull(FichaHallazgo.reportForAfter(1, emptyList()))
     }
 
     @Test fun elNombreDelTipoNoLlevaElComponente() {

@@ -44,7 +44,6 @@ class EditOpsTest {
         assertTrue(ang.filterIsInstance<PText>().any { it.s == "90,0°" })
         assertTrue(Draw2.dimRadius(P(0.0, 0.0), P(3.0, 4.0), 1.0, dia = true).filterIsInstance<PText>().any { it.s == "Ø 10,00 m" })
         assertEquals(90.0, Draw2.angleDeg(P(0.0, 0.0), P(5.0, 0.0), P(0.0, 2.0)), 1e-9)
-        assertTrue(Draw2.areaText(listOf(P(0.0, 0.0), P(10.0, 0.0), P(10.0, 10.0), P(0.0, 10.0))).startsWith("Área: 100,00 m²"))
     }
 
     @Test fun girarEscalarReflejar() {

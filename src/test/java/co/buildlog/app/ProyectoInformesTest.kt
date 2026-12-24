@@ -136,11 +136,9 @@ class ProyectoInformesTest {
     }
 
     // ---------- buscar ----------
-    @Test fun buscar_informesPorTitulo_yElInformeDeCadaElemento() {
+    @Test fun buscar_informesPorTitulo() {
         val l = listOf(r(1).copy(title = "Informe Obra 14 dic"), r(2).copy(title = "Semanal"))
         assertEquals(listOf(1L), ProjectReports.byTitle(l, "obra").map { it.id })
         assertEquals(emptyList<ReportE>(), ProjectReports.byTitle(l, "  "))
-        val items = listOf(ItemE(5, 2, 0, "text"), ItemE(6, 1, 0, "photo"), ItemE(7, 2, 1, "text"))
-        assertEquals(listOf(2L, 1L), ProjectReports.reportsOf(items))
     }
 }

@@ -104,6 +104,7 @@ object Backup {
         File(tmp, "esquemas").listFiles()?.forEach { move(it, File(sketches, it.name)) }
         // Los PDF exportados se recuerdan por id de informe: con otra base apuntarían a informes que no son.
         c.getSharedPreferences("exportados", Context.MODE_PRIVATE).edit().clear().commit()
+        Drafts.dir(c).deleteRecursively() // van por número: caerían en otro texto o en otra foto
         val prefs = File(tmp, "prefs.json").takeIf { it.exists() }?.let { JSONObject(it.readText()) } ?: JSONObject()
         for (n in PREFS) jsonToPrefs(prefs.optJSONObject(n) ?: JSONObject(), c.getSharedPreferences(n, Context.MODE_PRIVATE))
         prefs.optJSONObject("team")?.let { t ->
@@ -120,15 +121,15 @@ object Backup {
         from.copyTo(to, overwrite = true); to.setLastModified(from.lastModified())
     }
 
-    private fun prefsToJson(p: SharedPreferences) = JSONObject().apply {
+    internal fun prefsToJson(p: SharedPreferences) = JSONObject().apply {
         for ((k, v) in p.all) {
             if (k in SKIP || v == null) continue
-            val t = when (v) { is String -> "s"; is Int -> "i"; is Long -> "l"; is Float -> "f"; is Boolean -> "b"; else -> continue }
-            put(k, JSONObject().put("t", t).put("v", v))
+            val t = when (v) { is String -> "s"; is Int -> "i"; is Long -> "l"; is Float -> "f"; is Boolean -> "b"; is Set<*> -> "ss"; else -> continue }
+            put(k, JSONObject().put("t", t).put("v", if (v is Set<*>) org.json.JSONArray(v) else v))
         }
     }
 
-    private fun jsonToPrefs(j: JSONObject, p: SharedPreferences) {
+    internal fun jsonToPrefs(j: JSONObject, p: SharedPreferences) {
         val e = p.edit().clear()
         for (k in j.keys()) {
             val o = j.getJSONObject(k)
@@ -138,6 +139,7 @@ object Backup {
                 "l" -> e.putLong(k, o.getLong("v"))
                 "f" -> e.putFloat(k, o.getDouble("v").toFloat())
                 "b" -> e.putBoolean(k, o.getBoolean("v"))
+                "ss" -> e.putStringSet(k, o.getJSONArray("v").let { a -> (0 until a.length()).map { a.getString(it) }.toSet() })
             }
         }
         e.commit()

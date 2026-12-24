@@ -16,14 +16,14 @@ object Dxf2013 {
     /** Para el GEODATA: el sistema de las coordenadas del dibujo. */
     class Geo(val crs: Crs)
 
-    fun bytes(prims: List<Prim>, geo: Geo?, blocks: Map<Long, DxfBlocks.Info> = emptyMap()): ByteArray =
-        write(prims, geo, blocks).toByteArray(Charsets.UTF_8)
+    fun bytes(prims: List<Prim>, geo: Geo?, blocks: Map<Long, DxfBlocks.Info> = emptyMap(), units: Int = 6): ByteArray =
+        write(prims, geo, blocks, units).toByteArray(Charsets.UTF_8)
 
     /**
      * [blocks] (etapa 7): lo marcado con el id de un elemento ([Prim.el]) va en un bloque propio, insertado donde está y con sus
-     * atributos ([DxfBlocks]); sin [blocks] sale todo suelto, igual que antes.
+     * atributos ([DxfBlocks]); sin [blocks] sale todo suelto, igual que antes. [units]: las unidades del dibujo ($INSUNITS; 6 = metros).
      */
-    fun write(prims: List<Prim>, geo: Geo?, blocks: Map<Long, DxfBlocks.Info> = emptyMap()): String {
+    fun write(prims: List<Prim>, geo: Geo?, blocks: Map<Long, DxfBlocks.Info> = emptyMap(), units: Int = 6): String {
         val w = W()
         val blockEls = if (blocks.isEmpty()) emptyMap() else prims.filter { it.el != 0L && it.el in blocks }.groupBy { it.el }
         val loose = if (blockEls.isEmpty()) prims else prims.filter { it.el !in blockEls }
@@ -199,7 +199,7 @@ object Dxf2013 {
         w.g(9, "\$LTSCALE"); w.g(40, 1.0)
         w.g(9, "\$TEXTSTYLE"); w.g(7, "Standard")
         w.g(9, "\$CLAYER"); w.g(8, "0")
-        w.g(9, "\$INSUNITS"); w.i(70, 6)
+        w.g(9, "\$INSUNITS"); w.i(70, units)
         w.g(9, "\$MEASUREMENT"); w.i(70, 1)
         w.g(9, "\$LUNITS"); w.i(70, 2)
         w.g(9, "\$LUPREC"); w.i(70, 3)

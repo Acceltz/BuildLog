@@ -52,7 +52,7 @@ object PhotoCrop {
             val b = dec!!.decodeRegion(Rect(r[0], r[1], r[2], r[3]), null)
             dec.recycle()
             val tmp = File(f.path + ".recorte")
-            tmp.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            co.buildlog.app.writeImage(tmp, b, Bitmap.CompressFormat.JPEG, 95) // reemplaza la original: cortada no sirve
             b.recycle()
             val src = ExifInterface(f.path)
             val dst = ExifInterface(tmp.path)

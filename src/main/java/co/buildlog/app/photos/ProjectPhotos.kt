@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -222,8 +223,8 @@ fun ProjectPhotos(vm: MainVm, g: GroupE, modifier: Modifier = Modifier) {
     var viewing by remember { mutableStateOf<DcimNames.Photo?>(null) }
     val openReports = remember(reports, g.id) { reports.filter { it.groupId == g.id && !it.closed && it.deletedAt == 0L }.sortedByDescending { it.createdAt } }
     val forReport = chosen.filter { !DcimNames.isVideo(it.name) }
-    fun toReport(r: ReportE) { scope.launch { actions.attach(r, chosen) } }
-    fun newReport() { scope.launch { actions.newReportWith(g.id, chosen) } }
+    fun toReport(r: ReportE) { val ps = chosen; vm.viewModelScope.launch { actions.attach(r, ps) } }
+    fun newReport() { val ps = chosen; vm.viewModelScope.launch { actions.newReportWith(g.id, ps) } }
 
     Box(modifier) {
         Column(Modifier.fillMaxSize()) {

@@ -13,8 +13,8 @@ android {
         applicationId = "co.buildlog.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 46
-        versionName = "0.33.0"
+        versionCode = 47
+        versionName = "0.33.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Solo las bibliotecas nativas de los teléfonos (ARM): el mapa trae una grande por cada tipo de procesador.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -42,7 +42,8 @@ android {
     sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
     // Las bibliotecas nativas (el mapa, unos 19 MB) van comprimidas: la actualización que se baja de GitHub pesa ~12 MB menos.
     // Android las descomprime al instalar (solo las del procesador del teléfono), así que en el teléfono ocupa casi lo mismo.
-    packaging { jniLibs { useLegacyPackaging = true } }
+    // BouncyCastle (llega con PdfBox) trae 4 MB de tablas de cifrado que la app no usa (0.33.1).
+    packaging { jniLibs { useLegacyPackaging = true }; resources { excludes += "org/bouncycastle/pqc/**" } }
     // Pruebas que congelan lo de hoy: «-Ddorados.actualizar=true» reescribe a propósito los dorados (src/test/resources/dorados).
     // No cambia la app: solo pasa la opción a las pruebas del PC (docs/contexto/09-entorno-y-pruebas.md).
     testOptions {

@@ -90,8 +90,5 @@ class ProyectoTest {
     @Test fun dropbox_informesSinSubir() {
         // Solo cuentan los informes con algo adentro (los vacíos no se suben) y sin huella guardada.
         assertEquals(mapOf(1L to 2, 2L to 0), ProjectStats.unsent(listOf(10L to 1L, 11L to 1L, 12L to 1L, 20L to 2L), setOf(12L, 20L), listOf(1L, 2L)))
-        assertEquals("Dropbox: Obra · 2 informes sin subir", ProjectStats.cloudText("Obra", 2))
-        assertEquals("Dropbox: Obra · 1 informe sin subir", ProjectStats.cloudText("Obra", 1))
-        assertEquals("Dropbox: Obra", ProjectStats.cloudText("Obra", 0))
     }
 }

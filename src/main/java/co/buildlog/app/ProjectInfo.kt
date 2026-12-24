@@ -132,10 +132,6 @@ object ProjectStats {
         return groups.associateWith { by[it] ?: 0 }
     }
 
-    /** «Dropbox: <carpeta> · 2 informes sin subir». */
-    fun cloudText(folder: String, unsent: Int): String =
-        "Dropbox: $folder" + if (unsent > 0) " · " + n(unsent, "informe sin subir", "informes sin subir") else ""
-
     // ---------- 0.21: tarjeta del proyecto (Inicio y portada del proyecto) ----------
 
     /** Las cifras de la tarjeta: informes, fotos, hallazgos abiertos (en rojo) y planos. Cada una abre su pestaña del proyecto. */
@@ -172,7 +168,7 @@ object ProjectStats {
      * proyecto); nulo si ninguna tiene GPS.
      */
     fun near(rows: List<StationRow>, at: Double): Pair<Double, Double>? = rows.mapNotNull { r ->
-        val k = co.buildlog.app.sketch.Geom.parseAbscisa(r.station) ?: return@mapNotNull null
+        val k = co.buildlog.app.sketch.Geom.stationOf(r.station) ?: return@mapNotNull null
         if (r.lat == null || r.lon == null) null else Triple(kotlin.math.abs(k - at), r.lat, r.lon)
     }.minByOrNull { it.first }?.let { it.second to it.third }
 
@@ -209,7 +205,7 @@ object ProjectStats {
     }
 
     /** Las abscisas que se entienden, en metros. */
-    fun meters(stations: List<String>): List<Double> = stations.mapNotNull { co.buildlog.app.sketch.Geom.parseAbscisa(it) }
+    fun meters(stations: List<String>): List<Double> = stations.mapNotNull { co.buildlog.app.sketch.Geom.stationOf(it) }
 
     /** Portada del proyecto: una foto de DCIM/BuildLog, una foto de un informe o ninguna. */
     sealed class Cover {

@@ -250,7 +250,9 @@ object Sync {
         val failed = mutableListOf<String>()
         val lookups = HashMap<Long, Map<Long, ItemE>>() // una lectura por obra, no una por informe
         val tmp = File(c.cacheDir, "sync").apply { mkdirs() }
-        val reports = dao.allReports().sortedBy { it.id }
+        // De último, los que ya se cortaron (un PDF pesado con mala señal): si no, los livianos nunca subían (0.33.1).
+        val reports = dao.allReports().sortedWith(compareBy({ prefs.getInt("n_${it.id}", 0) }, { it.id }))
+        var cut: IOException? = null
         for (r in reports) {
             val g = groups[r.groupId]?.name ?: ""
             val items = dao.itemsOf(r.id)
@@ -274,9 +276,11 @@ object Sync {
             val pdf = File(tmp, "r${r.id}.pdf")
             var plans = emptyMap<String, co.buildlog.app.sketch.ReportPlan>()
             progress(c, "Subiendo «${r.title}»…")
+            prefs.edit().putInt("n_${r.id}", prefs.getInt("n_${r.id}", 0) + 1).apply()
             try {
                 // Los planos del informe (etapa 2) con su mapa de fondo; sin planos no hace nada.
                 plans = co.buildlog.app.sketch.ReportPlans.prepare(c, items, settings.paper)
+                val co = company(c) // la de este PDF: puede cambiar mientras sube
                 val ex = PdfExporter(c, settings)
                 ex.export(g, r, items, into = pdf, lookup = lookup, plans = plans)
                 // La carpeta con que se subió la vez pasada (o la de antes de la etapa 2): la nueva versión va ahí mismo.
@@ -287,12 +291,12 @@ object Sync {
                 // Más de 150 MiB (200 fotos en calidad Alta) va en trozos: Dropbox no lo recibe de una vez (etapa 4).
                 ChunkUpload.file(cloud, path, pdf)
                 // «w_»: el PDF subido dejó algo por fuera; se dice en cada resumen hasta que una versión nueva suba sin avisos.
-                prefs.edit().putString("h_${r.id}", fp).putString("d_${r.id}", folder).putLong("t_r${r.id}", System.currentTimeMillis())
+                prefs.edit().putString("h_${r.id}", fp).putString("d_${r.id}", folder).putLong("t_r${r.id}", System.currentTimeMillis()).remove("n_${r.id}").putString("c_${r.id}", co)
                     .apply { if (ex.notice() != null) putBoolean("w_${r.id}", true) else remove("w_${r.id}") }.apply()
                 uploaded++
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Dropbox.Conflict) { failed += r.title // Dropbox no acepta ESE archivo: los demás siguen (etapa 4)
-            } catch (e: IOException) { throw e // sin conexión o código anulado: se reintenta todo después
+            } catch (e: IOException) { cut = e; break // sin conexión o código anulado: se prueban los planos y se reintenta todo después
             } catch (e: Dropbox.Rejected) { throw e // Dropbox lleno: tampoco cabrán los demás
             } catch (e: Throwable) {
                 // Un informe que no se puede generar (p. ej. sin memoria) no frena a los demás; queda para el próximo intento.
@@ -303,6 +307,7 @@ object Sync {
             }
         }
         val pl = plans(c, t, cloud, all, links, projects, quiet, unlinked, failed)
+        cut?.let { throw it }
         val orphans = imported.orphans.mapNotNull { groups[it]?.name }
         val noticed = reports.filter { prefs.getBoolean("w_${it.id}", false) }.map { it.title }
         return Files(Result(uploaded, imported.created, orphans, unlinked.toList(), failed, plans = pl.first, plansLoose = pl.second,
@@ -586,10 +591,13 @@ object Sync {
                 ?: return "El proyecto «$g» no está vinculado a una carpeta del Dropbox del equipo. Vincúlalo en Equipo Dropbox."
             // La huella primero y después [fresh]: lo que llegue entre las dos hace que [fresh] dé falso (nunca una huella más nueva
             // que el PDF).
+            val co = company(c)
             val fp = if (plain) fingerprint(project + '\u0001' + g, r, dao.itemsOf(r.id), SettingsStore.load(c),
                 dao.itemsOfGroup(r.groupId).associateBy { it.id }).takeIf { fresh() } else null
             val prefs = p(c)
-            if (fp != null && prefs.getString("h_$rid", null) == fp) return "Este informe ya está en Dropbox, en $project"
+            // La empresa, la firma y el logo no van en la huella (cambiarlos volvería a subir todo), pero este PDF sí los trae: si cambiaron, sube.
+            val same = prefs.getString("c_$rid", null) ?: prefs.getString(COMPANY0, null)
+            if (fp != null && prefs.getString("h_$rid", null) == fp && (same == null || same == co)) return "Este informe ya está en Dropbox, en $project"
             // Como la sincronización: a la carpeta con que se subió este informe, o a Informes/<ingeniero> si es nuevo.
             val folder = TeamRules.reportFolder(project, t.member, prefs.getString("d_$rid", null), prefs.contains("h_$rid"))
             val now = System.currentTimeMillis()
@@ -598,13 +606,19 @@ object Sync {
             uploadJson(c, cl, path, r, dao, dao.itemsOf(r.id), group, project, t.member, now, pdfMatches = fp != null)
             ChunkUpload.file(cl, path, f)
             // El aviso de este PDF ya se vio en Exportar: el resumen de la sincronización deja de repetirlo.
-            if (fp != null) prefs.edit().putString("h_$rid", fp).putString("d_$rid", folder).remove("w_$rid").putLong("t_r$rid", now).apply()
+            if (fp != null) prefs.edit().putString("h_$rid", fp).putString("d_$rid", folder).remove("w_$rid").remove("n_$rid").putString("c_$rid", co).putLong("t_r$rid", now).apply()
             "Subido a Dropbox: " + folder.removePrefix("/").replace("/", " / ")
         } catch (e: Dropbox.AuthError) { "${e.message}. Pide un código nuevo al administrador."
         } catch (e: Dropbox.Rejected) { "Dropbox no lo aceptó: ${e.message}"
         } catch (e: Dropbox.Conflict) { e.message ?: "Dropbox no aceptó el archivo"
         } catch (e: IOException) { "Sin conexión con Dropbox: ${e.message}" }
     }
+
+    /** Los datos de la empresa con que salió un PDF, en corto. */
+    private fun company(c: Context) = (CompanyStore.load(c).toString() + CompanyStore.images(c).map { it.lastModified() / 2000 }).hashCode().toString() // la copia (.zip) guarda la fecha de a 2 segundos
+    /** Los de cuando se instaló la 0.33.1: con ellos se comparan los informes que subieron antes de anotarlo en cada uno («c_»). */
+    private const val COMPANY0 = "c_base"
+    fun rememberCompany(c: Context) { val s = p(c); if (!s.contains(COMPANY0)) s.edit().putString(COMPANY0, company(c)).apply() }
 
     /**
      * La clave del informe [rid] para la oficina: al azar, una por informe y para siempre (el número se repite entre teléfonos). Se crea

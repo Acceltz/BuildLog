@@ -291,6 +291,9 @@ object Directory {
         return folders.filter { TeamRules.norm(it) in mine }
     }
 
+    /** Mientras el directorio no llega (código nuevo o recién unido): solo las carpetas que este teléfono ya tenía ([linked]), no las de toda la empresa. */
+    fun waiting(folders: List<String>, linked: Collection<String>): List<String> = linked.map { TeamRules.norm(it) }.toSet().let { l -> folders.filter { TeamRules.norm(it) in l } }
+
     /** Dirección para descargar el archivo de un enlace compartido de Dropbox (con dl=1), o nulo si no es un enlace https de dropbox.com. */
     fun downloadUrl(link: String): String? = try {
         val u = java.net.URI(link.trim())

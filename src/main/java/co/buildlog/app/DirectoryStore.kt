@@ -169,5 +169,9 @@ object Access {
 
     /** De las carpetas de Dropbox, las que le tocan: ninguna mientras falte identificarse. La prueba con datos de ejemplo no cuenta aquí. */
     fun projects(c: Context, folders: List<String>): List<String> =
-        if (DirectoryStore.gated(c)) emptyList() else Directory.projects(DirectoryStore.person(c), folders)
+        when {
+            DirectoryStore.gated(c) -> emptyList()
+            DirectoryStore.person(c) == null && TeamStore.load(c)?.let { it.dir.isNotBlank() && !it.admin } == true -> Directory.waiting(folders, Projects.links(c).values)
+            else -> Directory.projects(DirectoryStore.person(c), folders)
+        }
 }

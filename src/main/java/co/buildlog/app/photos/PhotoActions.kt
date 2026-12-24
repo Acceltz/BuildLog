@@ -80,7 +80,7 @@ class PhotoActions internal constructor(private val ctx: Context, private val vm
     /** Compartir: si alguna tiene copia con marca, pregunta con cuál; si no, comparte de una vez. */
     fun share(ps: List<DcimNames.Photo>) { if (ps.any { it.twin != null }) sharing = ps else sharePhotos(ctx, ps.map { Uri.parse(it.uri) }) }
 
-    /** Agrega [ps] al informe [r] (los videos no entran) y avisa. */
+    /** Agrega [ps] al informe [r] (los videos no entran) y avisa. Con vm.viewModelScope, no con el de la pantalla: al cambiar de pestaña se cortaba a la mitad. */
     suspend fun attach(r: ReportE, ps: List<DcimNames.Photo>) {
         busy = true
         val n = PhotoLibrary.attach(ctx, r.id, ps, vm::importShot)
@@ -93,11 +93,12 @@ class PhotoActions internal constructor(private val ctx: Context, private val vm
     /** Informe nuevo del proyecto [gid] con [ps] adentro; lo abre. */
     suspend fun newReportWith(gid: Long, ps: List<DcimNames.Photo>) {
         busy = true
+        val from = vm.screen
         val r = vm.newReport(gid)
         val n = PhotoLibrary.attach(ctx, r.id, ps, vm::importShot)
         busy = false
         onDone("Informe «${r.title}» creado con ${count(n)}" + if (ps.any { DcimNames.isVideo(it.name) }) " (los videos no van a los informes)" else "")
-        vm.go(Screen.Report(r.id))
+        if (vm.screen == from) vm.go(Screen.Report(r.id)) // si ya está en otra cosa, no se le cambia la pantalla
     }
 
     @Composable

@@ -63,29 +63,35 @@ fun ItemEditor(vm: MainVm, item: ItemE) {
     val kids = all.filter { it.type == "photo" && it.parentId == item.id }.sortedBy { it.position }
     val gps = if (noGps || item.lat == null || item.lon == null) null else item.lat to item.lon
     val kindName = when (item.type) { "photo" -> "foto"; "table" -> "tabla"; "sketch" -> "plano"; else -> "texto" }
-    val split = remember { SplitState() }
+    // Sobrevive a tomar una foto, a «Del proyecto» y a que Android cierre la app: lo dictado sin repartir vuelve como una sola frase «Aquí».
+    val split = rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<SplitState, String>({ if (it.pieces.isEmpty()) "" else it.said },
+        { s -> SplitState().apply { if (s.isNotEmpty()) { said = s; pieces = listOf(VoiceSplit.Piece(s, item.id)) } } })) { SplitState() }
     val splitOn = remember { SplitPrefs.on(ctx) }
 
-    fun edited() = item.copy(title = title, body = body, note = note, station = station.trim(), status = status,
+    // Lo dictado que espera en «Así lo repartiría» también cuenta: al salir queda en este texto (como «Todo aquí»), no se pierde.
+    fun bodyNow() = if (split.pieces.isEmpty()) body else Limits.cut(VoiceSplit.join(body, split.said), Limits.BODY)
+    fun settle() { body = bodyNow(); split.pieces = emptyList() }
+    fun edited() = item.copy(title = title, body = bodyNow(), note = note, station = station.trim(), status = status,
         kind = if (status.isEmpty()) "" else kind, lat = gps?.first, lon = gps?.second, beforeId = beforeId, address = address.trim(),
         alt = if (gps == null) null else item.alt)
     val changed = !readOnly && edited() != item
-    fun save() { if (changed) vm.saveItem(edited()) }
-    fun draftNow() = mapOf("title" to title, "body" to body, "note" to note, "station" to station, "address" to address)
+    fun save() { if (changed) { settle(); vm.saveItem(edited()) } }
+    fun draftNow() = mapOf("title" to title, "body" to bodyNow(), "note" to note, "station" to station, "address" to address)
     // Antes de dictar, la cámara o la galería se escribe el borrador, no el elemento (etapa 4, hallazgo 20): si Android cierra
     // la app encima, lo escrito vuelve, y «Descartar» sigue devolviendo lo de antes (antes ya se había guardado y se perdía).
     fun keepDraft() { if (changed) Drafts.write(drafts, "item", item.id, draftNow()) }
-    // Un texto que quedó sin nada (p. ej. «+ Texto» y salir sin escribir) no se deja en el informe.
-    fun empty() = item.type == "text" && item.title.isBlank() && item.body.isBlank() && title.isBlank() && body.isBlank() && kids.isEmpty()
+    // Un texto que quedó sin nada (p. ej. «+ Texto» y salir sin escribir) no se deja en el informe. Un hallazgo o una abscisa sin texto sí.
+    fun empty(i: ItemE) = Leftovers.empty(i) && kids.isEmpty()
     var left by remember { mutableStateOf(false) }
     fun leave(keep: Boolean) {
-        if (keep) save()
-        if (!readOnly && empty()) vm.deleteItem(item)
+        val gone = !readOnly && empty(item) && (!keep || empty(edited()))
+        if (keep && !gone) save()
+        if (gone) vm.deleteItem(item)
         left = true; Drafts.clear(drafts, "item", item.id) // guardado o descartado: ya no hay borrador
         vm.back()
     }
     // El borrador se escribe medio segundo después del último cambio y se borra cuando no hay nada sin guardar.
-    LaunchedEffect(changed, title, body, note, station, address) {
+    LaunchedEffect(changed, title, body, note, station, address, split.pieces) {
         if (left) return@LaunchedEffect
         if (!changed) Drafts.clear(drafts, "item", item.id)
         else {
@@ -134,7 +140,7 @@ fun ItemEditor(vm: MainVm, item: ItemE) {
                     // Con el interruptor apagado no se usa en absoluto (ni para mostrar la tarjeta).
                     fun parts() = VoiceSplit.parts(all, item.reportId, VoiceSplit.Part(item.id, "text", title, body))
                     TextBox(body, { body = it }, "Texto", Limits.BODY, singleLine = false, minLines = 6, voice = true, readOnly = readOnly,
-                        onDictated = if (splitOn) { said -> split.dictated(said, parts(), item.id, body) { body = it } } else null,
+                        onDictated = if (splitOn) { said -> settle(); split.dictated(said, parts(), item.id, body) { body = it } } else null,
                         beforeDictation = { keepDraft() })
                     if (splitOn) SplitCard(split, vm, all, parts(), item.id, body) { body = it }
                 }

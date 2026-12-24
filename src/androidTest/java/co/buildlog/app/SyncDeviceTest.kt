@@ -252,6 +252,24 @@ class SyncDeviceTest {
         assertEquals(setOf(clave), cloud.fichas.filter { "/Uno - " in it }.map { org.json.JSONObject(String(cloud.bytes.getValue(it), Charsets.UTF_8)).getJSONObject("informe").getString("clave") }.toSet())
     }
 
+    /** 0.33.1: con mala señal, el informe que se cortó va de último y no frena a los livianos. */
+    @Test fun elQueSeCorto_vaDeUltimo() = runBlocking {
+        val g = group("PROYECTO CRA 9"); report(g, "Pesado"); report(g, "Liviano")
+        val cloud = FakeCloud(mutableListOf("PROYECTO CRA 9")); cloud.uploadsLeft = 1 // la ficha del primero, y se cae la red en su PDF
+        runCatching { sync(cloud) }; assertTrue(cloud.uploads.isEmpty())
+        cloud.uploadsLeft = -1; assertEquals(2, sync(cloud).uploaded)
+        assertTrue(cloud.uploads.toString(), "Liviano" in cloud.uploads[0] && "Pesado" in cloud.uploads[1]); assertEquals(0, sync(cloud).uploaded)
+    }
+
+    /** 0.33.1: corregir el NIT y volver a generar decía «ya está en Dropbox» y allá seguía el PDF viejo. */
+    @Test fun cambiarLaEmpresa_subeElPdfDeNuevo_soloAMano() = runBlocking {
+        val g = group("PROYECTO CRA 9"); val r = report(g, "Informe"); val cloud = FakeCloud(mutableListOf("PROYECTO CRA 9")); sync(cloud)
+        val f = File(c.cacheDir, "x.pdf"); PdfExporter(c, SettingsStore.load(c)).export("PROYECTO CRA 9", dao.report(r)!!, dao.itemsOf(r), into = f)
+        suspend fun sube() = Sync.uploadExport(c, r, f, plain = true, dao = dao, team = team, cloud = cloud)
+        assertTrue(sube().startsWith("Este informe ya está")); CompanyStore.save(c, CompanyInfo(name = "Constructora", nit = "900"))
+        assertEquals("la automática no vuelve a subir todo", 0, sync(cloud).uploaded); assertTrue(sube().startsWith("Subido")); assertEquals(2, cloud.uploads.size); assertTrue(sube().startsWith("Este informe ya está"))
+    }
+
     @Test fun informeEditado_seSubeOtraVezComoArchivoNuevo() = runBlocking {
         val g = group("PROYECTO CRA 9")
         val r = report(g, "Informe")

@@ -124,7 +124,7 @@ class DwgLector024Test {
             val mb = body.toByteArray()
             val size = mb.size + 2
             val handles = byteArrayOf((size ushr 8).toByte(), size.toByte()) + mb + byteArrayOf(0, 0, 0, 2, 0, 0)
-            return DwgSections(Ver.R2000, 0, header, cls, handles, ArrayBytes(objs.toByteArray()))
+            return DwgSections(Ver.R2000, header, cls, handles, ArrayBytes(objs.toByteArray()))
         }
     }
 
@@ -490,7 +490,7 @@ class DwgLector024Test {
             val b = if (k % 4 == 0) objs.copyOf(rnd.nextInt(1, objs.size)) else objs.copyOf().also { a ->
                 repeat(1 + rnd.nextInt(12)) { val i = rnd.nextInt(a.size); a[i] = rnd.nextInt(256).toByte() }
             }
-            try { DwgReader.parse(DwgSections(base.ver, 0, base.header, base.classes, base.handles, ArrayBytes(b))) }
+            try { DwgReader.parse(DwgSections(base.ver, base.header, base.classes, base.handles, ArrayBytes(b))) }
             catch (e: DxfError) { }
             catch (e: Throwable) { throw AssertionError("caso $k: $e", e) }
         }

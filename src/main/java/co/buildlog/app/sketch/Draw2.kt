@@ -219,26 +219,9 @@ object Draw2 {
         return p.filterIndexed { i, _ -> keep[i] }
     }
 
-    /** Distancia y rumbo de [a] a [b] para «Medir › Distancia». */
-    fun distanceText(a: P, b: P, u: LenUnit = LenUnit.M): String {
-        val d = b - a
-        val az = (Math.toDegrees(atan2(d.x, d.y)) + 360) % 360
-        return "Distancia: ${u.fmt(d.len())}\nΔE ${u.fmt(d.x)} · ΔN ${u.fmt(d.y)}\nAzimut ${Geom.num(az, 2)}° (desde el norte)"
-    }
-
-    /** Área y perímetro de un contorno cerrado. */
-    fun areaText(p: List<P>): String {
-        val q = Geom.clean(p)
-        if (q.size < 3) return "Toca al menos tres puntos"
-        val per = (q.indices).sumOf { (q[(it + 1) % q.size] - q[it]).len() }
-        return "Área: ${Geom.num(abs(shoelace(q)))} m² (${Geom.num(abs(shoelace(q)) / 10000, 4)} ha)\nPerímetro: ${Geom.num(per)} m"
-    }
-
     /** El ángulo en [v] entre [a] y [b] (el menor, en grados). */
     fun angleDeg(v: P, a: P, b: P): Double {
         val x = (a - v).dot(b - v); val y = (a - v).let { u -> u.x * (b - v).y - u.y * (b - v).x }
         return Math.toDegrees(abs(atan2(y, x)))
     }
-
-    @Suppress("unused") private fun hyp(a: Double, b: Double) = hypot(a, b) + sqrt(0.0) + tan(0.0)
 }

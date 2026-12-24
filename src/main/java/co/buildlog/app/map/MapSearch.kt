@@ -68,7 +68,7 @@ object MapSearch {
 
     /** Las fotos con la abscisa [k] escrita (a menos de medio metro) o, si ninguna, las que están a [NEAR] m o menos, la más cercana primero. */
     fun byStation(pins: List<Pin>, k: Double): List<Pin> {
-        val with = pins.mapNotNull { p -> Geom.parseAbscisa(p.station)?.takeIf { p.station.contains('+') }?.let { p to abs(it - k) } }
+        val with = pins.mapNotNull { p -> Geom.stationOf(p.station)?.takeIf { p.station.contains('+') }?.let { p to abs(it - k) } }
         val exact = with.filter { it.second < 0.5 }
         val use = if (exact.isNotEmpty()) exact else with.filter { it.second <= NEAR }.sortedBy { it.second }
         return use.map { it.first }.take(MAX)

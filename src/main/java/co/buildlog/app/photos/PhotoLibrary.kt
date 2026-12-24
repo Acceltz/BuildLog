@@ -40,7 +40,7 @@ object PhotoLibrary {
         // ni si no se vio ningún video (la consulta de videos pudo fallar).
         val keepVideos = Build.VERSION.SDK_INT >= 33 || entries.none { DcimNames.isVideo(it.name) }
         val keep = if (keepVideos) rows.filter { DcimNames.isVideo(it.name) }.map { it.id }.toSet() else emptySet()
-        if (j.stale.isNotEmpty() && canReadAll(c)) j.stale.filter { it !in keep }.takeIf { it.isNotEmpty() }?.let { dao.delete(it) }
+        if (j.stale.isNotEmpty() && canReadAll(c)) j.stale.filter { it !in keep }.takeIf { it.isNotEmpty() }?.chunked(500)?.forEach { dao.delete(it) } // Android 10 y 11 aceptan máximo 999 por orden
         j.photos
     }
 
@@ -184,5 +184,5 @@ object PhotoLibrary {
     }
 
     /** Después de borrarlas: olvida sus filas. */
-    suspend fun forget(c: Context, ps: List<DcimNames.Photo>) = withContext(Dispatchers.IO) { shots(c).delete(ps.mapNotNull { it.shot?.id }) }
+    suspend fun forget(c: Context, ps: List<DcimNames.Photo>) = withContext(Dispatchers.IO) { ps.mapNotNull { it.shot?.id }.chunked(500).forEach { shots(c).delete(it) } }
 }

@@ -206,4 +206,48 @@ class SketchPlanTest {
         assertTrue(r.isFailure)
         assertEquals(0, dir.listFiles()!!.size)
     }
+
+    /** 0.33.1: ubicar con dos puntos un plano recién abierto corría lo que ya estaba en su sitio (puntos de GPS, ejes). */
+    @Test fun ubicarUnPlanoRecienAbierto_noMueveLoQueYaEstaba() {
+        val gps = El(1, Kind.POINT, listOf(P(100_500.0, 110_500.0)), "GPS")
+        val e = ed(Sketch("a", "M", geo = true, epsg = 6247, els = listOf(gps)))
+        e.attachPlan(base.copy(how = How.MANUAL, epsg = 0), 6247)
+        e.commit(e.sk.copy(els = e.sk.els + El(2, Kind.POINT, listOf(P(100_600.0, 110_600.0)), "Sobre el plano")))
+        e.placePlan(How.POINTS, 0, Fit(P(0.0, 0.0), P(10.0, 0.0), 1.0, 0.0), 6247)
+        near(e.sk.els[0].pts.single(), P(100_500.0, 110_500.0), 1e-9); near(e.sk.els[1].pts.single(), P(100_610.0, 110_600.0), 1e-9)
+        // Otra versión del mismo plano en el mismo sitio: lo dibujado encima sigue siendo suyo; el GPS, no.
+        e.attachPlan(e.sk.base!!.copy(file = "v2"), 6247, same = true); e.placePlan(How.POINTS, 0, Fit(P(0.0, 0.0), P(20.0, 0.0), 1.0, 0.0), 6247)
+        near(e.sk.els[0].pts.single(), P(100_500.0, 110_500.0), 1e-9); near(e.sk.els[1].pts.single(), P(100_620.0, 110_600.0), 1e-9)
+        // Una copia de lo fijo tampoco se mueve con el plano; un plano equivocado que se deshace no cambia nada.
+        e.sel = 1; e.copyTargets(P(5.0, 0.0)); e.sel = null; e.clearPick()
+        e.attachPlan(base.copy(file = "malo", fit = Fit(P(0.0, 0.0), P(7.0, 7.0), 1.0, 0.0)), 6247); e.undo()
+        e.placePlan(How.POINTS, 0, Fit(P(0.0, 0.0), P(30.0, 0.0), 1.0, 0.0), 6247)
+        assertEquals(listOf(100_500.0, 100_630.0, 100_505.0), e.sk.els.map { Math.round(it.pts.single().x * 1000) / 1000.0 })
+    }
+
+    /** 0.33.1: al escoger otro sistema para el plano, lo que ya estaba conserva su sitio en el mapa, no sus números. */
+    @Test fun cambiarElSistemaDelPlano_noMueveLoQueYaEstabaDelMapa() {
+        val e = ed(Sketch("a", "M", geo = true, epsg = 3116, els = listOf(El(1, Kind.POINT, listOf(P(1_000_500.0, 1_000_500.0)), "GPS"))))
+        fun ll() = e.sk.els.single().pts.single().let { Proj.inverse(e.sk.crs, it.x, it.y) }
+        val antes = ll(); e.attachPlan(base.copy(epsg = 3116), 3116); e.placePlan(How.GUESS, 3115, Fit.ID, 3115)
+        assertEquals(3115, e.sk.epsg); assertEquals(antes[0], ll()[0], 1e-8); assertEquals(antes[1], ll()[1], 1e-8)
+    }
+
+    /** 0.33.1: «Deshacer» una línea volvía a prender las capas apagadas y cambiaba contra qué se compara lo construido. */
+    @Test fun deshacer_noTocaComoSeVeElPlano() {
+        val e = ed(Sketch("a", "M", geo = true, epsg = 6247, base = base))
+        e.commit(e.sk.copy(els = listOf(El(1, Kind.POINT, listOf(P(1.0, 1.0)), "P1"))))
+        e.planLook(e.sk.base!!.copy(vis = mapOf("EJES" to false), freeze = setOf("COTAS"), alpha = 0.3f, built = mapOf("Base" to "s:0:Base")))
+        val ve = e.sk.base!!
+        e.undo(); assertTrue(e.sk.els.isEmpty()); assertEquals(ve, e.sk.base); e.redo(); assertEquals(1, e.sk.els.size); assertEquals(ve, e.sk.base)
+        e.removePlan(); e.undo(); assertEquals("quitar el plano sí se deshace", ve, e.sk.base)
+    }
+
+    /** 0.33.1: el DXF para devolver decía metros aunque el plano fuera en milímetros. */
+    @Test fun devolver_enLasUnidadesDelPlano() {
+        fun u(k: Double) = PlanExport.units(Sketch("a", "M", geo = true, epsg = 6247, base = base.copy(fit = Fit(P(0.0, 0.0), P(0.0, 0.0), k * 0.6, k * 0.8))))
+        assertEquals(listOf(6, 4, 5, 2, 1, 0), listOf(1.0, 0.001, 0.01, 0.3048, 0.0254, 0.5).map(::u)); assertEquals(6, PlanExport.units(Sketch("a", "M")))
+        val s = Sketch("a", "M", geo = true, epsg = 6247, els = listOf(El(1, Kind.LINE, listOf(P(0.0, 0.0), P(1.0, 0.0)), "L")), base = base.copy(fit = Fit(P(0.0, 0.0), P(0.0, 0.0), 0.001, 0.0)))
+        assertTrue(Regex("\\\$INSUNITS\\s+70\\s+4\\s").containsMatchIn(String(PlanExport.bytes(s))))
+    }
 }

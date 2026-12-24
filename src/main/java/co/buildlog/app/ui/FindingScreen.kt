@@ -125,15 +125,6 @@ object FichaHallazgo {
         if (l.marked || l.at <= 0) "" else listOf(l.by.trim(), Fmt.ago(l.at)).filter { it.isNotEmpty() }.joinToString(" · ")
 
     /**
-     * El informe donde entra la foto de después: el de [preferred] si está abierto; si no, el abierto más reciente del proyecto
-     * ([reports]: los del proyecto); nulo si no hay ninguno abierto.
-     */
-    fun reportForAfter(preferred: Long, reports: List<ReportE>): ReportE? {
-        val open = reports.filter { !it.closed && it.deletedAt == 0L }
-        return open.firstOrNull { it.id == preferred } ?: open.maxByOrNull { it.createdAt }
-    }
-
-    /**
      * A qué informes puede ir la foto de después (0.23): solo el de [preferred] si está abierto; si no, los abiertos del proyecto
      * ([reports]: los del proyecto), el más nuevo primero. Uno: va directo; varios: se pregunta cuál; ninguno: hay que crear uno.
      */

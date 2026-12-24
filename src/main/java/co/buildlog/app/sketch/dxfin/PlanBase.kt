@@ -69,9 +69,9 @@ object PlanBaseJson {
     fun write(b: PlanBase): JSONObject {
         val f = b.fit
         val o = JSONObject().put("file", b.file).put("name", b.name).put("how", key(b.how)).put("epsg", b.epsg)
-            .put("fit", JSONArray(listOf(f.p0.x, f.p0.y, f.w0.x, f.w0.y, f.ar, f.ai)))
+            .put("fit", JSONArray(listOf(f.p0.x, f.p0.y, f.w0.x, f.w0.y, f.ar, f.ai).map { it + 0.0 }))
             .put("alpha", b.alpha.toDouble())
-        b.box?.let { o.put("box", JSONArray(it)) }
+        b.box?.let { l -> o.put("box", JSONArray(l.map { it + 0.0 })) }
         if (b.vis.isNotEmpty()) o.put("vis", JSONObject().apply { b.vis.forEach { (k, v) -> put(k, v) } })
         // Solo si hay algo: los planos de antes escriben el mismo JSON de siempre.
         if (b.lock.isNotEmpty()) o.put("lock", JSONArray(b.lock.toList()))

@@ -52,7 +52,7 @@ object MarkedCopy {
         val bmp = render(c, Uri.parse(shot.uri), lines, st) ?: return null
         val f = File(File(c.cacheDir, "camera").apply { mkdirs() }, "marca_${System.nanoTime()}.jpg")
         return try {
-            f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            co.buildlog.app.writeImage(f, bmp, Bitmap.CompressFormat.JPEG, 92)
             runCatching { ExifData.write(f, ExifData.tags(shot.takenAt, shot.lat, shot.lon, shot.alt, shot.heading, shot.title)) }
             f
         } catch (e: Exception) { f.delete(); null } finally { bmp.recycle() }

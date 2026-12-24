@@ -47,28 +47,10 @@ fun StatusBadge(status: String) {
         modifier = Modifier.background(Color(Finding.color(status)), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
 }
 
-/** Tipo de hallazgo («SST · Trabajo en alturas sin protección»). */
-@Composable
-fun KindText(kind: String) {
-    if (kind.isNotEmpty()) Text("Tipo: " + Finding.kindLabel(kind), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-}
-
 /**
- * Tipo de hallazgo: los de cada componente (primero los de las etiquetas del informe) o uno escrito a mano.
- * [tags]: etiquetas del informe, para ordenar los componentes.
+ * Tipo de hallazgo: los de cada componente (primero los de las etiquetas del informe, [tags]) o uno escrito a mano. [onClose] al escoger
+ * o cancelar.
  */
-@Composable
-fun KindPicker(kind: String, tags: List<String>, onChange: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(if (kind.isEmpty()) "Sin tipo" else Finding.kindLabel(kind), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        TextButton(onClick = { open = true }) { Text(if (kind.isEmpty()) "Elegir tipo" else "Cambiar") }
-        if (kind.isNotEmpty()) TextButton(onClick = { onChange("") }) { Text("Quitar") }
-    }
-    if (open) KindDialog(kind, tags, onChange) { open = false }
-}
-
-/** El cuadro de [KindPicker] solo (lo abre también la ficha del hallazgo desde su ⋮): [onClose] al escoger o cancelar. */
 @Composable
 fun KindDialog(kind: String, tags: List<String>, onChange: (String) -> Unit, onClose: () -> Unit) {
     val comps = Access.components(LocalContext.current).sortedBy { if (it.key in tags) 0 else 1 }
@@ -106,35 +88,6 @@ fun KindDialog(kind: String, tags: List<String>, onChange: (String) -> Unit, onC
         },
         confirmButton = {}, dismissButton = { TextButton(onClick = onClose) { Text("Cancelar") } })
 }
-
-/** Lo de campo que se ve en la tarjeta del elemento: hallazgo, abscisa, GPS y de qué foto es seguimiento. */
-@Composable
-fun ItemFieldInfo(vm: MainVm, i: ItemE) {
-    val ctx = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(vertical = 3.dp)) {
-        StatusBadge(i.status)
-        KindText(i.kind)
-        if (i.station.isNotBlank()) Text("${vm.settings.stationLbl()}: ${i.station}", style = MaterialTheme.typography.bodyMedium)
-        if (i.lat != null && i.lon != null) Text("GPS: " + Geo.fmt(i.lat, i.lon), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        // La foto «antes» (puede ser de otro informe del proyecto): nulo mientras se lee; vacío si ya no existe.
-        val bs = if (i.beforeId == 0L) null else rememberDb(i.beforeId) { liveItem(i.beforeId).map { listOfNotNull(it) } }
-        if (bs != null) {
-            val b = bs.firstOrNull()
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (b != null) CoverThumb(b, Modifier.size(44.dp))
-                Text(if (b == null) "Seguimiento de una foto que ya no existe"
-                    else "Después de: «${b.title.ifBlank { "foto" }}» (${Fmt.short(ItemShare.date(ctx, b))})",
-                    style = MaterialTheme.typography.bodySmall)
-            }
-        }
-    }
-}
-
-/** Selector de estado de hallazgo: No / Abierto / En proceso / Cerrado. */
-@Composable
-fun StatusChips(v: String, f: (String) -> Unit) =
-    Chips(listOf("" to "No es hallazgo") + Finding.all.map { it to Finding.label(it) }, v, f)
 
 /** Escoger una foto del grupo (obra) como «antes». [exclude]: la propia foto. */
 @Composable

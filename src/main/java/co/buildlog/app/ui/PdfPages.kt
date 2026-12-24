@@ -28,8 +28,6 @@ object PdfPages {
         else -> 4
     }
 
-    fun photoPages(photos: Int, perPage: Int): Int = if (photos <= 0) 0 else (photos + perPage - 1) / perPage
-
     fun estimate(cover: Boolean, texts: Int, photos: Int, layout: String, findings: Int = 0, findingsTable: Boolean = false,
                  plans: Int = 0): List<Page> {
         val out = ArrayList<Page>()

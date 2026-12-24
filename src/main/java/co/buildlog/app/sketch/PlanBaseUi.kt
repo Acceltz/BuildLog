@@ -497,10 +497,10 @@ suspend fun importPlan(c: Context, uri: Uri, ed: Ed, st: PlanState, me: Location
         lines += "El plano trae una superficie «${a.name}»: la que armaste con puntos medidos se llama ahora «${b.name}»."
     if (gone > 0) lines += "Los cambios y las superficies armadas que tenía el plano anterior ($gone) no pasan a este. Si los necesitas, toca «Deshacer» antes de salir."
     if (same != null) {
-        ed.attachPlan(same.copy(file = id0, name = name, box = box, edits = keep), ed.sk.epsg)
+        ed.attachPlan(same.copy(file = id0, name = name, box = box, edits = keep), ed.sk.epsg, same = true)
         lines += "Quedó donde lo tenías ubicado."
     } else if (placed == null && near != null) {
-        ed.attachPlan(PlanBase(id0, name, near.how, near.epsg, near.fit, box, edits = keep, roles = near.roles, built = near.built), ed.sk.epsg)
+        ed.attachPlan(PlanBase(id0, name, near.how, near.epsg, near.fit, box, edits = keep, roles = near.roles, built = near.built), ed.sk.epsg, same = true)
         lines += "Quedó con la ubicación del plano anterior. Si no coincide, ubícalo con dos puntos."
     } else if (placed != null) {
         val how = if (geo?.placement != null) How.GEODATA else How.GUESS

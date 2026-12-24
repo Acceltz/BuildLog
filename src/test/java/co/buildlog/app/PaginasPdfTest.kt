@@ -33,7 +33,6 @@ class PaginasPdfTest {
         assertEquals(6, photoPages("SIDE"))
         assertEquals(4, photoPages("THREE"))
         // el diseño de 6 por página, si algún día existe, se pide por número
-        assertEquals(2, PdfPages.photoPages(12, 6))
     }
 
     @Test fun laUltimaPaginaDeFotosPuedeQuedarMediaVacia() {

@@ -41,10 +41,6 @@ object EditOps {
         return e.copy(pts = e.pts.map(::f), rot = if (boxy(e.kind)) norm(2 * th - e.rot) else e.rot)
     }
 
-    /** Se le puede sacar una paralela. */
-    fun canOffset(k: Kind) = k == Kind.LINE || k == Kind.PLINE || k == Kind.FREE || k == Kind.AXIS || k == Kind.CIRCLE || k == Kind.ARC ||
-        k == Kind.RECT || k == Kind.CLOUD
-
     /**
      * Paralela de [e] a [d] metros, del lado de [side]. Nula si no se puede (tipo sin paralela, o un círculo o rectángulo que
      * quedaría sin tamaño). La de un eje sale como polilínea (no lleva su abscisado).

@@ -86,6 +86,7 @@ class MainActivity : FragmentActivity() {
             setContent { NoSpaceScreen() }
             return
         }
+        Sync.rememberCompany(this)
         Sync.schedule(this) // p. ej. tras restaurar una copia con equipo
         DirectoryStore.refresh(this) // cada vez que abre la app busca el directorio del equipo
         Reminders.schedule(this) // por si cambió la hora del teléfono o se restauró una copia
@@ -118,14 +119,16 @@ class MainActivity : FragmentActivity() {
                     val known = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.listSaver(
                         save = { it.toList() }, restore = { it.toMutableSet() })) { mutableSetOf<String>() }
                     val key = vm.screen.toString()
+                    // Anotador: la última lista de fotos, fuera del estado de cada pantalla. Al pasar a la foto siguiente la consulta nueva
+                    // tarda un instante y, sin esto, la pantalla entera quedaba en blanco (etapa 4). Al salir del anotador se suelta: al volver
+                    // a la misma foto salían los dibujos de antes de guardar, y guardar otra vez borraba los últimos (0.33.1).
+                    val lastBeside = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<ItemE>>(emptyList()) }
                     LaunchedEffect(key) {
+                        if (vm.screen !is Screen.Annotate) lastBeside.value = emptyList()
                         val alive = vm.alive().map { it.toString() }.toSet()
                         known.filter { it !in alive }.forEach { holder.removeState(it); known.remove(it) }
                         known += key
                     }
-                    // Anotador: la última lista de fotos, fuera del estado de cada pantalla. Al pasar a la foto siguiente la consulta nueva
-                    // tarda un instante y, sin esto, la pantalla entera quedaba en blanco (etapa 4).
-                    val lastBeside = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<ItemE>>(emptyList()) }
                     AppFrame(vm, cam) { holder.SaveableStateProvider(key) { when (val s = vm.screen) {
                         Screen.Home -> HomeScreen(vm)
                         is Screen.Group -> GroupScreen(vm, s.id)

@@ -114,7 +114,6 @@ object CamWb {
         "CLOUDY" to android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT,
         "FLUO" to android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT,
         "INCAND" to android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT)
-    val NAMES = mapOf("AUTO" to "Automático", "DAY" to "Soleado", "CLOUDY" to "Nublado", "FLUO" to "Fluorescente", "INCAND" to "Bombillo")
 
     /** Los que tiene la cámara (siempre al menos AUTO). */
     fun available(cam: androidx.camera.core.Camera): List<String> = try {

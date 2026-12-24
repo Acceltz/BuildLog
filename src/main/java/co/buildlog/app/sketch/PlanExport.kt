@@ -29,6 +29,9 @@ object PlanExport {
         return Proj.byEpsg(b.epsg).takeIf { it.tm && it.epsg == s.epsg }?.let { Dxf2013.Geo(it) }
     }
 
+    /** Las unidades del plano recibido, por su escala: si se dice «metros» y va en milímetros, AutoCAD lo inserta 1.000 veces más grande. 0: ninguna conocida. */
+    fun units(s: Sketch): Int = (s.base?.fit?.scale ?: 1.0).let { k -> listOf(1.0 to 6, 0.001 to 4, 0.01 to 5, 0.3048 to 2, 0.0254 to 1).firstOrNull { (u, _) -> kotlin.math.abs(k / u - 1) <= 0.02 }?.second ?: 0 }
+
     fun bytes(s: Sketch, blocks: Boolean = false): ByteArray =
-        Dxf2013.bytes(prims(s, blocks), geo(s), if (blocks) DxfBlocks.of(s) else emptyMap())
+        Dxf2013.bytes(prims(s, blocks), geo(s), if (blocks) DxfBlocks.of(s) else emptyMap(), units(s))
 }
