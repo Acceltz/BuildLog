@@ -226,28 +226,13 @@ class MainVm(app: Application, private val state: androidx.lifecycle.SavedStateH
         screen = stack.removeAt(stack.size - 1); keep(); return true
     }
 
-    /** Candado de [claimCamera]; antes del init: su recuperación corre en otro hilo mientras se arma el resto de la clase. */
+    /** Candado de [claimCamera]. */
     private val camLock = Any()
 
     init {
         appPrefs.getString("restoreError", null)?.let {
             appPrefs.edit().remove("restoreError").apply()
             message = "No se pudo restaurar la copia: $it"
-        }
-        io {
-            // La copia descomprimida de una restauración que no se confirmó (Android cerró la app con el cuadro abierto): al abrir
-            // aún no hay ninguna elegida, así que sobra (etapa 4).
-            restoreTmp.deleteRecursively()
-            // Los GeoJSON del plano de fondo de antes de la 0.18.1 (ya no se usan: el plano lo dibuja la app).
-            java.io.File(app.cacheDir, "planos").deleteRecursively()
-            recoverCamera()
-            recoverShots()
-            Trash.purge(dao, Img.dir(app), System.currentTimeMillis() - TRASH_DAYS * 86_400_000L)
-            Img.cleanCameraCache(app)
-            runCatching {
-                val keep = HashSet<String>().apply { addAll(dao.photoNames()); addAll(dao.shotNames()) }
-                co.buildlog.app.camera.MiniMap.clean(app, keep, System.currentTimeMillis() - 86_400_000L)
-            }
         }
     }
 
@@ -275,8 +260,7 @@ class MainVm(app: Application, private val state: androidx.lifecycle.SavedStateH
         val f = File(path)
         if (f.length() > 0 && dao.report(rid) != null) {
             // La hora del archivo es la de la toma (se recupera al volver a abrir, quizás días después).
-            addPhotos(rid, listOf(Uri.fromFile(f)), temp = f, beforeId = before, parentId = parent,
-                at = shotTime(f.lastModified(), System.currentTimeMillis())).join()
+            importPhotos(rid, listOf(Uri.fromFile(f)), temp = f, beforeId = before, parentId = parent, at = shotTime(f.lastModified(), System.currentTimeMillis()))
             message = "Se recuperó la última foto de la cámara"
         } else f.delete()
     }
@@ -750,7 +734,7 @@ class MainVm(app: Application, private val state: androidx.lifecycle.SavedStateH
         val app = getApplication<Application>()
         // Videos que quedaron a medias (la app se cerró grabando o pegándoles la marca): se guardan sin marca.
         viewModelScope.launch {
-            val (n, broken) = co.buildlog.app.video.VideoSaver.recover(app)
+            val (n, broken) = try { co.buildlog.app.video.VideoSaver.recover(app) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Support.save(app, e); return@launch }
             if (n > 0) message = if (n == 1) "Se guardó sin marca 1 video que había quedado a medias" else "Se guardaron sin marca $n videos que habían quedado a medias"
             if (broken > 0) message = (if (broken == 1) "Un video quedó cortado porque la app se cerró mientras grababa: no se puede reproducir"
                 else "$broken videos quedaron cortados porque la app se cerró mientras grababa: no se pueden reproducir") +
@@ -758,8 +742,7 @@ class MainVm(app: Application, private val state: androidx.lifecycle.SavedStateH
         }
         val left = Img.cameraDirs(app).flatMap { PendingShots.left(it, System.currentTimeMillis()) }
         if (left.isEmpty()) return
-        // Aquí aún no está [settings] (se lee en el hilo de la app al crear esta clase): se leen del disco.
-        val s = SettingsStore.load(app)
+        val s = settings
         val style = if (left.any { it.second.mark != null }) Stamp.style(s, runCatching { Stamp.logo(app, s) }.getOrNull()) else null
         left.forEach { (f, p) -> queueShot(f, p, style) }
         message = if (left.size == 1) "Se está guardando 1 foto de la cámara que había quedado pendiente"
@@ -1037,6 +1020,31 @@ class MainVm(app: Application, private val state: androidx.lifecycle.SavedStateH
                 if (exportShows(exportFor, r.id)) exportError = why else message = "No se pudo exportar «${r.title}»: $why"
             }
             exporting = false
+        }
+    }
+
+    // La limpieza y lo que quedó a medias, al abrir. De último en la clase: corre en otro hilo y usa lo de arriba, que antes podía no existir
+    // todavía. Es de mantenimiento: si algo falla, queda en «Reportar un problema» y la app abre igual (0.33.2; antes la cerraba).
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            listOf<suspend () -> Unit>(
+                // La copia descomprimida de una restauración que no se confirmó (Android cerró la app con el cuadro abierto): al abrir
+                // aún no hay ninguna elegida, así que sobra (etapa 4).
+                { restoreTmp.deleteRecursively() },
+                // Los GeoJSON del plano de fondo de antes de la 0.18.1 (ya no se usan: el plano lo dibuja la app).
+                { File(app.cacheDir, "planos").deleteRecursively() },
+                { recoverCamera() },
+                { recoverShots() },
+                { Trash.purge(dao, Img.dir(app), System.currentTimeMillis() - TRASH_DAYS * 86_400_000L) },
+                { Img.cleanCameraCache(app) },
+                {
+                    val keep = HashSet<String>().apply { addAll(dao.photoNames()); addAll(dao.shotNames()) }
+                    co.buildlog.app.camera.MiniMap.clean(app, keep, System.currentTimeMillis() - 86_400_000L)
+                },
+            ).forEach {
+                try { it() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { if (NoSpace.matches(e)) message = NoSpace.MESSAGE else Support.save(app, e) }
+            }
         }
     }
 }

@@ -142,8 +142,8 @@ object DcimNames {
      * aunque esté en esa carpeta.
      */
     fun ofProject(photos: List<Photo>, gid: Long, name: String): List<Photo> {
-        val k = key(name)
-        return photos.filter { p -> p.shot?.groupId?.let { it == gid } ?: (key(p.folder) == k) }
+        val k = key(name); val same = HashMap<String, Boolean>() // miles de fotos, pocas carpetas (0.33.2)
+        return photos.filter { p -> p.shot?.groupId?.let { it == gid } ?: same.getOrPut(p.folder) { key(p.folder) == k } }
     }
 
     /** Un archivo de DCIM/BuildLog según MediaStore. */

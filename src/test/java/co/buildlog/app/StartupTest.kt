@@ -104,7 +104,7 @@ class StartupTest {
         assertFalse(src("Startup.kt").contains("Updates.pick(Updates.list(), stable = true)"))
         // Se programa cada vez que abre la app, y tocarla lleva a Actualizaciones.
         val main = src("MainActivity.kt")
-        assertTrue(main.contains("UpdateWatch.schedule(this)"))
+        assertTrue(main.contains("UpdateWatch::schedule,"))
         assertTrue(main.contains("takeUpdate(intent)"))
         assertTrue(src("ui/SettingsUi.kt").contains("UpdateNotice.fromNotice"))
     }

@@ -171,7 +171,7 @@ fun ProjectPhotos(vm: MainVm, g: GroupE, modifier: Modifier = Modifier) {
         snapshotFlow { trigger }.collectLatest {
             val l = PhotoLibrary.load(ctx)
             failed = l == null
-            if (l != null) { library = l; photos = DcimNames.ofProject(l, g.id, g.name).sortedByDescending { it.takenAt } }
+            if (l != null) { library = l; photos = withContext(Dispatchers.Default) { DcimNames.ofProject(l, g.id, g.name).sortedByDescending { it.takenAt } } }
         }
     }
     // «En el informe» y «Hallazgo» de cada foto: solo los elementos de los informes de este proyecto (fuera del hilo principal).

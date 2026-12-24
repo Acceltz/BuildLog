@@ -19,6 +19,12 @@ import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 
+/**
+ * Una fuente de lo de encima del fondo. Nula si [style] ya no es el del mapa (se está poniendo otro fondo o se salió del mapa): usarlo
+ * cerraba la app («a newer style is loading», 0.33.2). Al cargar el fondo nuevo, la pantalla vuelve a poner todo.
+ */
+internal fun liveSource(style: Style, id: String): GeoJsonSource? = if (style.isFullyLoaded) style.getSourceAs(id) else null
+
 /** El fondo del mapa y las capas de los puntos (agrupados cuando están cerca). */
 object MapLayers {
     /** Fondo con los datos de OpenStreetMap, servido por OpenFreeMap (sin clave ni cuenta). */
@@ -116,27 +122,27 @@ object MapLayers {
     private const val EMPTY = "{\"type\":\"FeatureCollection\",\"features\":[]}"
     private fun point(lat: Double, lon: Double) = "{\"type\":\"Point\",\"coordinates\":[$lon,$lat]}"
 
+    fun source(style: Style, id: String = SRC): GeoJsonSource? = liveSource(style, id)
+
     /** Pone el eje: su línea y sus rótulos ya armados ([MapAxisJson]); nulo lo quita. */
     fun showAxis(style: Style, json: Pair<String, String>?) {
-        style.getSourceAs<GeoJsonSource>(AXIS)?.setGeoJson(json?.first ?: EMPTY)
-        style.getSourceAs<GeoJsonSource>(AXIS_LABELS)?.setGeoJson(json?.second ?: EMPTY)
+        source(style, AXIS)?.setGeoJson(json?.first ?: EMPTY)
+        source(style, AXIS_LABELS)?.setGeoJson(json?.second ?: EMPTY)
     }
 
     /** Marca la foto escogida (nulo: ninguna). */
-    fun showPicked(style: Style, p: Pin?) { style.getSourceAs<GeoJsonSource>(PICKED)?.setGeoJson(p?.let { point(it.lat, it.lon) } ?: EMPTY) }
+    fun showPicked(style: Style, p: Pin?) { source(style, PICKED)?.setGeoJson(p?.let { point(it.lat, it.lon) } ?: EMPTY) }
 
     /** Marca el sitio buscado (nulo: ninguno). */
-    fun showFound(style: Style, at: LatLng?) { style.getSourceAs<GeoJsonSource>(FOUND)?.setGeoJson(at?.let { point(it.latitude, it.longitude) } ?: EMPTY) }
+    fun showFound(style: Style, at: LatLng?) { source(style, FOUND)?.setGeoJson(at?.let { point(it.latitude, it.longitude) } ?: EMPTY) }
 
-    fun show(style: Style, pins: List<Pin>) { style.getSourceAs<GeoJsonSource>(SRC)?.setGeoJson(MapPins.geoJson(pins)) }
+    fun show(style: Style, pins: List<Pin>) { source(style)?.setGeoJson(MapPins.geoJson(pins)) }
 
     /** Pone el punto de mi ubicación; nulo lo quita (p. ej. para la imagen del informe). */
     fun showMe(style: Style, me: LatLng?) {
-        style.getSourceAs<GeoJsonSource>(ME)?.setGeoJson(me?.let { "{\"type\":\"Point\",\"coordinates\":[${it.longitude},${it.latitude}]}" }
+        source(style, ME)?.setGeoJson(me?.let { "{\"type\":\"Point\",\"coordinates\":[${it.longitude},${it.latitude}]}" }
             ?: "{\"type\":\"FeatureCollection\",\"features\":[]}")
     }
-
-    fun source(style: Style): GeoJsonSource? = style.getSourceAs(SRC)
 
     /** Muestra todos los puntos (uno solo: de cerca; ninguno: [me], mi ubicación, o si no se sabe, Colombia). [pad] en píxeles. */
     fun fit(map: MapLibreMap, pins: List<Pin>, pad: Int, me: LatLng? = null, top: Int = pad, bottom: Int = pad) {

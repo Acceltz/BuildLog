@@ -86,6 +86,7 @@ fun HomeScreen(vm: MainVm) {
     var hasFilled by remember { mutableStateOf<Boolean?>(null) }
     var hasPhotoDb by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(tick, rows) {
+        if (tick == 0 || rows == null) return@LaunchedEffect // al abrir se calculaba tres veces: sin la lista, con ella y al quedar a la vista (0.33.2)
         val got = withContext(Dispatchers.IO) { runCatching {
             val gs = dao.allGroups()
             val byG = SketchStore.list(ctx).groupBy { SketchLinks.groupOf(it, gs) }

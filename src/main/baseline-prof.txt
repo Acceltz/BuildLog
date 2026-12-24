@@ -1,0 +1,3 @@
+# Lo de la app que Android compila al instalar, además de lo que ya traen las bibliotecas: sin esto, recién actualizada corre interpretada.
+HSPLco/buildlog/app/**->**(**)**
+Lco/buildlog/app/**;

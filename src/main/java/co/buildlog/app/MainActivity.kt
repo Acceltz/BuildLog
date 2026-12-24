@@ -86,13 +86,18 @@ class MainActivity : FragmentActivity() {
             setContent { NoSpaceScreen() }
             return
         }
-        Sync.rememberCompany(this)
-        Sync.schedule(this) // p. ej. tras restaurar una copia con equipo
-        DirectoryStore.refresh(this) // cada vez que abre la app busca el directorio del equipo
-        Reminders.schedule(this) // por si cambió la hora del teléfono o se restauró una copia
-        UpdateWatch.schedule(this) // notificación de versión nueva, también con la app cerrada (0.25.2)
-        Office.schedule(this) // «Gerencial» conectada: unas 4 veces al día (0.33.0)
-        Support.install(this) // guarda el último error de la app para «Reportar un problema»
+        // En otro hilo (0.33.2): descifran el código del equipo y escriben en la base de WorkManager, y la pantalla no los espera. Si uno falla, los demás siguen.
+        val app = applicationContext
+        kotlin.concurrent.thread(name = "al-abrir") {
+            listOf<(android.content.Context) -> Unit>(
+                Sync::rememberCompany,
+                Sync::schedule, // p. ej. tras restaurar una copia con equipo
+                DirectoryStore::refresh, // cada vez que abre la app busca el directorio del equipo
+                Reminders::schedule, // por si cambió la hora del teléfono o se restauró una copia
+                UpdateWatch::schedule, // notificación de versión nueva, también con la app cerrada (0.25.2)
+                Office::schedule, // «Gerencial» conectada: unas 4 veces al día (0.33.0)
+            ).forEach { try { it(app) } catch (e: Exception) { Support.save(app, e) } }
+        }
         if (savedInstanceState == null) { takePlan(intent); takeUpdate(intent); takeOffice(intent) }
         setContent {
             val dark = when (vm.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }

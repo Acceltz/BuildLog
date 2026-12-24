@@ -20,9 +20,25 @@ object SketchStore {
     /** Identificador nuevo: solo letras y números (sirve de nombre de archivo y pasa el filtro de la copia de seguridad). */
     fun newId(): String = java.lang.Long.toString(System.currentTimeMillis(), 36) + java.lang.Long.toString((Math.random() * 1e6).toLong(), 36)
 
-    /** Todos los archivos, también los de la papelera. Un archivo dañado no impide ver los demás. */
-    fun all(c: Context): List<Sketch> = dir(c).listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty()
-        .mapNotNull { f -> try { SketchJson.read(f.readText()).copy(id = f.nameWithoutExtension) } catch (e: Exception) { null } }
+    /** Lo ya leído de cada archivo, mientras no cambie ni falte memoria (Android suelta las referencias blandas antes de quedarse sin ella). */
+    private class Read(val size: Long, val time: Long, val sketch: java.lang.ref.SoftReference<Sketch>)
+    private val cache = HashMap<String, Read>()
+
+    /**
+     * Todos los archivos, también los de la papelera. Un archivo dañado no impide ver los demás. Solo se leen los que cambiaron: Inicio,
+     * el proyecto y la subida lo piden cada vez que se abren, y leer todos los planos completos trababa la app (0.33.2).
+     */
+    fun all(c: Context): List<Sketch> = all(dir(c))
+    internal fun all(dir: File): List<Sketch> = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty().let { fs ->
+        synchronized(cache) {
+            cache.keys.retainAll(fs.map { it.path }.toSet())
+            fs.mapNotNull { f ->
+                val size = f.length(); val time = f.lastModified()
+                cache[f.path]?.takeIf { it.size == size && it.time == time }?.sketch?.get()
+                    ?: try { SketchJson.read(f.readText()).copy(id = f.nameWithoutExtension).also { cache[f.path] = Read(size, time, java.lang.ref.SoftReference(it)) } } catch (e: Exception) { null }
+            }
+        }
+    }
 
     /** Los de la lista (sin los de la papelera), el último cambiado primero. */
     fun list(c: Context): List<Sketch> = all(c).filter { it.deletedAt == 0L }.sortedByDescending { it.updated }
@@ -35,7 +51,7 @@ object SketchStore {
 
     /** Guarda sin dejar el archivo a medias: escribe al lado y luego lo cambia de nombre (de a uno: el editor guarda también al salir). */
     @Synchronized
-    fun save(c: Context, s: Sketch) = write(file(c, s.id), SketchJson.write(s))
+    fun save(c: Context, s: Sketch) = write(file(c, s.id), SketchJson.write(s)).also { synchronized(cache) { cache.remove(file(c, s.id).path) } }
 
     /** Escribe [text] en [f] al lado y luego cambia el nombre; si falla (sin espacio), queda el anterior y no queda nada al lado. */
     fun write(f: File, text: String) {

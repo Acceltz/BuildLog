@@ -36,4 +36,17 @@ class SupportTest {
         assertTrue(Support.body("x", "y", "java.lang.IllegalStateException").contains("Último error"))
         assertTrue(Support.body("", "y", null).contains("(sin descripción)"))
     }
+
+    @Test fun cierres_soloLosQueFueronFalla() {
+        assertEquals("no respondió", Support.exitName(6, 400)); assertEquals("se cerró por un error", Support.exitName(4, 100))
+        assertEquals("faltó memoria", Support.exitName(3, 100)); assertNull("quitada estando atrás", Support.exitName(3, 400))
+        assertNull("la cerró la persona", Support.exitName(10, 100)); assertNull("se actualizó", Support.exitName(16, 100))
+    }
+
+    @Test fun noRespondio_soloElHiloDeLaPantalla() {
+        val t = "----- pid 9 -----\n\"Signal Catcher\" daemon\n  at otro.Hilo.run(A.kt:1)\n\n\"main\" prio=5 tid=1 Blocked\n  | group=\"main\"\n" +
+            "  at co.buildlog.app.X.y(X.kt:3)\n  - waiting to lock <0x1>\n  at android.os.Looper.loop(Looper.java:1)\n\n\"RenderThread\"\n  at z.Z.z(Z.java)\n"
+        assertEquals("\"main\" prio=5 tid=1 Blocked\nat co.buildlog.app.X.y(X.kt:3)\n- waiting to lock <0x1>\nat android.os.Looper.loop(Looper.java:1)", Support.mainStack(t))
+        assertEquals("", Support.mainStack("nada"))
+    }
 }

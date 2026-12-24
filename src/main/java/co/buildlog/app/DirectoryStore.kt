@@ -28,7 +28,7 @@ object DirectoryStore {
     /** «Probar con datos de ejemplo»: la persona de ejemplo con la que se mira la app. Solo en memoria y solo cambia lo que se ve. */
     var demo by mutableStateOf<Directory.Person?>(null)
 
-    private class State(val gated: Boolean, val person: Directory.Person?)
+    private class State(val gated: Boolean, val person: Directory.Person?, val waiting: Boolean = false)
     @Volatile private var memo: State? = null
 
     @Synchronized fun changed() { memo = null; version++ }
@@ -38,9 +38,10 @@ object DirectoryStore {
     @Synchronized private fun state(c: Context): State = memo ?: run {
         val none = State(false, null)
         val t = TeamStore.load(c) ?: return@run none
-        val b = bytes(c) ?: return@run none
+        val alone = State(false, null, waiting = t.dir.isNotBlank() && !t.admin)
+        val b = bytes(c) ?: return@run alone
         val key = Directory.teamKey(t.refresh)
-        if (!Directory.matches(b, key)) return@run none // de otro código o no compatible: como si no hubiera directorio
+        if (!Directory.matches(b, key)) return@run alone // de otro código o no compatible: como si no hubiera directorio
         val person = p(c).getString("id", null)?.let { Secret.decrypt(it) }?.let { Directory.open(b, key, it) }
         State(person == null && !t.admin, person)
     }.also { memo = it }
@@ -50,6 +51,8 @@ object DirectoryStore {
 
     /** Hay directorio y falta decir quién eres: se pide la cédula y no se sube nada. El teléfono del administrador no la pide. */
     fun gated(c: Context): Boolean = state(c).gated
+    /** El código trae directorio y aún no ha llegado. Recordado: el Inicio lo pregunta seguido, y leer el equipo lo descifra cada vez (0.33.2). */
+    fun waiting(c: Context): Boolean = state(c).waiting
 
     /** Busca la cédula en el directorio guardado, sin recordarla todavía. */
     fun lookup(c: Context, cedula: String): Directory.Person? {
@@ -171,7 +174,7 @@ object Access {
     fun projects(c: Context, folders: List<String>): List<String> =
         when {
             DirectoryStore.gated(c) -> emptyList()
-            DirectoryStore.person(c) == null && TeamStore.load(c)?.let { it.dir.isNotBlank() && !it.admin } == true -> Directory.waiting(folders, Projects.links(c).values)
+            DirectoryStore.waiting(c) -> Directory.waiting(folders, Projects.links(c).values)
             else -> Directory.projects(DirectoryStore.person(c), folders)
         }
 }

@@ -20,6 +20,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Reportar un problema: primero lo que suele arreglarlo, luego el reporte en GitHub (o copiarlo para mandarlo). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -27,7 +29,8 @@ import androidx.compose.ui.unit.sp
 fun SupportScreen(vm: MainVm) {
     val ctx = LocalContext.current
     val device = remember { Support.device(ctx) }
-    var error by remember { mutableStateOf(Support.lastError(ctx)) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { error = withContext(Dispatchers.IO) { Support.lastError(ctx) } }
     var withError by rememberSaveable { mutableStateOf(true) }
     var what by rememberSaveable { mutableStateOf("") }
     val body = Support.body(what, device, if (withError) error else null)
