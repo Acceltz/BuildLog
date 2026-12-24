@@ -231,6 +231,27 @@ class SyncDeviceTest {
         assertEquals("sin cambios no se vuelve a subir", 1, sync(cloud).let { cloud.uploads.size })
     }
 
+    /** 0.32.0: lo que sube de verdad lleva la clave del informe (la misma cada vez) y el hilo de un hallazgo entre dos informes. */
+    @Test fun fichaCompleta_claveFijaYHiloEntreInformes() = runBlocking {
+        val g = group("PROYECTO CRA 9")
+        val r1 = report(g, "Uno"); val r2 = report(g, "Dos")
+        val h = dao.insertItem(FindingTrail.next(null, ItemE(reportId = r1, position = 2, type = "text", title = "Zanja", status = Finding.OPEN), "Juan", System.currentTimeMillis()))
+        dao.insertItem(ItemE(reportId = r2, position = 2, type = "text", title = "Zanja", status = Finding.CLOSED, beforeId = h))
+        dao.insertItem(ItemE(reportId = r2, position = 3, type = "table", title = "Personal", body = TableData(listOf("Recurso", "Cantidad"), listOf(listOf("Oficiales", "4"))).json()))
+        val cloud = FakeCloud(mutableListOf("PROYECTO CRA 9"))
+        assertEquals(2, sync(cloud).uploaded)
+        fun ficha(t: String) = cloud.fichas.filter { "/$t - " in it }.map { org.json.JSONObject(String(cloud.bytes.getValue(it), Charsets.UTF_8)) }
+        val uno = ficha("Uno").single(); val dos = ficha("Dos").single(); val clave = uno.getJSONObject("informe").getString("clave")
+        assertEquals(36, clave.length); assertNotEquals(clave, dos.getJSONObject("informe").getString("clave"))
+        val antes = dos.getJSONArray("hallazgos").getJSONObject(0).getJSONObject("antes")
+        assertEquals(clave, antes.getString("clave")); assertEquals(r1, antes.getLong("informe")); assertEquals(h, antes.getLong("hallazgo"))
+        assertEquals("Juan", uno.getJSONArray("hallazgos").getJSONObject(0).getJSONArray("historial").getJSONObject(0).getString("quien"))
+        assertEquals("Oficiales", dos.getJSONArray("tablas").getJSONObject(0).getJSONArray("filas").getJSONArray(0).getString(0))
+        // Cambia y sube otra vez: la misma clave. Sin cambios, nada.
+        dao.insertItem(ItemE(reportId = r1, position = 5, type = "text", title = "Otro", body = "más")); assertEquals(1, sync(cloud).uploaded); assertEquals(0, sync(cloud).uploaded)
+        assertEquals(setOf(clave), cloud.fichas.filter { "/Uno - " in it }.map { org.json.JSONObject(String(cloud.bytes.getValue(it), Charsets.UTF_8)).getJSONObject("informe").getString("clave") }.toSet())
+    }
+
     @Test fun informeEditado_seSubeOtraVezComoArchivoNuevo() = runBlocking {
         val g = group("PROYECTO CRA 9")
         val r = report(g, "Informe")
