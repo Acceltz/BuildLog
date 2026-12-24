@@ -1,5 +1,7 @@
 package co.buildlog.app
 
+import co.buildlog.app.sketch.PlanRef
+import co.buildlog.app.ui.Checklist
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -26,11 +28,14 @@ object ReportJson {
      * rol del directorio, "" si no hay); [now]: cuándo se generó. [date]: la fecha de cada elemento (en la app, [ItemShare.date]:
      * las fotos viejas toman la del archivo); 0 o menos = no se sabe (null). [pdfMatches] = `informe.pdfAlDia`: el PDF es solo este
      * informe y se armó con estos mismos datos (falso si viene de «Mis exportaciones», junta otros informes o secciones, o llegaron
-     * fotos después de armarlo: la ficha describe el informe al subir, no ese PDF). JSON en UTF-8 con sangría de 2.
+     * fotos después de armarlo: la ficha describe el informe al subir, no ese PDF). [key]: `informe.clave` ([Sync.reportKey]);
+     * [before]: de qué viene un hallazgo que es seguimiento, por su `beforeId` (null: ya no está); [plan]: el número, el título y el
+     * nombre del PDF de un plano emitido (null: no se pudo leer). JSON en UTF-8 con sangría de 2.
      */
     fun build(r: ReportE, items: List<ItemE>, pdf: String, project: String, folder: String, info: ProjectInfo,
               author: String, role: String, appVersion: String, appCode: Long, now: Long,
-              zone: ZoneId = ZoneId.systemDefault(), date: (ItemE) -> Long = { it.createdAt }, pdfMatches: Boolean = true): String {
+              zone: ZoneId = ZoneId.systemDefault(), date: (ItemE) -> Long = { it.createdAt }, pdfMatches: Boolean = true,
+              key: String = "", before: (Long) -> Before? = { null }, plan: (PlanRef) -> Plan? = { null }): String {
         val its = items.filter { it.reportId == r.id }.sortedBy { it.position }
         val o = JSONObject()
         o.put("formato", FORMAT).put("version", VERSION)
@@ -40,7 +45,9 @@ object ReportJson {
         fun add(k: String, v: String) { if (v.isNotBlank()) o.put(k, v.trim()) }
         add("contrato", info.contract); add("entidad", info.entity); add("contratista", info.contractor)
         add("interventoria", info.supervisor); add("municipio", info.town); add("sigla", info.code)
-        o.put("informe", JSONObject().put("id", r.id).put("titulo", r.title)
+        val span = listOf("abscisaInicial" to info.from, "abscisaFinal" to info.to, "componente" to info.component).filter { it.second.isNotBlank() }
+        if (span.isNotEmpty()) o.put("proyectoDatos", JSONObject().apply { for ((k, v) in span) put(k, v.trim()) })
+        o.put("informe", JSONObject().put("id", r.id).put("clave", key).put("cerrado", time(r.closedAt, zone)).put("titulo", r.title)
             .put("fecha", DAY.withZone(zone).format(Instant.ofEpochMilli(r.createdAt))).put("pdf", pdf).put("pdfAlDia", pdfMatches)
             .put("componentes", JSONArray(r.tagList())))
         o.put("autor", author).put("rol", role)
@@ -56,10 +63,31 @@ object ReportJson {
             JSONObject().put("id", i.id).put("estado", i.status).put("componente", i.kind.substringBefore('|', ""))
                 .put("tipo", i.kind.substringAfter('|')).put("texto", text(i)).put("abscisa", i.station.trim())
                 .put("lat", gps(i, i.lat)).put("lon", gps(i, i.lon)).put("fotos", JSONArray(shots))
+                .put("antes", (if (i.beforeId != 0L) before(i.beforeId) else null)
+                    ?.let { JSONObject().put("clave", it.key).put("informe", it.report).put("hallazgo", i.beforeId) } ?: JSONObject.NULL)
+                .put("historial", JSONArray(FindingTrail.parse(i.trail).map { e ->
+                    JSONObject().put("estado", e.status).put("fecha", time(e.at, zone)).put("quien", e.by)
+                }))
+        }))
+        o.put("textos", JSONArray(its.filter { it.type == "text" && (it.title.isNotBlank() || it.body.isNotBlank()) }.map { i ->
+            JSONObject().put("id", i.id).put("titulo", i.title.trim()).put("texto", i.body.trim())
+        }))
+        o.put("tablas", JSONArray(its.filter { it.type == "table" }.map { i ->
+            val t = TableData.parse(i.body)
+            JSONObject().put("id", i.id).put("tipo", if (Checklist.isChecklist(t)) "chequeo" else "tabla").put("titulo", i.title.trim())
+                .put("encabezados", JSONArray(t.cols)).put("filas", JSONArray(t.rows.map { JSONArray(it) }))
+        }))
+        o.put("planos", JSONArray(its.filter { it.type == "sketch" }.mapNotNull { i -> PlanRef.parse(i.body)?.let { i to it } }.map { (i, ref) ->
+            val p = plan(ref)
+            JSONObject().put("numero", p?.number ?: "").put("titulo", p?.title ?: i.title.trim()).put("revision", ref.rev).put("archivo", p?.file ?: JSONObject.NULL)
         }))
         o.put("generado", time(now, zone))
         return o.toString(2)
     }
+
+    /** El informe donde está el hallazgo de antes: su clave y su número. */
+    class Before(val key: String, val report: Long)
+    class Plan(val number: String, val title: String, val file: String)
 
     /** Lo escrito en el elemento: el título y, debajo, la nota (foto) o el texto (en una tabla o un plano, `body` no es texto). */
     private fun text(i: ItemE) = listOf(i.title, when (i.type) { "photo" -> i.note; "text" -> i.body; else -> "" })

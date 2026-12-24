@@ -283,7 +283,7 @@ object Sync {
                 val folder = TeamRules.reportFolder(project, t.member, prefs.getString("d_${r.id}", null), prefs.contains("h_${r.id}"))
                 val now = System.currentTimeMillis()
                 val path = TeamRules.reportPath(folder, r.title, Fmt.stamp(now))
-                uploadJson(c, cloud, path, r, items, groups[r.groupId], project, t.member, now) // la ficha primero (0.20.0)
+                uploadJson(c, cloud, path, r, dao, items, groups[r.groupId], project, t.member, now) // la ficha primero (0.20.0)
                 // Más de 150 MiB (200 fotos en calidad Alta) va en trozos: Dropbox no lo recibe de una vez (etapa 4).
                 ChunkUpload.file(cloud, path, pdf)
                 // «w_»: el PDF subido dejó algo por fuera; se dice en cada resumen hasta que una versión nueva suba sin avisos.
@@ -595,7 +595,7 @@ object Sync {
             val now = System.currentTimeMillis()
             val path = TeamRules.reportPath(folder, r.title, Fmt.stamp(now))
             // La ficha primero (0.20.0); con un PDF de otro momento o con más que este informe, la ficha lo dice (pdfAlDia falso).
-            uploadJson(c, cl, path, r, dao.itemsOf(r.id), group, project, t.member, now, pdfMatches = fp != null)
+            uploadJson(c, cl, path, r, dao, dao.itemsOf(r.id), group, project, t.member, now, pdfMatches = fp != null)
             ChunkUpload.file(cl, path, f)
             // El aviso de este PDF ya se vio en Exportar: el resumen de la sincronización deja de repetirlo.
             if (fp != null) prefs.edit().putString("h_$rid", fp).putString("d_$rid", folder).remove("w_$rid").putLong("t_r$rid", now).apply()
@@ -607,17 +607,28 @@ object Sync {
     }
 
     /**
+     * La clave del informe [rid] para la oficina: al azar, una por informe y para siempre (el número se repite entre teléfonos). Se crea
+     * la primera vez y va con las demás de «sync», que viajan en la copia de seguridad: restaurarla en otro teléfono no lo duplica.
+     */
+    internal fun reportKey(prefs: android.content.SharedPreferences, rid: Long): String = prefs.getString("k_$rid", null)
+        ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString("k_$rid", it).commit() }
+
+    /**
      * 0.20.0: la ficha `.json` del informe ([ReportJson], para la app de la oficina) sube ANTES que su PDF, a la misma ruta
      * ([pdfPath]) con `.json`, en modo «add» como todo. Si no sube, lanza lo mismo que una subida y el PDF tampoco sube (se
      * reintenta todo después); si sube y luego falla el PDF, queda una ficha sin PDF, que la oficina ignora. No cambia la huella ni
      * lo guardado («h_», «d_», «w_»).
      */
-    private fun uploadJson(c: Context, cloud: Cloud, pdfPath: String, r: ReportE, items: List<ItemE>, group: GroupE?,
+    private suspend fun uploadJson(c: Context, cloud: Cloud, pdfPath: String, r: ReportE, dao: AppDao, items: List<ItemE>, group: GroupE?,
                            project: String, member: String, now: Long, pdfMatches: Boolean = true) {
+        val before = items.filter { it.status.isNotEmpty() && it.beforeId != 0L }.mapNotNull { dao.item(it.beforeId) }
+            .associate { it.id to ReportJson.Before(reportKey(p(c), it.reportId), it.reportId) }
         val json = ReportJson.build(r, items, pdf = pdfPath.substringAfterLast('/'), project = group?.name ?: "", folder = project,
             info = group?.projectInfo() ?: ProjectInfo(), author = member, role = DirectoryStore.person(c)?.rol ?: "",
             appVersion = Updates.installedName(c), appCode = runCatching { Updates.installedCode(c) }.getOrDefault(0L), now = now,
-            date = { ItemShare.date(c, it) }, pdfMatches = pdfMatches)
+            date = { ItemShare.date(c, it) }, pdfMatches = pdfMatches, key = reportKey(p(c), r.id), before = before::get,
+            plan = { ref -> co.buildlog.app.sketch.SketchStore.revision(c, ref.id, ref.rev)?.let { s ->
+                ReportJson.Plan(s.plan.number, s.title, TeamRules.planName(s.plan.number, s.title, ref.rev) + ".pdf") } })
         val f = File(File(c.cacheDir, "sync").apply { mkdirs() }, "r${r.id}.json")
         try {
             f.writeText(json, Charsets.UTF_8)

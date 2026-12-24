@@ -183,6 +183,47 @@ class FichaJsonTest {
         assertEquals(1, o.getJSONArray("fotos").length())
     }
 
+    /** 0.32.0: lo que le falta a la oficina para seguir un hallazgo y leer las tablas, sin subir la versión del formato. */
+    @Test fun claveCierreHiloTablasTextosYPlanos() {
+        val trail = FindingTrail.encode(listOf(FindingTrail.Entry(Finding.OPEN, dia, "Juan"), FindingTrail.Entry("", dia + 60_000L, ""), FindingTrail.Entry(Finding.CLOSED, dia + 120_000L, "Ana")))
+        fun tabla(id: Long, pos: Int, t: TableData, title: String) = ItemE(id = id, reportId = 7, position = pos, type = "table", title = title, body = t.json())
+        val items = listOf(
+            texto(30, 0, "Actividades", " Excavación \n y relleno "), texto(31, 1, "", ""),
+            texto(32, 2, "Andén roto", status = Finding.CLOSED).copy(beforeId = 5, trail = trail),
+            texto(33, 3, "Hallazgo suelto", status = Finding.OPEN).copy(beforeId = 6),
+            tabla(34, 4, TableData(listOf("Aspecto", "¿Cumple?", "Observación"), listOf(listOf("Casco", "Sí", ""), listOf("Señales", "No", "Faltan 2"))), "Lista de chequeo"),
+            tabla(35, 5, TableData(listOf("Ítem", "Cantidad"), listOf(listOf("Concreto \"A\"", "12,5"))), "Cantidades"),
+            ItemE(id = 36, reportId = 7, position = 6, type = "sketch", title = "Planta", body = "abc#2"),
+            ItemE(id = 37, reportId = 7, position = 7, type = "sketch", title = "Perdido", body = "xyz#1"),
+            ItemE(id = 38, reportId = 7, position = 8, type = "sketch", title = "Dañado", body = "nada"))
+        val o = JSONObject(ReportJson.build(informe.copy(closedAt = ahora), items, pdf = "x.pdf", project = "Calle 8", folder = "P", info = info.copy(from = "K0+000", to = "K1+200", component = "OBRA"),
+            author = "Juan", role = "", appVersion = "0.32.0", appCode = 45, now = ahora, zone = bogota, key = "clave-7",
+            before = { if (it == 5L) ReportJson.Before("clave-3", 3) else null }, plan = { if (it.id == "abc") ReportJson.Plan("JP-003", "Andén norte", "JP-003 - Andén norte - Rev 2.pdf") else null }))
+        assertEquals(1, o.get("version"))
+        val inf = o.getJSONObject("informe"); assertEquals("clave-7", inf.getString("clave")); assertEquals("2025-12-14T10:30:00-05:00", inf.getString("cerrado"))
+        val tramo = o.getJSONObject("proyectoDatos"); assertEquals(listOf("K0+000", "K1+200", "OBRA"), listOf("abscisaInicial", "abscisaFinal", "componente").map { tramo.getString(it) })
+        val h = o.getJSONArray("hallazgos"); assertEquals(2, h.length())
+        val antes = h.getJSONObject(0).getJSONObject("antes")
+        assertEquals("clave-3", antes.getString("clave")); assertEquals(3L, antes.getLong("informe")); assertEquals(5L, antes.getLong("hallazgo"))
+        assertTrue("el de antes ya no está", h.getJSONObject(1).isNull("antes"))
+        val hist = h.getJSONObject(0).getJSONArray("historial")
+        assertEquals(listOf("ABIERTO", "", "CERRADO"), (0 until 3).map { hist.getJSONObject(it).getString("estado") })
+        assertEquals("2025-12-14T08:32:00-05:00", hist.getJSONObject(2).getString("fecha")); assertEquals("Ana", hist.getJSONObject(2).getString("quien"))
+        assertEquals(0, h.getJSONObject(1).getJSONArray("historial").length())
+        val t = o.getJSONArray("textos"); assertEquals("los vacíos no van", listOf(30L, 32L, 33L), (0 until t.length()).map { t.getJSONObject(it).getLong("id") })
+        assertEquals("Excavación \n y relleno", t.getJSONObject(0).getString("texto"))
+        val tb = o.getJSONArray("tablas"); assertEquals(listOf("chequeo", "tabla"), (0 until 2).map { tb.getJSONObject(it).getString("tipo") })
+        assertEquals(listOf("Señales", "No", "Faltan 2"), strings(tb.getJSONObject(0).getJSONArray("filas").getJSONArray(1)))
+        assertEquals(listOf("Ítem", "Cantidad"), strings(tb.getJSONObject(1).getJSONArray("encabezados")))
+        val pl = o.getJSONArray("planos"); assertEquals(2, pl.length())
+        assertEquals("JP-003 - Andén norte - Rev 2.pdf", pl.getJSONObject(0).getString("archivo")); assertEquals(2, pl.getJSONObject(0).getInt("revision"))
+        assertEquals("Perdido", pl.getJSONObject(1).getString("titulo")); assertTrue(pl.getJSONObject(1).isNull("archivo"))
+        // Sin nada de eso: abierto es null (no se sabe) y las listas van vacías.
+        val v = JSONObject(ficha(listOf(foto(11, 0)), p = ProjectInfo()))
+        assertTrue(v.getJSONObject("informe").isNull("cerrado")); assertFalse(v.has("proyectoDatos"))
+        for (k in listOf("textos", "tablas", "planos")) assertEquals(k, 0, v.getJSONArray(k).length())
+    }
+
     private fun strings(a: JSONArray) = (0 until a.length()).map { a.getString(it) }
     private fun longs(a: JSONArray) = (0 until a.length()).map { a.getLong(it) }
 }
