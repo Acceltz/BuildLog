@@ -61,6 +61,9 @@ sealed class Screen {
     data class ReportMap(val reportId: Long) : Screen()
     /** Lista de esquemas (modo Esquema): dibujos sencillos en 2D que se exportan en DXF. */
     data object Sketches : Screen()
+    /** Un contrato de «Gerencial» (0.32) y uno de sus componentes (pólizas, actas…). */
+    data class Contract(val id: String) : Screen()
+    data class ContractPart(val id: String, val key: String) : Screen()
     /** Editor de un esquema (archivo [id].json en files/esquemas). */
     data class SketchEdit(val id: String) : Screen()
 
@@ -76,9 +79,13 @@ sealed class Screen {
         is Export -> "Export:$reportId"; is Findings -> "Findings:$groupId"; is ReportMap -> "ReportMap:$reportId"
         is PhotosFor -> "PhotosFor:$reportId"; is FindingCard -> "FindingCard:$itemId"
         is Camera -> "Camera:$reportId:$before:$parent"; is SettingsPart -> "SettingsPart:${page.name}"; is SketchEdit -> "SketchEdit:$id"
+        is Contract -> "Contract:$id"; is ContractPart -> "ContractPart:$id$SEP$key"
     }
 
     companion object {
+        /** Entre los dos textos de [ContractPart]: un carácter que no va en un id. */
+        private const val SEP = '\u001F'
+
         /** La pantalla de [code]; null si no se entiende (p. ej. de otra versión). */
         fun decode(s: String): Screen? {
             val name = s.substringBefore(':')
@@ -95,6 +102,8 @@ sealed class Screen {
                 "Camera" -> n?.takeIf { it.size == 3 && null !in it }?.let { Camera(it[0]!!, it[1]!!, it[2]!!) }
                 "SettingsPart" -> co.buildlog.app.ui.SettingsPage.entries.firstOrNull { it.name == arg }?.let(::SettingsPart)
                 "SketchEdit" -> arg?.takeIf { it.isNotEmpty() }?.let(::SketchEdit)
+                "Contract" -> arg?.takeIf { it.isNotEmpty() }?.let(::Contract)
+                "ContractPart" -> arg?.split(SEP)?.takeIf { it.size == 2 && "" !in it }?.let { ContractPart(it[0], it[1]) }
                 else -> null
             }?.takeIf { arg == null || it.code() == s } // «Home:3» o «Report:1:2» no son pantallas
         }
@@ -863,6 +872,7 @@ class MainVm(app: Application, private val state: androidx.lifecycle.SavedStateH
         io {
             val app = getApplication<Application>()
             message = try {
+                Sync.reportKeys(app.getSharedPreferences("sync", 0), dao.reportIds())
                 app.contentResolver.openOutputStream(uri)!!.use { out ->
                     Backup.write(app, out, dbFile, dao.allReports().size, includeTeam) {
                         db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }

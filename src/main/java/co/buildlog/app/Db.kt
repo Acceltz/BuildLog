@@ -68,6 +68,8 @@ interface AppDao {
     /** Informes fuera de la papelera (los que se sincronizan y cuentan). */
     @Query("SELECT r.* FROM reports r JOIN groups g ON g.id = r.groupId WHERE r.deletedAt = 0 AND g.deletedAt = 0") suspend fun allReports(): List<ReportE>
     @Query("SELECT * FROM items WHERE id=:id") suspend fun item(id: Long): ItemE?
+    /** Todos, también los de la papelera. */
+    @Query("SELECT id FROM reports") suspend fun reportIds(): List<Long>
     @Query("SELECT * FROM reports WHERE id=:id") suspend fun report(id: Long): ReportE?
     @Query("SELECT * FROM groups WHERE deletedAt = 0") suspend fun allGroups(): List<GroupE>
     /** Los planos que están en informes («<id>#<rev>»), también en la papelera: sus copias congeladas no se borran. Sin corrutina: lo usa SketchStore. */

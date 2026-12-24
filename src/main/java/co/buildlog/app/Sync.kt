@@ -610,8 +610,13 @@ object Sync {
      * La clave del informe [rid] para la oficina: al azar, una por informe y para siempre (el número se repite entre teléfonos). Se crea
      * la primera vez y va con las demás de «sync», que viajan en la copia de seguridad: restaurarla en otro teléfono no lo duplica.
      */
-    internal fun reportKey(prefs: android.content.SharedPreferences, rid: Long): String = prefs.getString("k_$rid", null)
-        ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString("k_$rid", it).commit() }
+    internal fun reportKey(prefs: android.content.SharedPreferences, rid: Long): String { reportKeys(prefs, listOf(rid)); return prefs.getString("k_$rid", null).orEmpty() }
+
+    /** Crea las que falten de [ids]. La copia de seguridad la llama con todos: si no, un informe que subió después de la copia volvía con otra clave. */
+    @Synchronized fun reportKeys(prefs: android.content.SharedPreferences, ids: List<Long>) {
+        val new = ids.filter { !prefs.contains("k_$it") }
+        if (new.isNotEmpty()) prefs.edit().apply { new.forEach { putString("k_$it", java.util.UUID.randomUUID().toString()) } }.commit()
+    }
 
     /**
      * 0.20.0: la ficha `.json` del informe ([ReportJson], para la app de la oficina) sube ANTES que su PDF, a la misma ruta
@@ -627,8 +632,8 @@ object Sync {
             info = group?.projectInfo() ?: ProjectInfo(), author = member, role = DirectoryStore.person(c)?.rol ?: "",
             appVersion = Updates.installedName(c), appCode = runCatching { Updates.installedCode(c) }.getOrDefault(0L), now = now,
             date = { ItemShare.date(c, it) }, pdfMatches = pdfMatches, key = reportKey(p(c), r.id), before = before::get,
-            plan = { ref -> co.buildlog.app.sketch.SketchStore.revision(c, ref.id, ref.rev)?.let { s ->
-                ReportJson.Plan(s.plan.number, s.title, TeamRules.planName(s.plan.number, s.title, ref.rev) + ".pdf") } })
+            plan = { ref -> runCatching { co.buildlog.app.sketch.SketchStore.revision(c, ref.id, ref.rev)?.let { s ->
+                ReportJson.Plan(s.plan.number, s.title, TeamRules.planName(s.plan.number, s.title, ref.rev) + ".pdf") } }.getOrNull() })
         val f = File(File(c.cacheDir, "sync").apply { mkdirs() }, "r${r.id}.json")
         try {
             f.writeText(json, Charsets.UTF_8)

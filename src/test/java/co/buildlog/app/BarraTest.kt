@@ -28,7 +28,7 @@ class BarraTest {
         listOf(Screen.Home, Screen.Group(1), Screen.Report(2), Screen.Findings(1), Screen.Map, Screen.Sketches).forEach { assertTrue("$it", AppNav.showsBar(it)) }
         val no = listOf(Screen.Camera(0), Screen.Camera(3, 1, 2), Screen.Photos, Screen.PhotosFor(3), Screen.Annotate(1), Screen.Edit(1), Screen.Export(1),
             Screen.ReportMap(2), Screen.SketchEdit("a"), Screen.Settings, Screen.Team, Screen.Templates, Screen.Exports, Screen.Trash, Screen.Help,
-            Screen.Support, Screen.About, Screen.Privacy) + SettingsPage.entries.map { Screen.SettingsPart(it) }
+            Screen.Support, Screen.About, Screen.Privacy, Screen.Contract("k"), Screen.ContractPart("k", "actas")) + SettingsPage.entries.map { Screen.SettingsPart(it) }
         no.forEach { assertFalse("$it", AppNav.showsBar(it)); assertNull("$it", AppNav.selected(it)) }
     }
 

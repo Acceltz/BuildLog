@@ -13,7 +13,7 @@ class NavTest {
         Screen.Export(12), Screen.Exports, Screen.Team, Screen.Settings, Screen.Help, Screen.About, Screen.Privacy, Screen.Trash,
         Screen.Support, Screen.Findings(3), Screen.Camera(12, 40, 41), Screen.Camera(0), Screen.Photos, Screen.PhotosFor(12), Screen.Map, Screen.ReportMap(12),
         Screen.Sketches, Screen.SketchEdit("esquema-1734000000000"), Screen.SketchEdit("con:dos puntos y espacios"),
-        Screen.Reports, Screen.FindingCard(77)) +
+        Screen.Reports, Screen.FindingCard(77), Screen.Contract("k:1 | a"), Screen.ContractPart("k:1 | a", "actas")) +
         SettingsPage.entries.map { Screen.SettingsPart(it) }
 
     @Test fun cadaPantalla_seGuardaYVuelveIgual() {
@@ -26,7 +26,7 @@ class NavTest {
     }
 
     @Test fun loQueNoSeEntiende_noAbreNada() {
-        listOf("", "Nada", "Edit", "Edit:", "Edit:x", "Report:1:2", "Camera:1", "SettingsPart:NO_EXISTE", "Home:3", "PhotosFor:", "Photos:3").forEach {
+        listOf("", "Nada", "Edit", "Edit:", "Edit:x", "Report:1:2", "Camera:1", "SettingsPart:NO_EXISTE", "Home:3", "PhotosFor:", "Photos:3", "Contract", "Contract:", "ContractPart:k", "ContractPart:k\u001F").forEach {
             assertNull(it, Screen.decode(it))
         }
     }

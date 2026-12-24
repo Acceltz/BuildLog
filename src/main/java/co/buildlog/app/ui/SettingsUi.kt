@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.AccountBox
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
@@ -58,7 +59,8 @@ enum class SettingsPage(val title: String) {
     COMPANY("Empresa y firma"), FORMAT("Formato de la entidad"), PDF("PDF"),
     DATA("Copia y almacenamiento"), UPDATES("Actualizaciones"), MAPS("Mapas sin internet"),
     /** 0.21: los ajustes del editor de planos (antes solo dentro de Planos). */
-    SKETCH("Planos")
+    SKETCH("Planos"),
+    OFFICE("Gerencial")
 }
 
 /**
@@ -94,6 +96,7 @@ fun SettingsScreen(vm: MainVm) {
         part("El PDF", SettingsPage.FORMAT, "IDU, INVIAS o uno propio", "formato entidad encabezado membrete") { G("report") },
         part("El PDF", SettingsPage.PDF, "Papel, fotos por página, calidad", "opciones del pdf papel carta oficio emojis numeros") { G("grid") },
         E("Equipo y datos", "Equipo Dropbox y subidas", teamSub, "dropbox subir sincronizar codigo equipo wifi nube cola", Screen.Team) { I(Icons.Default.Share) },
+        part("Equipo y datos", SettingsPage.OFFICE, "Cómo va cada contrato, en una pestaña del Inicio", "gerencial contratos builddesk oficina ejemplo") { I(Icons.Default.CheckCircle) },
         E("Equipo y datos", "Plantillas", "Informes y textos guardados", "plantillas textos informes", Screen.Templates) { I(Icons.Default.Create) },
         part("Equipo y datos", SettingsPage.DATA, "Crear o restaurar una copia y ver cuánto ocupan las fotos y los PDF",
             "copia respaldo seguridad restaurar almacenamiento espacio") { G("folder") },
@@ -160,6 +163,7 @@ fun SettingsPartScreen(vm: MainVm, page: SettingsPage) {
                 SettingsPage.UPDATES -> UpdatesBox(remember { Updates.installedName(ctx) })
                 SettingsPage.MAPS -> co.buildlog.app.map.offline.OfflineMapsPart(vm)
                 SettingsPage.SKETCH -> co.buildlog.app.sketch.SketchSettingsList(pad = 0.dp)
+                SettingsPage.OFFICE -> GerencialPart()
             }
             Spacer(Modifier.height(24.dp))
         }

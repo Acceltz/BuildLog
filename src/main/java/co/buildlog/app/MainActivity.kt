@@ -158,6 +158,8 @@ class MainActivity : FragmentActivity() {
                         is Screen.PhotosFor -> PhotosScreen(vm, s.reportId)
                         Screen.Map -> MapScreen(vm)
                         is Screen.ReportMap -> MapScreen(vm, s.reportId)
+                        is Screen.Contract -> co.buildlog.app.ui.ContractScreen(vm, s.id)
+                        is Screen.ContractPart -> co.buildlog.app.ui.ContractPartScreen(vm, s.id, s.key)
                         Screen.Sketches -> co.buildlog.app.sketch.SketchListScreen(vm)
                         is Screen.SketchEdit -> androidx.compose.runtime.key(s.id) { co.buildlog.app.sketch.SketchEditor(vm, s.id) }
                     } } }

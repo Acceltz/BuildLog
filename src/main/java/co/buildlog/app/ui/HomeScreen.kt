@@ -61,6 +61,13 @@ fun HomeScreen(vm: MainVm) {
     fun setOrder(o: Order) { order = o; prefs.edit().putString("homeOrder", o.key).apply() }
     val dialogs = rememberProjectDialogs()
     val listState = rememberLazyListState()
+    // «Obra» y «Gerencial» (0.32): las pestañas solo salen si «Gerencial» está prendida en Configuración.
+    val office = remember { Gerencial.on(ctx) }
+    var onOffice by rememberSaveable { mutableStateOf(false) }
+    val inOffice = office && onOffice
+    val officeList = rememberLazyListState()
+    // Los recorridos y la hoja de «Nuevo proyecto» son de «Obra».
+    LaunchedEffect(Coach.tour, adding) { if (Coach.tour != null || adding) onOffice = false }
 
     val rows by remember { dao.projectRows() }.collectAsState(null)
     val reports = vm.reports.collectAsStateCompat()
@@ -129,7 +136,7 @@ fun HomeScreen(vm: MainVm) {
     LaunchedEffect(BarEvents.newProject) { if (BarEvents.newProject) { adding = true; BarEvents.newProject = false } }
     // Se apaga después de subir: apagarlo antes reiniciaba este efecto y cortaba la subida (0.21.0, emulador E9).
     LaunchedEffect(BarEvents.homeTop) {
-        if (BarEvents.homeTop) { searching = false; q = ""; try { listState.animateScrollToItem(0) } finally { BarEvents.homeTop = false } }
+        if (BarEvents.homeTop) { searching = false; q = ""; try { (if (inOffice) officeList else listState).animateScrollToItem(0) } finally { BarEvents.homeTop = false } }
     }
     // Con la búsqueda abierta, Atrás la cierra (como en el proyecto y en Configuración).
     BackHandler(searching) { searching = false; q = "" }
@@ -141,7 +148,7 @@ fun HomeScreen(vm: MainVm) {
     Scaffold(
         topBar = {
             TopAppBar(title = { Text("BuildLog", color = MaterialTheme.colorScheme.primary, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1) }, actions = {
-                IconButton(onClick = { searching = !searching; if (!searching) q = "" }) { Icon(Icons.Default.Search, "Buscar") }
+                if (!inOffice) IconButton(onClick = { searching = !searching; if (!searching) q = "" }) { Icon(Icons.Default.Search, "Buscar") }
                 IconButton(onClick = { vm.go(Screen.Settings) }, Modifier.coach("home_settings")) { Icon(Icons.Default.Settings, "Configuración") }
                 var menu by remember { mutableStateOf(false) }
                 Box {
@@ -163,14 +170,19 @@ fun HomeScreen(vm: MainVm) {
             })
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = { adding = true }, modifier = Modifier.padding(bottom = LocalBarOverlap.current).coach("home_new_group"),
+            if (!inOffice) ExtendedFloatingActionButton(onClick = { adding = true }, modifier = Modifier.padding(bottom = LocalBarOverlap.current).coach("home_new_group"),
                 containerColor = MaterialTheme.colorScheme.secondary, contentColor = MaterialTheme.colorScheme.onSecondary,
                 icon = { Icon(Icons.Default.Add, "Nuevo proyecto") }, text = { Text("Nuevo proyecto", fontWeight = FontWeight.Bold) })
         },
     ) { pad ->
         Column(Modifier.padding(pad)) {
+            if (office && !searching) TabRow(if (inOffice) 1 else 0) {
+                Tab(!inOffice, { onOffice = false }, text = { Text("Obra") })
+                Tab(inOffice, { onOffice = true }, text = { Text("Gerencial") })
+            }
             if (searching) SearchField(q) { q = it }
-            if (searching && q.isNotBlank()) SearchResults(vm, q, rows.orEmpty().map { it.g }, reports)
+            if (inOffice) GerencialList(vm, officeList)
+            else if (searching && q.isNotBlank()) SearchResults(vm, q, rows.orEmpty().map { it.g }, reports)
             else LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 96.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 notice?.let { n -> item(key = "notice") { NoticeBar(n) { vm.go(Screen.Team) } } }
