@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Solo «BuildLog pruebas»: puede hablar sin cifrar con el servidor simulado del propio PC (0.33.0). La de uso real, nunca. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/red_pruebas" />
+</manifest>

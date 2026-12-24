@@ -39,7 +39,8 @@ object Gerencial {
     }
 
     /** Las filas ([rows], como bajan del servidor) de cada contrato, vistas el día [today]; lo peor primero. */
-    fun read(rows: JSONArray, today: LocalDate): List<Contract> = objects(rows).groupBy { str(it, "contrato_id") }.mapNotNull { (id, l) -> contract(id, l, today) }
+    fun read(rows: JSONArray, today: LocalDate): List<Contract> = read(objects(rows), today)
+    fun read(rows: List<JSONObject>, today: LocalDate): List<Contract> = rows.groupBy { str(it, "contrato_id") }.mapNotNull { (id, l) -> contract(id, l, today) }
         .sortedWith(compareBy({ it.light }, { TeamRules.norm(it.name) }))
 
     private fun contract(id: String, rows: List<JSONObject>, today: LocalDate): Contract? {
@@ -123,8 +124,9 @@ object Gerencial {
     // ---------- los datos de ejemplo ----------
 
     private const val KEY = "gerencialEjemplo"
-    /** ¿Sale la pestaña? Por ahora, solo con los datos de ejemplo (la conexión con la oficina va en la 0.33.0). */
-    fun on(c: Context) = c.getSharedPreferences("app", 0).getBoolean(KEY, false)
+    /** ¿Sale la pestaña? Con la oficina conectada ([Office]) o con los datos de ejemplo. */
+    fun on(c: Context) = Office.on(c) || sampleOn(c)
+    fun sampleOn(c: Context) = c.getSharedPreferences("app", 0).getBoolean(KEY, false)
     fun setOn(c: Context, v: Boolean) = c.getSharedPreferences("app", 0).edit().putBoolean(KEY, v).apply()
 
     /** Seis contratos inventados, los del servidor simulado, con las fechas corridas a [today]. */

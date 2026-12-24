@@ -393,4 +393,6 @@ object BarEvents {
     var homeTop by mutableStateOf(false)
     var newProject by mutableStateOf(false)
     var projectTab by mutableStateOf<Int?>(null)
+    /** Abrir el Inicio en «Gerencial» (la notificación de un contrato en rojo). */
+    var office by mutableStateOf(false)
 }

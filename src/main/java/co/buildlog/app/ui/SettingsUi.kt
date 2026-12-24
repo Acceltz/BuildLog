@@ -163,7 +163,7 @@ fun SettingsPartScreen(vm: MainVm, page: SettingsPage) {
                 SettingsPage.UPDATES -> UpdatesBox(remember { Updates.installedName(ctx) })
                 SettingsPage.MAPS -> co.buildlog.app.map.offline.OfflineMapsPart(vm)
                 SettingsPage.SKETCH -> co.buildlog.app.sketch.SketchSettingsList(pad = 0.dp)
-                SettingsPage.OFFICE -> GerencialPart()
+                SettingsPage.OFFICE -> GerencialPart(vm)
             }
             Spacer(Modifier.height(24.dp))
         }

@@ -62,7 +62,8 @@ fun HomeScreen(vm: MainVm) {
     val dialogs = rememberProjectDialogs()
     val listState = rememberLazyListState()
     // «Obra» y «Gerencial» (0.32): las pestañas solo salen si «Gerencial» está prendida en Configuración.
-    val office = remember { Gerencial.on(ctx) }
+    val officeView by Office.view.collectAsState()
+    val office = remember(officeView.on) { Gerencial.on(ctx) } // también si la conexión termina estando aquí
     var onOffice by rememberSaveable { mutableStateOf(false) }
     val inOffice = office && onOffice
     val officeList = rememberLazyListState()
@@ -134,6 +135,7 @@ fun HomeScreen(vm: MainVm) {
 
     // Avisos de la barra de abajo.
     LaunchedEffect(BarEvents.newProject) { if (BarEvents.newProject) { adding = true; BarEvents.newProject = false } }
+    LaunchedEffect(BarEvents.office) { if (BarEvents.office) { searching = false; q = ""; onOffice = true; BarEvents.office = false } }
     // Se apaga después de subir: apagarlo antes reiniciaba este efecto y cortaba la subida (0.21.0, emulador E9).
     LaunchedEffect(BarEvents.homeTop) {
         if (BarEvents.homeTop) { searching = false; q = ""; try { (if (inOffice) officeList else listState).animateScrollToItem(0) } finally { BarEvents.homeTop = false } }

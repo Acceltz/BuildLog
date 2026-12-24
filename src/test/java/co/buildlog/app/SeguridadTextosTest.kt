@@ -45,4 +45,11 @@ class SeguridadTextosTest {
         assertEquals(android.content.ClipDescription.EXTRA_IS_SENSITIVE, SENSITIVE_CLIP)
         assertTrue(src("ui/TeamUi.kt").contains("putBoolean(SENSITIVE_CLIP, true)"))
     }
+
+    /** 0.33.0: «Gerencial» sí manda datos a un servidor: la política lo dice, y lo bajado no va en ninguna copia. */
+    @Test fun gerencialDiceQueMandaYNoVaEnLasCopias() {
+        val p = policy("Gerencial")
+        for (x in listOf("tu correo, tu contraseña", "la dirección IP", "no va en las copias de seguridad", "No le llegan tus proyectos")) assertTrue(x, p.contains(x))
+        assertTrue(src("Office.kt").contains("File(c.noBackupFilesDir, \"gerencial.bin\")")); assertFalse("gerencial" in Backup.PREFS)
+    }
 }

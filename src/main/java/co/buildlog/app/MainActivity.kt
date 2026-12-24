@@ -55,11 +55,20 @@ class MainActivity : FragmentActivity() {
         if (vm.screen != to) vm.go(to)
     }
 
+    /** Se tocó la notificación de un contrato en rojo ([Office]): Inicio › Gerencial. */
+    private fun takeOffice(i: android.content.Intent?) {
+        if (i?.getBooleanExtra(Office.EXTRA, false) != true) return
+        i.removeExtra(Office.EXTRA)
+        co.buildlog.app.ui.BarEvents.office = true
+        if (vm.screen != Screen.Home) vm.go(Screen.Home)
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         takePlan(intent)
         takeUpdate(intent)
+        takeOffice(intent)
     }
 
     /** Cualquier toque cuenta para [Dictation.accept] (un dictado que llega tarde no va a otro campo). */
@@ -81,8 +90,9 @@ class MainActivity : FragmentActivity() {
         DirectoryStore.refresh(this) // cada vez que abre la app busca el directorio del equipo
         Reminders.schedule(this) // por si cambió la hora del teléfono o se restauró una copia
         UpdateWatch.schedule(this) // notificación de versión nueva, también con la app cerrada (0.25.2)
+        Office.schedule(this) // «Gerencial» conectada: unas 4 veces al día (0.33.0)
         Support.install(this) // guarda el último error de la app para «Reportar un problema»
-        if (savedInstanceState == null) { takePlan(intent); takeUpdate(intent) }
+        if (savedInstanceState == null) { takePlan(intent); takeUpdate(intent); takeOffice(intent) }
         setContent {
             val dark = when (vm.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
             // La cámara va sobre negro también detrás de las barras del sistema (con íconos claros).

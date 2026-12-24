@@ -48,10 +48,10 @@ val privacy = listOf(
         "DCIM/BuildLog del teléfono (ver «Cámara»).",
     "Dónde quedan" to "Todo se guarda solo en este teléfono: dentro de la app y, las fotos de la cámara de BuildLog, en DCIM/BuildLog. " +
         "El PDF de los informes y el PDF, el DXF y el LandXML de los planos que exportas quedan además en Documents/BuildLog (Android 10 o más). " +
-        "BuildLog no tiene servidores propios, no usa publicidad " +
+        "El resumen de los contratos de «Gerencial», si te conectas, también (ver «Gerencial»). BuildLog no tiene servidores propios, no usa publicidad " +
         "ni analítica y no envía tus datos a su desarrollador.",
     "Cuándo salen del teléfono" to "Solo cuando tú lo decides: al compartir o exportar un PDF, una foto o un esquema, al crear una copia de seguridad, " +
-        "o si te unes a un equipo de Dropbox. En ese caso los informes en PDF (con sus fotos, fechas y ubicación, si está activa), " +
+        "si te conectas a «Gerencial» (ver esa parte) o si te unes a un equipo de Dropbox. En ese último caso los informes en PDF (con sus fotos, fechas y ubicación, si está activa), " +
         "los planos emitidos (PDF, DXF y LandXML, con sus coordenadas) y los videos de la cámara se suben a la carpeta de su " +
         "proyecto en el Dropbox del administrador, con el nombre que escribiste. Al abrir el modo Mapa, o un esquema " +
         "sobre el mapa, se descarga el fondo del mapa, y en «Mapas sin internet» se descargan las zonas que elijas; en las dos cosas solo se " +
@@ -63,7 +63,7 @@ val privacy = listOf(
         "Fotos y ubicación de las fotos (opcionales): " +
         "para ver en «Fotos» también las fotos de DCIM/BuildLog que no guardó BuildLog (por ejemplo, las copiadas desde el computador) y " +
         "leer dónde se tomaron, para el mapa; BuildLog no lee otras carpetas. Notificaciones (opcional): para los recordatorios de hacer " +
-        "el informe. Internet: solo para el equipo de Dropbox, para el fondo del mapa (modo Mapa, esquemas y el minimapa de la marca), " +
+        "el informe. Internet: solo para el equipo de Dropbox, para «Gerencial» si te conectas, para el fondo del mapa (modo Mapa, esquemas y el minimapa de la marca), " +
         "para descargar los mapas sin internet que elijas y para buscar actualizaciones en GitHub: al " +
         "abrir la app (como máximo una vez al día) consulta si hay una versión estable nueva para avisarte, y también cuando lo pides en " +
         "Configuración › Actualizaciones; GitHub ve la dirección IP de la consulta, pero no recibe tus datos. Instalar apps: para " +
@@ -111,13 +111,23 @@ val privacy = listOf(
         "directorio probando números de cédula; por eso lleva solo datos de trabajo. Tu cédula se guarda cifrada en este teléfono " +
         "para no pedirla cada vez. Ni la cédula ni el directorio van en las copias de seguridad, y los ingenieros nunca los suben: " +
         "solo el administrador sube el directorio a su Dropbox.",
+    "Gerencial" to "Si tu empresa te invita, «Gerencial» baja a este teléfono el resumen de los contratos que te dejan ver: estado, " +
+        "avance, fechas, pólizas, actas, oficios y hallazgos y, si tu cargo los ve, los valores. Lo arma tu empresa en " +
+        "BuildDesk y lo guarda en un servidor que ella contrata; BuildLog te muestra cuál es antes de conectarte. A ese " +
+        "servidor le llegan tu correo, tu contraseña (para entrar; no se guarda en el teléfono), un número al azar de esta " +
+        "instalación, la versión de BuildLog y la dirección IP. No le llegan tus proyectos, informes, fotos ni ubicación. Se " +
+        "consulta al abrir la pestaña, cuando la actualizas y unas cuatro veces al día. Lo bajado queda cifrado en el teléfono " +
+        "y no va en las copias de seguridad. «Salir de Gerencial», en Configuración › Gerencial, lo borra; si tu empresa te " +
+        "quita el acceso, se borra en la siguiente consulta. La cuenta y los contratos que hay en ese servidor los administra " +
+        "tu empresa. Si activas el aviso de un contrato en rojo, la notificación muestra su nombre. Con los datos de ejemplo " +
+        "no se usa internet.",
     "Datos de los ingenieros (Ley 1581 de 2012)" to "Cuando una empresa usa BuildLog con un equipo, la empresa es la responsable de los datos " +
         "personales que recibe (nombre, fotos, fechas y ubicación). Debe informar a sus ingenieros para qué los usa y obtener su autorización. " +
         "Cada persona puede conocer, actualizar, rectificar y pedir la supresión de sus datos ante esa empresa.",
     "Reportar un problema" to "En «Reportar un problema» (Configuración o el menú de Inicio) puedes armar un reporte con lo que escribas, la versión de" +
         " BuildLog, el modelo del teléfono, la versión de Android y, si quieres, el último error de la app (que se guarda solo en este teléfono). Se abre en tu navegador, en GitHub, y no se envía nada hasta que tú lo publicas; queda público, así que no escribas datos personales, de la obra ni del equipo.",
     "Borrar tus datos" to "Puedes borrar proyectos, informes y fotos dentro de la app (pasan 30 días en la papelera antes de borrarse del todo; " +
-        "desde la papelera los puedes borrar de una vez), salir del equipo en «Equipo Dropbox», o desinstalar " +
+        "desde la papelera los puedes borrar de una vez), salir del equipo en «Equipo Dropbox», salir de «Gerencial» en Configuración, o desinstalar " +
         "BuildLog, que borra lo guardado dentro de la app. Las fotos y videos de DCIM/BuildLog y las copias de PDF, DXF y LandXML de " +
         "Documents/BuildLog quedan en el teléfono: se borran desde la galería o el administrador de archivos. Lo ya subido a Dropbox " +
         "lo administra el dueño de esa cuenta.",
